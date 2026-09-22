@@ -13,6 +13,7 @@ receipt are retained under the case directory; receipts are NON-EVIDENCE.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -34,8 +35,12 @@ DRIFTED_HEAD = "d" * 40
 ROUTE = "custom:VP:-Fable-5.1-0"
 OTHER_ROUTE = "native:paid-fallback"
 NOW = "2026-09-22T06:00:00+00:00"
-LATER = "2026-09-22T18:00:00+00:00"
+# Far future so the deadline stays unexpired on the wrapper's real clock too.
+LATER = "2999-01-01T00:00:00+00:00"
 EARLIER = "2026-09-22T05:00:00+00:00"
+STALE_NOW = "2000-01-01T00:00:00+00:00"
+STALE_EXPIRES = "2001-01-01T00:00:00+00:00"
+UNKNOWN_APPLICABILITY = "unknown"
 
 # Ends in a truncated multi-byte sequence so byte-exact retention is
 # distinguishable from a decoded copy.
@@ -198,7 +203,9 @@ def run_preflight(
     command: list[str] | None = None,
     extra: list[str] | None = None,
     receipt_root: Path | None = None,
+    receipt_dir_arg: str | None = None,
 ) -> PreflightRun:
+    """Run the real preflight; ``receipt_dir_arg`` overrides the argv spelling of the root."""
     case_dir = tmp_path / name
     case_dir.mkdir(parents=True, exist_ok=True)
     source_path = fx.write_source(case_dir, source or eligible_source())
@@ -218,7 +225,7 @@ def run_preflight(
         args += ["--observations", str(observations_path)]
     receipt_root = receipt_root or case_dir / "receipts"
     marker = case_dir / "child-started.txt"
-    args += ["--receipt-dir", str(receipt_root), "--json", *(extra or [])]
+    args += ["--receipt-dir", receipt_dir_arg or str(receipt_root), "--json", *(extra or [])]
     args += ["--", *(command if command is not None else child_argv(marker=marker))]
     run = fx.run_cli(tmp_path, name, PREFLIGHT, args, sources=[source_path])
     assert run.sources_unchanged
@@ -412,6 +419,170 @@ def test_preflight_exhausted_budget_records_consumed_value_without_refund(tmp_pa
     assert "no refund or fallback spending is invented" in result.gate("budgets")["detail"]
 
 
+def _unknown_route_denial(source: dict[str, Any], _: dict[str, Any]) -> None:
+    source["statements"].append(
+        {
+            "id": "unknown-restriction",
+            "type": "denial",
+            "subject": "child_route",
+            "authority": "synthetic operator",
+            "applies_to": UNKNOWN_APPLICABILITY,
+            "ref": "steering.md:route",
+        }
+    )
+
+
+def _unknown_allowance_denial(source: dict[str, Any], _: dict[str, Any]) -> None:
+    source["statements"].append(
+        {
+            "id": "unknown-restriction",
+            "type": "denial",
+            "subject": "execution_allowance",
+            "authority": "synthetic operator",
+            "applies_to": UNKNOWN_APPLICABILITY,
+            "ref": "steering.md:allowance",
+        }
+    )
+
+
+def _unknown_exhausted_budget(source: dict[str, Any], _: dict[str, Any]) -> None:
+    source["statements"].append(
+        {
+            "id": "unknown-restriction",
+            "type": "budget",
+            "name": "one-shot",
+            "limit": 1,
+            "consumed": 1,
+            "remaining": 0,
+            "authority": "synthetic operator",
+            # applies_to deliberately absent: applicability unknown
+            "ref": "steering.md:one-shot",
+        }
+    )
+
+
+def _unknown_foreign_owner(source: dict[str, Any], _: dict[str, Any]) -> None:
+    source["statements"].append(
+        {
+            "id": "unknown-restriction",
+            "type": "ownership",
+            "kind": "shared",
+            "owner_session": OTHER_SESSION,
+            "branch": "some/other-branch",
+            "applies_to": UNKNOWN_APPLICABILITY,
+            "ref": "canonical lanes.json (synthetic)",
+        }
+    )
+
+
+UNKNOWN_APPLICABILITY_CASES: list[
+    tuple[str, Callable[[dict[str, Any], dict[str, Any]], None], str]
+] = [
+    ("route-denial", _unknown_route_denial, "route"),
+    ("allowance-denial", _unknown_allowance_denial, "allowance"),
+    ("exhausted-budget", _unknown_exhausted_budget, "budgets"),
+    ("foreign-owner", _unknown_foreign_owner, "ownership"),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate", "gate"),
+    UNKNOWN_APPLICABILITY_CASES,
+    ids=[c[0] for c in UNKNOWN_APPLICABILITY_CASES],
+)
+def test_preflight_restrictive_statement_of_unknown_applicability_makes_gate_unknown(
+    tmp_path: Path,
+    name: str,
+    mutate: Callable[[dict[str, Any], dict[str, Any]], None],
+    gate: str,
+) -> None:
+    source = eligible_source()
+    mutate(source, {})
+    result = run_preflight(
+        tmp_path, f"unknown-{name}", source=source, observations=eligible_observations()
+    )
+    assert_blocked_without_launch(result, gate, "not assumed either way")
+    checked = result.gate(gate)
+    assert checked["status"] == "unknown"
+    assert {r["statement_id"] for r in checked["references"]} == {"unknown-restriction"}
+    assert result.receipt["blocked_reasons"] == [f"{gate}:unknown"]
+    # Only the affected gate changes; the applicable inputs still resolve as before.
+    others = {g["gate"]: g["status"] for g in result.receipt["gates"] if g["gate"] != gate}
+    assert set(others.values()) == {"pass"}, others
+    if gate == "allowance":
+        assert result.receipt["allowance"]["status"] == "unknown"
+
+
+def test_preflight_grant_of_unknown_applicability_authorizes_nothing(tmp_path: Path) -> None:
+    source = eligible_source()
+    _drop("route-grant")(source, {})
+    source["statements"].append(
+        {
+            "id": "unknown-grant",
+            "type": "grant",
+            "subject": "child_route",
+            "value": [ROUTE],
+            "authority": "synthetic operator",
+            "applies_to": UNKNOWN_APPLICABILITY,
+        }
+    )
+    result = run_preflight(
+        tmp_path, "unknown-grant", source=source, observations=eligible_observations()
+    )
+    assert_blocked_without_launch(result, "route", "no applicable child_route grant")
+    assert result.gate("route")["status"] == "unknown"
+
+
+def test_preflight_dispatch_deadline_stale_supplied_clock_is_checked_on_wrapper_clock(
+    tmp_path: Path,
+) -> None:
+    observations = eligible_observations()
+    observations["observations"]["deadline"] = {"expires_at": STALE_EXPIRES, "now": STALE_NOW}
+    result = run_preflight(tmp_path, "deadline-stale-clock", observations=observations)
+    assert_blocked_without_launch(result, "dispatch_deadline", "wrapper clock")
+    gate = result.gate("dispatch_deadline")
+    assert gate["status"] == "blocked"
+    assert "already passed" in gate["detail"]
+    view = result.receipt["dispatch_deadline"]
+    assert view["expired"] is True
+    clocks = {c["source"]: c for c in view["clocks"]}
+    assert set(clocks) == {"supplied observation clock", "wrapper clock"}
+    assert clocks["supplied observation clock"]["now"] == STALE_NOW
+    assert clocks["supplied observation clock"]["expired"] is False
+    assert clocks["wrapper clock"]["expired"] is True
+    assert clocks["wrapper clock"]["now"] > STALE_EXPIRES
+
+
+def test_preflight_dispatch_deadline_unexpired_on_both_clocks_passes(tmp_path: Path) -> None:
+    result = run_preflight(tmp_path, "deadline-both-clocks", observations=eligible_observations())
+    assert result.exit_code == EXIT_ACCEPTED, result.run.stderr
+    gate = result.gate("dispatch_deadline")
+    assert gate["status"] == "pass"
+    assert "supplied observation clock" in gate["detail"] and "wrapper clock" in gate["detail"]
+    view = result.receipt["dispatch_deadline"]
+    assert view["expired"] is False and view["expires_at"] == LATER
+    assert [c["source"] for c in view["clocks"]] == ["supplied observation clock", "wrapper clock"]
+    assert all(c["expired"] is False for c in view["clocks"])
+    assert view["clocks"][0]["now"] == NOW
+
+
+def test_preflight_dispatch_deadline_without_supplied_now_uses_wrapper_clock_only(
+    tmp_path: Path,
+) -> None:
+    observations = eligible_observations()
+    observations["observations"]["deadline"] = {"expires_at": LATER}
+    result = run_preflight(tmp_path, "deadline-wrapper-only", observations=observations)
+    assert result.exit_code == EXIT_ACCEPTED, result.run.stderr
+    view = result.receipt["dispatch_deadline"]
+    assert view["now_source"] == "wrapper clock" and view["expired"] is False
+    assert [c["source"] for c in view["clocks"]] == ["wrapper clock"]
+
+    observations["observations"]["deadline"] = {"expires_at": EARLIER}
+    expired = run_preflight(tmp_path, "deadline-wrapper-only-expired", observations=observations)
+    assert_blocked_without_launch(expired, "dispatch_deadline", "wrapper clock")
+    assert expired.receipt["dispatch_deadline"]["expired"] is True
+
+
 # --- VAL-EXEC-002: child_route --------------------------------------------------
 
 
@@ -489,6 +660,106 @@ def test_child_route_unobserved_stays_unknown_and_is_not_inferred(tmp_path: Path
     assert routes["verdict"] == "unknown"
     assert "child route verdict unknown" in receipt["result_reason"]
     assert "No fallback route" in routes["note"]
+
+
+def _assert_route_blocked_by_configured(result: PreflightRun) -> None:
+    assert_blocked_without_launch(result, "route", "no route is chosen and no fallback is inferred")
+    gate = result.gate("route")
+    assert gate["status"] == "blocked"
+    assert result.receipt["blocked_reasons"] == ["route:blocked"]
+    assert result.receipt["routes"]["observed"]["status"] == "unknown"
+    assert result.receipt["routes"]["verdict"] == "unknown"
+    assert result.receipt["attempt_accounting"]["family_substitution"] is False
+
+
+def test_child_route_configured_route_outside_grant_is_blocked_before_launch(
+    tmp_path: Path,
+) -> None:
+    source = eligible_source()
+    statement(source, "route-configured")["value"] = OTHER_ROUTE
+    result = run_preflight(
+        tmp_path, "configured-unauthorized", source=source, observations=eligible_observations()
+    )
+    _assert_route_blocked_by_configured(result)
+    gate = result.gate("route")
+    assert f"configured route {OTHER_ROUTE!r}" in gate["detail"]
+    assert "not among authorized routes" in gate["detail"]
+    assert {r["statement_id"] for r in gate["references"]} >= {"route-configured"}
+    routes = result.receipt["routes"]
+    assert routes["requested"]["value"] == ROUTE and routes["configured"]["value"] == OTHER_ROUTE
+
+
+def test_child_route_configured_route_differing_from_requested_is_blocked(
+    tmp_path: Path,
+) -> None:
+    source = eligible_source()
+    statement(source, "route-grant")["value"] = [ROUTE, OTHER_ROUTE]
+    statement(source, "route-configured")["value"] = OTHER_ROUTE
+    result = run_preflight(
+        tmp_path, "configured-differs", source=source, observations=eligible_observations()
+    )
+    _assert_route_blocked_by_configured(result)
+    gate = result.gate("route")
+    assert "differs from requested route" in gate["detail"]
+    assert {r["statement_id"] for r in gate["references"]} == {
+        "route-requested",
+        "route-configured",
+    }
+
+
+def test_child_route_conflicting_configured_stage_is_blocked(tmp_path: Path) -> None:
+    source = eligible_source()
+    source["statements"].append(
+        {
+            "id": "route-configured-2",
+            "type": "route",
+            "stage": "configured",
+            "value": OTHER_ROUTE,
+            "applies_to": "*",
+        }
+    )
+    result = run_preflight(
+        tmp_path, "configured-conflict", source=source, observations=eligible_observations()
+    )
+    _assert_route_blocked_by_configured(result)
+    gate = result.gate("route")
+    assert "configured route is stated with different values" in gate["detail"]
+    assert {r["statement_id"] for r in gate["references"]} == {
+        "route-configured",
+        "route-configured-2",
+    }
+    assert result.receipt["routes"]["configured"]["status"] == "conflicting"
+
+
+def test_child_route_requested_configured_and_granted_agree_and_self_report_matches(
+    tmp_path: Path,
+) -> None:
+    result = run_preflight(tmp_path, "configured-agrees", observations=eligible_observations())
+    assert result.exit_code == EXIT_ACCEPTED, result.run.stderr
+    gate = result.gate("route")
+    assert gate["status"] == "pass"
+    assert "configured route equals the requested route" in gate["detail"]
+    routes = result.receipt["routes"]
+    assert routes["requested"]["value"] == routes["configured"]["value"] == ROUTE
+    assert routes["observed"]["value"] == ROUTE and routes["verdict"] == "match"
+    assert result.receipt["accepted_as_authorized_execution"] is True
+
+
+def test_child_route_absent_configured_stage_keeps_requested_only_behaviour(
+    tmp_path: Path,
+) -> None:
+    source = eligible_source()
+    _drop("route-configured")(source, {})
+    result = run_preflight(
+        tmp_path, "configured-absent", source=source, observations=eligible_observations()
+    )
+    assert result.exit_code == EXIT_ACCEPTED, result.run.stderr
+    gate = result.gate("route")
+    assert gate["status"] == "pass"
+    assert "configured route is not stated" in gate["detail"]
+    routes = result.receipt["routes"]
+    assert routes["configured"] == {"status": "unknown", "value": None, "sources": []}
+    assert routes["verdict"] == "match"
 
 
 # --- VAL-EXEC-003: receipts -----------------------------------------------------
@@ -638,6 +909,47 @@ def test_receipts_two_invocations_are_additive_and_never_replace(tmp_path: Path)
     second_receipt = json.loads((second_dir / "receipt.json").read_text(encoding="utf-8"))
     assert second_receipt["result"] == "partial_output"
     assert second_receipt["receipt_dir"] == str(second_dir)
+
+
+def test_receipts_relative_receipt_dir_with_other_cwd_resolves_absolute_paths(
+    tmp_path: Path,
+) -> None:
+    case_dir = tmp_path / "receipt-relative"
+    case_dir.mkdir()
+    other_cwd = case_dir / "elsewhere"
+    other_cwd.mkdir()
+    receipt_root = case_dir / "receipts"
+    # The preflight process runs in REPO_ROOT, so this relative spelling names
+    # receipt_root only from there; the child runs in other_cwd.
+    relative_root = os.path.relpath(receipt_root, fx.REPO_ROOT)
+    assert not Path(relative_root).is_absolute()
+    result = run_preflight(
+        tmp_path,
+        "receipt-relative",
+        observations=eligible_observations(),
+        receipt_root=receipt_root,
+        receipt_dir_arg=relative_root,
+        extra=["--cwd", os.path.relpath(other_cwd, fx.REPO_ROOT)],
+    )
+    receipt = result.receipt
+    _assert_non_evidence_receipt(receipt)
+    assert result.exit_code == EXIT_ACCEPTED, result.run.stderr
+    assert result.child_started is True
+    assert receipt["result"] == "success"
+    assert receipt["routes"]["verdict"] == "match"
+    assert receipt["accepted_as_authorized_execution"] is True
+    [receipt_dir] = result.receipt_dirs
+    assert Path(receipt["receipt_dir"]).is_absolute()
+    assert receipt["receipt_dir"] == str(receipt_dir)
+    assert receipt["cwd"] == str(other_cwd) and Path(receipt["cwd"]).is_absolute()
+    observed_source = receipt["routes"]["observed"]["source"]
+    assert Path(observed_source).is_absolute()
+    assert observed_source == str(receipt_dir / "child-route-observation.json")
+    for name in ("stdout", "stderr"):
+        assert Path(receipt["outputs"][name]["path"]).is_absolute()
+    _assert_raw_bytes(result, STDOUT_BYTES, STDERR_BYTES)
+    # Nothing was written relative to the child's working directory.
+    assert sorted(p.name for p in other_cwd.iterdir()) == []
 
 
 def test_receipts_text_output_names_the_receipt_and_non_evidence(tmp_path: Path) -> None:

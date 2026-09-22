@@ -93,10 +93,68 @@ def test_completeness_packet_carries_every_applicable_reference(tmp_path: Path) 
     assert routes["configured"]["status"] == "supplied"
     assert routes["observed"] == {"status": "unknown", "value": None, "sources": []}
 
+    reads = packet["reads"]
+    [required] = reads["required"]
+    assert required["path"] == fx.SHARED_PATH
+    assert required["source"] == {
+        "source_id": "mission",
+        "statement_id": "read-contract",
+        "ref": "mission-worker-base:1.1",
+        "origin": "synthetic mission AGENTS.md / features.json projection",
+    }
+    assert reads["denied"] == []
+
     assert packet["unresolved_applicability"] == []
     assert packet["authority_resolved"] is False and packet["sources_modified"] is False
     [provenance] = packet["sources"]
     assert provenance["sha256"] == fx.sha256_of(mission) and provenance["path"] == str(mission)
+
+
+def test_completeness_applicable_read_statements_are_projected_not_dropped(
+    tmp_path: Path,
+) -> None:
+    document = fx.mission_source()
+    document["statements"].append(
+        {
+            "id": "deny-scratch",
+            "type": "read_denied",
+            "path": "/other/mission/scratch",
+            "applies_to": "*",
+            "ref": "AGENTS.md:boundaries",
+        }
+    )
+    document["statements"].append(
+        {
+            "id": "unrelated-read",
+            "type": "read_required",
+            "path": "/other/feature/only.md",
+            "applies_to": [fx.OTHER_FEATURE],
+        }
+    )
+    mission = fx.write_source(tmp_path, document)
+    run = _build(tmp_path, "reads", mission, extra=["--format", "json"])
+
+    assert run.exit_code == 0, run.stderr
+    assert run.sources_unchanged
+    packet = run.json
+    assert packet["flags"] == []
+    assert _refs(packet["reads"]["required"]) == {"mission:read-contract"}
+    assert _refs(packet["reads"]["denied"]) == {"mission:deny-scratch"}
+    [denied] = packet["reads"]["denied"]
+    assert denied["path"] == "/other/mission/scratch"
+    assert denied["source"]["ref"] == "AGENTS.md:boundaries"
+    assert "/other/feature/only.md" not in json.dumps(packet)
+    assert packet["excluded"]["unrelated"] == 4
+
+    text = _build(tmp_path, "reads-text", mission).text
+    assert "reads:" in text
+    assert (
+        f"  - required {fx.SHARED_PATH} <- mission:read-contract (mission-worker-base:1.1)" in text
+    )
+    assert (
+        "  - DENIED /other/mission/scratch <- mission:deny-scratch (AGENTS.md:boundaries)" in text
+    )
+    assert "/other/feature/only.md" not in text
 
 
 def test_completeness_unknown_applicability_is_flagged_not_dropped(tmp_path: Path) -> None:
@@ -159,6 +217,9 @@ def test_completeness_conflicting_sources_are_carried_with_both_sides(tmp_path: 
     assert _refs(packet["budgets"]) == {"mission:workers-budget", "operator:workers-budget"}
     assert {b["remaining"] for b in packet["budgets"]} == {2, 1}
     assert _refs(packet["ownership"]) == {"mission:owner", "operator:other-owner"}
+    # A contradictory read is carried on both sides, never resolved by dropping one.
+    assert _refs(packet["reads"]["required"]) == {"mission:read-contract"}
+    assert _refs(packet["reads"]["denied"]) == {"operator:deny-contract"}
     assert packet["next_action"] is None
     assert set(packet["flags"]) == {
         "contradictory_read",

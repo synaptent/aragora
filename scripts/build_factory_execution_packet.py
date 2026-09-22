@@ -4,8 +4,9 @@
 The packet projects one selected feature out of the supplied bounded sources
 (see ``scripts/factory_execution_sources.py``): the feature, exactly one next
 action, every applicable grant and named budget with its source and supplied
-consumed/remaining values, acceptance references, ownership, the requested /
-configured / observed route, and the four lifecycle observations (UI delivery,
+consumed/remaining values, acceptance references, ownership, required and
+denied reads, the requested / configured / observed route, and the four
+lifecycle observations (UI delivery,
 acknowledgment, actual start, accepted completion). Statements that apply to
 other features and accumulated history are counted but not copied; statements
 whose applicability is unknown are listed separately rather than dropped.
@@ -186,6 +187,17 @@ def _lifecycle(projection: sources_model.Projection) -> dict[str, Any]:
     return lifecycle
 
 
+def _reads(projection: sources_model.Projection) -> dict[str, Any]:
+    return {
+        "required": [_brief(r, "path") for r in projection.applicable_of("read_required")],
+        "denied": [_brief(d, "path") for d in projection.applicable_of("read_denied")],
+        "note": (
+            "required and denied reads are reproduced with their sources; a path on both "
+            "sides is flagged contradictory_read and neither side is dropped"
+        ),
+    }
+
+
 def _unresolved(projection: sources_model.Projection) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for s in projection.unknown:
@@ -237,6 +249,7 @@ def build_packet(
             _brief(o, "kind", "owner_session", "branch", "worktree", "lease_id")
             for o in projection.applicable_of("ownership")
         ],
+        "reads": _reads(projection),
         "routes": _routes(projection),
         "lifecycle": _lifecycle(projection),
         "notes": [_brief(n, "text") for n in projection.applicable_of("note")],
@@ -307,6 +320,17 @@ def render_text(packet: dict[str, Any]) -> str:
             f"branch={o['branch']} <- {src['source_id']}:{src['statement_id']}"
         )
     if not packet["ownership"]:
+        lines.append("  (none applicable)")
+    lines.append("reads:")
+    reads = packet["reads"]
+    for label, entries in (("required", reads["required"]), ("DENIED", reads["denied"])):
+        for r in entries:
+            src = r["source"]
+            pointer = f" ({src['ref']})" if src.get("ref") else ""
+            lines.append(
+                f"  - {label} {r['path']} <- {src['source_id']}:{src['statement_id']}{pointer}"
+            )
+    if not reads["required"] and not reads["denied"]:
         lines.append("  (none applicable)")
     routes = packet["routes"]
     lines.append(

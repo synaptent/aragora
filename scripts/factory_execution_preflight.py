@@ -6,10 +6,16 @@ explicit inputs only: instruction sources (grants, named budgets, ownership,
 requested/configured routes; see ``scripts/factory_execution_sources.py``) and
 a current-observation document (exact head, dissent, dispatch deadline). A
 gate that is contradicted blocks; a gate that is not observed stays unknown
-and also blocks. Blocked commands never start a child and never create a
-spending allowance. Known preservation conflicts (the unchanged trusted
-collector deletes reviewer output in ``finally``) and deadline enforcement
-that would require the wrapper to terminate a process are refused explicitly.
+and also blocks. Restrictive statements whose applicability is unknown (a
+denial, an exhausted budget, a foreign shared owner without a usable
+``applies_to``) also leave their gate unknown, while grants of unknown
+applicability authorize nothing. A configured route, when stated, must equal
+the requested route and be authorized itself. A supplied deadline clock is
+checked alongside the wrapper's own clock. Blocked commands never start a
+child and never create a spending allowance. Known preservation conflicts
+(the unchanged trusted collector deletes reviewer output in ``finally``) and
+deadline enforcement that would require the wrapper to terminate a process
+are refused explicitly.
 
 Eligible commands run once, with their original stdout/stderr bytes written to
 fresh files from startup. The receipt written afterwards is NON-EVIDENCE: it
@@ -203,6 +209,28 @@ def _gate(
     return {"gate": name, "status": status, "detail": detail, "references": references or []}
 
 
+def _unknown_applicability_gate(
+    name: str, what: str, statements: list[sources_model.Statement]
+) -> dict[str, Any]:
+    """Gate result for restrictive statements whose applicability is unknown.
+
+    A statement without a usable ``applies_to`` may or may not apply to the
+    selected feature. A grant in that bucket authorizes nothing, and a
+    restriction in it cannot be ignored either, so the gate stays unknown.
+    """
+    return _gate(
+        name,
+        GATE_UNKNOWN,
+        f"{what} with unknown applicability was supplied; applicability was not assumed "
+        "either way, so the gate cannot pass",
+        references=[s.reference.to_dict() for s in statements],
+    )
+
+
+def _unknown_denials(projection: sources_model.Projection, subject: str) -> list:
+    return [d for d in projection.unknown_of("denial") if d.fields.get("subject") == subject]
+
+
 def gate_head(expected: str, observations: dict[str, Any]) -> dict[str, Any]:
     observed = observations.get("head")
     if not isinstance(observed, dict) or not isinstance(observed.get("value"), str):
@@ -253,6 +281,24 @@ def gate_ownership(
         )
     owners = projection.applicable_of("ownership")
     shared = [o for o in owners if o.fields.get("kind") == SHARED_OWNERSHIP_KIND]
+    foreign = [o for o in shared if o.fields.get("owner_session") != session]
+    if foreign:
+        return _gate(
+            "ownership",
+            GATE_BLOCKED,
+            f"shared ownership names a different session than {session!r}",
+            references=[o.reference.to_dict() for o in foreign],
+        )
+    unknown_foreign = [
+        o
+        for o in projection.unknown_of("ownership")
+        if o.fields.get("kind") == SHARED_OWNERSHIP_KIND
+        and o.fields.get("owner_session") != session
+    ]
+    if unknown_foreign:
+        return _unknown_applicability_gate(
+            "ownership", "a shared ownership statement naming another session", unknown_foreign
+        )
     if not shared:
         detail = "no shared (canonical) ownership statement applies; " + (
             "local custody is not shared-owner exclusion proof"
@@ -264,14 +310,6 @@ def gate_ownership(
             GATE_UNKNOWN,
             detail,
             references=[o.reference.to_dict() for o in owners],
-        )
-    foreign = [o for o in shared if o.fields.get("owner_session") != session]
-    if foreign:
-        return _gate(
-            "ownership",
-            GATE_BLOCKED,
-            f"shared ownership names a different session than {session!r}",
-            references=[o.reference.to_dict() for o in foreign],
         )
     return _gate(
         "ownership",
@@ -312,14 +350,30 @@ def gate_route(
     projection: sources_model.Projection,
     diagnostics: list[sources_model.Diagnostic],
     requested: dict[str, Any],
+    configured: dict[str, Any],
 ) -> dict[str, Any]:
-    route_conflicts = [d for d in diagnostics if d.code == "route_conflict"]
-    if route_conflicts or requested["status"] == "conflicting":
+    if requested["status"] == "conflicting":
         return _gate(
             "route",
             GATE_BLOCKED,
             "requested route is stated with different values; none is chosen",
-            references=[r for r in requested.get("sources", [])],
+            references=list(requested.get("sources", [])),
+        )
+    if configured["status"] == "conflicting":
+        return _gate(
+            "route",
+            GATE_BLOCKED,
+            "configured route is stated with different values; no route is chosen and no "
+            "fallback is inferred",
+            references=list(configured.get("sources", [])),
+        )
+    route_conflicts = [d for d in diagnostics if d.code == "route_conflict"]
+    if route_conflicts:
+        return _gate(
+            "route",
+            GATE_BLOCKED,
+            "; ".join(d.message for d in route_conflicts) + "; none is chosen",
+            references=[r.to_dict() for d in route_conflicts for r in d.references],
         )
     if requested["status"] != "supplied" or not isinstance(requested["value"], str):
         return _gate("route", GATE_UNKNOWN, "no requested route statement applies")
@@ -334,6 +388,11 @@ def gate_route(
             GATE_BLOCKED,
             f"{ROUTE_GRANT_SUBJECT} is denied by an applicable statement",
             references=[d.reference.to_dict() for d in denials],
+        )
+    unknown_denials = _unknown_denials(projection, ROUTE_GRANT_SUBJECT)
+    if unknown_denials:
+        return _unknown_applicability_gate(
+            "route", f"a denial of {ROUTE_GRANT_SUBJECT}", unknown_denials
         )
     with_authority, without = _authorized_grants(projection, ROUTE_GRANT_SUBJECT)
     if not with_authority:
@@ -360,11 +419,35 @@ def gate_route(
             f"{sorted(set(authorized))}; no fallback route is substituted",
             references=[g.reference.to_dict() for g in with_authority],
         )
+    grant_refs = [g.reference.to_dict() for g in with_authority]
+    if configured["status"] == "supplied":
+        configured_value = configured["value"]
+        stage_refs = list(requested.get("sources", [])) + list(configured.get("sources", []))
+        if configured_value not in authorized:
+            return _gate(
+                "route",
+                GATE_BLOCKED,
+                f"configured route {configured_value!r} is not among authorized routes "
+                f"{sorted(set(authorized))}; no route is chosen and no fallback is inferred",
+                references=stage_refs + grant_refs,
+            )
+        if configured_value != requested["value"]:
+            return _gate(
+                "route",
+                GATE_BLOCKED,
+                f"configured route {configured_value!r} differs from requested route "
+                f"{requested['value']!r}; no route is chosen and no fallback is inferred",
+                references=stage_refs,
+            )
+        configured_note = "configured route equals the requested route"
+    else:
+        configured_note = "configured route is not stated (requested-only check)"
     return _gate(
         "route",
         GATE_PASS,
-        f"requested route {requested['value']!r} is authorized by a source-backed grant",
-        references=[g.reference.to_dict() for g in with_authority],
+        f"requested route {requested['value']!r} is authorized by a source-backed grant; "
+        f"{configured_note}",
+        references=grant_refs,
     )
 
 
@@ -390,6 +473,12 @@ def gate_allowance(projection: sources_model.Projection) -> tuple[dict[str, Any]
             references=[d.reference.to_dict() for d in denials],
         )
         allowance["status"] = "denied"
+        return gate, allowance
+    unknown_denials = _unknown_denials(projection, ALLOWANCE_GRANT_SUBJECT)
+    if unknown_denials:
+        gate = _unknown_applicability_gate(
+            "allowance", f"a denial of {ALLOWANCE_GRANT_SUBJECT}", unknown_denials
+        )
         return gate, allowance
     if not with_authority:
         detail = (
@@ -451,6 +540,14 @@ def _budget_view(statement: sources_model.Statement) -> dict[str, Any]:
     return view
 
 
+def _budget_passes(view: dict[str, Any]) -> bool:
+    """True only when a budget, taken alone, would let the budgets gate pass."""
+    remaining = view["remaining"]
+    return (
+        bool(view["name"]) and bool(view["authority"]) and remaining is not None and remaining > 0
+    )
+
+
 def gate_budgets(
     projection: sources_model.Projection, diagnostics: list[sources_model.Diagnostic]
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -504,6 +601,14 @@ def gate_budgets(
             references=[v["source"] for v in exhausted],
         )
         return gate, views
+    unknown_restrictive = [
+        b for b in projection.unknown_of("budget") if not _budget_passes(_budget_view(b))
+    ]
+    if unknown_restrictive:
+        gate = _unknown_applicability_gate(
+            "budgets", "a named budget that would not pass this gate", unknown_restrictive
+        )
+        return gate, views
     gate = _gate(
         "budgets",
         GATE_PASS,
@@ -516,36 +621,53 @@ def gate_budgets(
 
 def gate_dispatch_deadline(observations: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     observed = observations.get("deadline")
-    view: dict[str, Any] = {"expires_at": None, "now": None, "now_source": None, "expired": None}
+    view: dict[str, Any] = {
+        "expires_at": None,
+        "now": None,
+        "now_source": None,
+        "expired": None,
+        "clocks": [],
+    }
     if not isinstance(observed, dict) or observed.get("expires_at") is None:
         return _gate("dispatch_deadline", GATE_UNKNOWN, "no dispatch deadline observation"), view
     expires_at = _parse_iso(observed.get("expires_at"), what="deadline.expires_at")
+    # A supplied clock is an observation, not a substitute for the wrapper's own
+    # clock: a stale observation must not revive an expired deadline, so both are
+    # evaluated and either one expiring blocks.
+    clocks: list[tuple[str, datetime]] = []
     if observed.get("now") is not None:
-        now = _parse_iso(observed.get("now"), what="deadline.now")
-        now_source = "supplied observation clock"
-    else:
-        now = datetime.now(UTC)
-        now_source = "wrapper clock"
+        clocks.append(
+            ("supplied observation clock", _parse_iso(observed.get("now"), what="deadline.now"))
+        )
+    clocks.append(("wrapper clock", datetime.now(UTC)))
+    readings = [
+        {"source": source, "now": now.isoformat(), "expired": now >= expires_at}
+        for source, now in clocks
+    ]
+    primary = readings[0]
     view.update(
         {
             "expires_at": expires_at.isoformat(),
-            "now": now.isoformat(),
-            "now_source": now_source,
-            "expired": now >= expires_at,
+            "now": primary["now"],
+            "now_source": primary["source"],
+            "expired": any(r["expired"] for r in readings),
+            "clocks": readings,
         }
     )
-    if view["expired"]:
+    expired = [r for r in readings if r["expired"]]
+    if expired:
         gate = _gate(
             "dispatch_deadline",
             GATE_BLOCKED,
-            f"dispatch deadline {view['expires_at']} already passed at {view['now']} "
-            f"({now_source})",
+            f"dispatch deadline {view['expires_at']} already passed on "
+            + "; ".join(f"{r['source']} at {r['now']}" for r in expired),
         )
         return gate, view
     gate = _gate(
         "dispatch_deadline",
         GATE_PASS,
-        f"dispatch deadline {view['expires_at']} not yet reached at {view['now']} ({now_source})",
+        f"dispatch deadline {view['expires_at']} not yet reached on "
+        + "; ".join(f"{r['source']} at {r['now']}" for r in readings),
     )
     return gate, view
 
@@ -646,7 +768,7 @@ def evaluate(args: argparse.Namespace, command: list[str]) -> receipts.Receipt:
         gate_head(args.expected_head, observations),
         gate_dissent(observations),
         gate_ownership(projection, diagnostics, args.session),
-        gate_route(projection, diagnostics, requested),
+        gate_route(projection, diagnostics, requested, configured),
         allowance_gate,
         budgets_gate,
         dispatch_gate,
@@ -744,8 +866,13 @@ def render_text(payload: dict[str, Any]) -> str:
         lines.append(
             f"budget: {budget['name']} remaining={budget['remaining']} ({budget['balance_source']})"
         )
+    clocks = " ".join(
+        f"{c['source'].replace(' ', '_')}={c['now']}({'expired' if c['expired'] else 'ok'})"
+        for c in payload["dispatch_deadline"].get("clocks", [])
+    )
     lines.append(
         f"deadline: dispatch expires_at={payload['dispatch_deadline']['expires_at']} "
+        f"{clocks + ' ' if clocks else ''}"
         f"command seconds={payload['command_deadline']['seconds']} "
         f"mode={payload['command_deadline']['mode']} "
         f"exceeded={payload['command_deadline']['exceeded']}"
@@ -762,6 +889,11 @@ def render_text(payload: dict[str, Any]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    # The child receives the receipt dir through its environment and may run
+    # in another working directory, so both paths must be absolute before launch.
+    args.receipt_dir = Path(os.path.abspath(args.receipt_dir))
+    if args.cwd is not None:
+        args.cwd = Path(os.path.abspath(args.cwd))
     command = list(args.command)
     if command and command[0] == "--":
         command = command[1:]
