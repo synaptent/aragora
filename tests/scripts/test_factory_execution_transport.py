@@ -513,6 +513,53 @@ def test_preflight_restrictive_statement_of_unknown_applicability_makes_gate_unk
         assert result.receipt["allowance"]["status"] == "unknown"
 
 
+def _workers_remaining_budget(remaining: int) -> dict[str, Any]:
+    return {
+        "id": "workers-remaining",
+        "type": "budget",
+        "name": "factory-workers",
+        "remaining": remaining,
+        "authority": "operator",
+        "applies_to": "*",
+        "ref": "steering.md:capacity",
+    }
+
+
+def test_preflight_mixed_budget_representations_with_different_balances_block(
+    tmp_path: Path,
+) -> None:
+    source = eligible_source()
+    source["statements"].append(_workers_remaining_budget(1))
+    result = run_preflight(
+        tmp_path, "budget-mixed-conflict", source=source, observations=eligible_observations()
+    )
+    assert_blocked_without_launch(result, "budgets", "no balance is chosen")
+    gate = result.gate("budgets")
+    assert gate["status"] == "blocked"
+    assert {r["statement_id"] for r in gate["references"]} == {
+        "workers-budget",
+        "workers-remaining",
+    }
+    assert result.receipt["blocked_reasons"] == ["budgets:blocked"]
+    by_id = {b["source"]["statement_id"]: b for b in result.receipt["budgets"]}
+    assert by_id["workers-budget"]["remaining"] == 2
+    assert by_id["workers-remaining"]["remaining"] == 1
+    assert result.receipt["attempt_accounting"]["refunded"] is False
+
+
+def test_preflight_mixed_budget_representations_with_equal_balances_pass(
+    tmp_path: Path,
+) -> None:
+    source = eligible_source()
+    source["statements"].append(_workers_remaining_budget(2))
+    result = run_preflight(
+        tmp_path, "budget-mixed-equal", source=source, observations=eligible_observations()
+    )
+    assert result.exit_code == EXIT_ACCEPTED, result.run.stderr
+    assert result.gate("budgets")["status"] == "pass"
+    assert sorted(b["remaining"] for b in result.receipt["budgets"]) == [2, 2]
+
+
 def test_preflight_grant_of_unknown_applicability_authorizes_nothing(tmp_path: Path) -> None:
     source = eligible_source()
     _drop("route-grant")(source, {})
@@ -743,6 +790,110 @@ def test_child_route_requested_configured_and_granted_agree_and_self_report_matc
     assert routes["requested"]["value"] == routes["configured"]["value"] == ROUTE
     assert routes["observed"]["value"] == ROUTE and routes["verdict"] == "match"
     assert result.receipt["accepted_as_authorized_execution"] is True
+
+
+def test_child_route_conflicting_grants_are_not_unioned_into_permission(tmp_path: Path) -> None:
+    # Two applicable, authority-backed child_route grants disagree; the request
+    # names the route only the second one carries. A union would authorize it.
+    source = eligible_source()
+    source["statements"].append(
+        {
+            "id": "route-grant-2",
+            "type": "grant",
+            "subject": "child_route",
+            "value": [OTHER_ROUTE],
+            "authority": "synthetic operator steering",
+            "applies_to": "*",
+            "ref": "steering.md:route",
+        }
+    )
+    statement(source, "route-requested")["value"] = OTHER_ROUTE
+    statement(source, "route-configured")["value"] = OTHER_ROUTE
+    result = run_preflight(
+        tmp_path, "route-grant-conflict", source=source, observations=eligible_observations()
+    )
+    assert_blocked_without_launch(result, "route", "no winner is chosen")
+    gate = result.gate("route")
+    assert gate["status"] == "blocked"
+    assert "child_route" in gate["detail"] and "not unioned" in gate["detail"]
+    assert {r["statement_id"] for r in gate["references"]} == {"route-grant", "route-grant-2"}
+    assert result.receipt["blocked_reasons"] == ["route:blocked"]
+    assert result.receipt["routes"]["observed"]["status"] == "unknown"
+    assert result.receipt["routes"]["verdict"] == "unknown"
+    assert result.receipt["attempt_accounting"]["family_substitution"] is False
+
+
+def test_child_route_grant_conflict_on_another_subject_does_not_block_the_route(
+    tmp_path: Path,
+) -> None:
+    source = eligible_source()
+    source["statements"] += [
+        {
+            "id": "author-route-a",
+            "type": "grant",
+            "subject": "author_route",
+            "value": ROUTE,
+            "authority": "operator",
+            "applies_to": "*",
+        },
+        {
+            "id": "author-route-b",
+            "type": "grant",
+            "subject": "author_route",
+            "value": OTHER_ROUTE,
+            "authority": "operator",
+            "applies_to": "*",
+        },
+    ]
+    result = run_preflight(
+        tmp_path, "unrelated-grant-conflict", source=source, observations=eligible_observations()
+    )
+    assert result.exit_code == EXIT_ACCEPTED, result.run.stderr
+    gate = result.gate("route")
+    assert gate["status"] == "pass"
+    assert {r["statement_id"] for r in gate["references"]} == {"route-grant"}
+
+
+UNUSABLE_ALLOWANCE_VALUES: list[tuple[str, Any]] = [
+    ("missing", "<absent>"),
+    ("null", None),
+    ("empty-string", ""),
+    ("whitespace", "   "),
+    ("empty-list", []),
+    ("empty-object", {}),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "value"), UNUSABLE_ALLOWANCE_VALUES, ids=[c[0] for c in UNUSABLE_ALLOWANCE_VALUES]
+)
+def test_preflight_allowance_without_a_usable_value_stays_unknown(
+    tmp_path: Path, name: str, value: Any
+) -> None:
+    source = eligible_source()
+    allowance = statement(source, "allowance")
+    if value == "<absent>":
+        del allowance["value"]
+    else:
+        allowance["value"] = value
+    result = run_preflight(
+        tmp_path, f"allowance-{name}", source=source, observations=eligible_observations()
+    )
+    assert_blocked_without_launch(result, "allowance", "no usable value")
+    gate = result.gate("allowance")
+    assert gate["status"] == "unknown"
+    assert "none is invented" in gate["detail"]
+    assert [r["statement_id"] for r in gate["references"]] == ["allowance"]
+    assert result.receipt["blocked_reasons"] == ["allowance:unknown"]
+    view = result.receipt["allowance"]
+    assert view["status"] == "unknown"
+    assert view["source"]["statement_id"] == "allowance"
+    assert view["source"]["ref"] == "mission.md:testing-strategy"
+    assert view["authority"] == "mission charter"
+    assert view["value"] == (None if value == "<absent>" else value)
+    # Nothing else changes: the ordinary supplied allowance still passes.
+    others = {g["gate"]: g["status"] for g in result.receipt["gates"] if g["gate"] != "allowance"}
+    assert set(others.values()) == {"pass"}, others
 
 
 def test_child_route_absent_configured_stage_keeps_requested_only_behaviour(

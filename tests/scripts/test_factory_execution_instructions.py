@@ -230,6 +230,78 @@ def test_conflicts_inconsistent_supplied_budget_arithmetic_is_flagged(tmp_path: 
     assert fx.reference_keys(budget) == {"mission:workers-budget"}
 
 
+def _with_remaining_only_budget(remaining: int) -> dict:
+    """mission_source plus a second factory-workers budget stated as a bare balance."""
+    document = fx.mission_source()
+    document["statements"].append(
+        {
+            "id": "workers-remaining",
+            "type": "budget",
+            "name": "factory-workers",
+            "remaining": remaining,
+            "authority": "operator",
+            "applies_to": "*",
+            "ref": "steering.md:capacity",
+        }
+    )
+    return document
+
+
+def test_conflicts_mixed_budget_representations_with_different_balances_are_flagged(
+    tmp_path: Path,
+) -> None:
+    # limit=4/consumed=2 (derivable remaining 2) versus a supplied remaining=1:
+    # no raw field is stated twice, but the effective balances disagree.
+    mission = fx.write_source(tmp_path, _with_remaining_only_budget(1))
+    run = fx.run_cli(
+        tmp_path,
+        "budget-mixed-conflict",
+        fx.CHECKER,
+        [*fx.source_args(mission), "--feature", fx.FEATURE, "--json"],
+        sources=[mission],
+    )
+    assert run.exit_code == 1, run.stderr
+    assert run.sources_unchanged
+    by_code = fx.diagnostics_by_code(run.json)
+    [budget] = by_code["conflicting_budget"]
+    assert budget["severity"] == "conflict"
+    assert fx.reference_keys(budget) == {"mission:workers-budget", "mission:workers-remaining"}
+    assert "factory-workers" in budget["message"]
+    assert "derived" in budget["message"] and "supplied" in budget["message"]
+    assert "no balance is chosen" in budget["message"]
+    assert "budget_balance_not_supplied" not in by_code
+    assert run.json["summary"] == {"conflict": 1, "unknown": 0}
+
+    text = fx.run_cli(
+        tmp_path,
+        "budget-mixed-conflict-text",
+        fx.CHECKER,
+        [*fx.source_args(mission), "--feature", fx.FEATURE],
+        sources=[mission],
+    )
+    assert text.exit_code == 1
+    assert "[conflict] conflicting_budget:" in text.text
+    assert "<- mission:workers-budget (AGENTS.md:capacity)" in text.text
+    assert "<- mission:workers-remaining (steering.md:capacity)" in text.text
+
+
+def test_conflicts_mixed_budget_representations_with_equal_balances_are_consistent(
+    tmp_path: Path,
+) -> None:
+    mission = fx.write_source(tmp_path, _with_remaining_only_budget(2))
+    run = fx.run_cli(
+        tmp_path,
+        "budget-mixed-equal",
+        fx.CHECKER,
+        [*fx.source_args(mission), "--feature", fx.FEATURE, "--json"],
+        sources=[mission],
+    )
+    assert run.exit_code == 0, run.stderr
+    assert run.sources_unchanged
+    assert run.json["diagnostics"] == []
+    assert run.json["summary"] == {"conflict": 0, "unknown": 0}
+
+
 # --- failure paths ------------------------------------------------------------
 
 

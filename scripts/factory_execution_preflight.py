@@ -404,6 +404,15 @@ def gate_route(
         return _gate(
             "route", GATE_UNKNOWN, detail, references=[g.reference.to_dict() for g in without]
         )
+    grant_values = {json.dumps(g.fields.get("value"), sort_keys=True) for g in with_authority}
+    if len(grant_values) > 1:
+        return _gate(
+            "route",
+            GATE_BLOCKED,
+            f"applicable {ROUTE_GRANT_SUBJECT} grants disagree on value; they are not unioned "
+            "into permission and no winner is chosen",
+            references=[g.reference.to_dict() for g in with_authority],
+        )
     authorized: list[str] = []
     for grant in with_authority:
         value = grant.fields.get("value")
@@ -504,12 +513,21 @@ def gate_allowance(projection: sources_model.Projection) -> tuple[dict[str, Any]
     grant = with_authority[0]
     allowance.update(
         {
-            "status": "supplied",
             "source": grant.reference.to_dict(),
             "authority": grant.fields.get("authority"),
             "value": grant.fields.get("value"),
         }
     )
+    if not sources_model.usable_grant_value(grant.fields):
+        gate = _gate(
+            "allowance",
+            GATE_UNKNOWN,
+            f"{ALLOWANCE_GRANT_SUBJECT} grant states no usable value; the allowance stays "
+            "unknown and none is invented",
+            references=[grant.reference.to_dict()],
+        )
+        return gate, allowance
+    allowance["status"] = "supplied"
     gate = _gate(
         "allowance",
         GATE_PASS,

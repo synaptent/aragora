@@ -263,6 +263,11 @@ def build_packet(
     }
 
 
+def _cite(source: dict[str, Any]) -> str:
+    pointer = f" ({source['ref']})" if source.get("ref") else ""
+    return f"<- {source['source_id']}:{source['statement_id']}{pointer}"
+
+
 def render_text(packet: dict[str, Any]) -> str:
     lines = [packet["banner"], f"feature: {packet['feature_id']}"]
     feature = packet["selected_feature"]
@@ -270,7 +275,8 @@ def render_text(packet: dict[str, Any]) -> str:
         lines.append("selected_feature: UNDECLARED in supplied sources")
     else:
         titles = "; ".join(feature["titles"]) or "(no title supplied)"
-        lines.append(f"selected_feature: {titles}")
+        cited = " ".join(_cite(s) for s in feature["sources"])
+        lines.append(f"selected_feature: {titles} {cited}")
         lines.append(f"  acceptance_refs: {', '.join(feature['acceptance_refs']) or 'none'}")
     action = packet["next_action"]
     if action is None:
@@ -345,6 +351,12 @@ def render_text(packet: dict[str, Any]) -> str:
             for stage in sources_model.ROUTE_STAGES
         )
     )
+    for stage in sources_model.ROUTE_STAGES:
+        route = routes[stage]
+        # A conflicting stage carries one value per source; a supplied stage one shared value.
+        values = route.get("values") or [route["value"]] * len(route["sources"])
+        for value, source in zip(values, route["sources"], strict=True):
+            lines.append(f"  - {stage}={json.dumps(value)} {_cite(source)}")
     lifecycle = packet["lifecycle"]
     lines.append(
         "lifecycle: "
@@ -353,6 +365,18 @@ def render_text(packet: dict[str, Any]) -> str:
             for event in sources_model.LIFECYCLE_EVENTS
         )
     )
+    for event in sources_model.LIFECYCLE_EVENTS:
+        for observation in lifecycle[event].get("observations", []):
+            detail = f" detail={observation['detail']}" if observation.get("detail") else ""
+            lines.append(
+                f"  - {event} at={observation['at']} observed_by={observation['observed_by']}"
+                f"{detail} {_cite(observation['source'])}"
+            )
+    lines.append("notes:")
+    for note in packet["notes"]:
+        lines.append(f"  - {note['text']} {_cite(note['source'])}")
+    if not packet["notes"]:
+        lines.append("  (none applicable)")
     unresolved = packet["unresolved_applicability"]
     lines.append(f"unresolved_applicability: {len(unresolved)}")
     for s in unresolved:

@@ -381,17 +381,50 @@ def _contradictory_reads(projection: Projection) -> list[Diagnostic]:
     return out
 
 
+def usable_grant_value(fields: dict[str, Any]) -> bool:
+    """True when a grant states a value that can be applied as written.
+
+    The loader accepts any JSON for ``value``; a missing key, ``null``, blank
+    text or an empty collection names no grant at all and must not be read as
+    one.
+    """
+    if "value" not in fields:
+        return False
+    value = fields["value"]
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, dict)):
+        return bool(value)
+    return True
+
+
+def effective_budget_balance(fields: dict[str, Any]) -> tuple[Any, str] | None:
+    """(remaining, how) for one budget statement, or None when not derivable.
+
+    A supplied ``remaining`` is reproduced as stated; otherwise the balance is
+    derived from supplied ``limit`` and ``consumed``. Nothing else is inferred.
+    """
+    limit, consumed, remaining = (fields.get(k) for k in BUDGET_FIELDS)
+    if remaining is not None:
+        return remaining, f"supplied remaining={remaining}"
+    if limit is not None and consumed is not None:
+        return limit - consumed, f"derived limit={limit} - consumed={consumed}"
+    return None
+
+
 def _grant_conflicts(projection: Projection) -> list[Diagnostic]:
     out: list[Diagnostic] = []
     grants = projection.candidates_of("grant")
     denials = projection.candidates_of("denial")
     for g in grants:
-        if "subject" not in g.fields or "value" not in g.fields:
+        if "subject" not in g.fields or not usable_grant_value(g.fields):
             out.append(
                 Diagnostic(
                     "ambiguous_grant",
                     "unknown",
-                    "grant lacks a subject or value and cannot be applied as written",
+                    "grant lacks a subject or a usable value and cannot be applied as written",
                     [g.reference],
                 )
             )
@@ -460,11 +493,13 @@ def _budget_conflicts(projection: Projection) -> list[Diagnostic]:
     for name, group in sorted(by_name.items()):
         if len(group) < 2:
             continue
+        raw_conflict = False
         for key in BUDGET_FIELDS:
             supplied = {
                 json.dumps(b.fields.get(key)) for b in group if b.fields.get(key) is not None
             }
             if len(supplied) > 1:
+                raw_conflict = True
                 out.append(
                     Diagnostic(
                         "conflicting_budget",
@@ -473,6 +508,27 @@ def _budget_conflicts(projection: Projection) -> list[Diagnostic]:
                         [b.reference for b in group],
                     )
                 )
+        if raw_conflict:
+            continue
+        # Statements may state the same budget in different shapes (a bare
+        # remaining versus limit/consumed). Each raw field then appears once,
+        # so the balances each statement stands for are compared as well.
+        balances: list[tuple[Statement, Any, str]] = []
+        for b in group:
+            balance = effective_budget_balance(b.fields)
+            if balance is not None:
+                balances.append((b, balance[0], balance[1]))
+        if len({json.dumps(value) for _, value, _ in balances}) > 1:
+            described = "; ".join(f"{b.source_id}:{b.id} {how}" for b, _, how in balances)
+            out.append(
+                Diagnostic(
+                    "conflicting_budget",
+                    "conflict",
+                    f"budget {name!r} states different effective remaining balances "
+                    f"({described}); no balance is chosen",
+                    [b.reference for b, _, _ in balances],
+                )
+            )
     return out
 
 

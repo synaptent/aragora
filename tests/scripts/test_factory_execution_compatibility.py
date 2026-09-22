@@ -24,6 +24,7 @@ from tests.scripts import factory_execution_fixtures as fx
 from tests.scripts import test_factory_execution_characterization as char
 
 PREFLIGHT = fx.REPO_ROOT / "scripts" / "factory_execution_preflight.py"
+CLOCK_BOUNDARY = fx.REPO_ROOT / "tests" / "scripts" / "factory_execution_clock_boundary.py"
 CHILD = fx.REPO_ROOT / "tests" / "scripts" / "factory_execution_synthetic_child.py"
 TRUSTED_SOURCES = (
     fx.REPO_ROOT / "aragora" / "swarm" / "quorum_evidence.py",
@@ -95,6 +96,12 @@ SESSION = "synthetic-worker-session-40da"
 HEAD = "c" * 40
 ROUTE = "custom:VP:-Fable-5.1-0"
 FEATURE = "tier-aware-diagnostics-and-preserved-interfaces"
+SUPPLIED_NOW = "2026-09-22T06:00:00+00:00"
+FAR_FUTURE_DEADLINE = "2999-01-01T00:00:00+00:00"
+# The fixture deadline this file originally shipped with; the preflight also
+# reads its own clock, so the receipt case went red once real time reached it.
+OLD_FIXED_DEADLINE = "2026-09-22T18:00:00+00:00"
+EARLIER_DEADLINE = "2026-09-22T05:00:00+00:00"
 
 
 def _collector_help(tmp_path: Path) -> subprocess.CompletedProcess[bytes]:
@@ -269,20 +276,34 @@ def _eligible_observations() -> dict[str, Any]:
         "observations": {
             "head": {"value": HEAD, "observed_by": "synthetic gh pr view"},
             "dissent": {"unresolved": False, "observed_by": "synthetic merge-packet"},
-            "deadline": {
-                "expires_at": "2026-09-22T18:00:00+00:00",
-                "now": "2026-09-22T06:00:00+00:00",
-            },
+            # The preflight checks its own clock too, so the synthetic deadline
+            # must stay unexpired on real time; only the supplied clock is fixed.
+            "deadline": {"expires_at": FAR_FUTURE_DEADLINE, "now": SUPPLIED_NOW},
         },
     }
 
 
-def _write_receipt(tmp_path: Path) -> tuple[fx.CliRun, Path]:
-    inputs = tmp_path / "inputs"
+def _write_receipt(
+    tmp_path: Path,
+    *,
+    name: str = "preflight",
+    observations: dict[str, Any] | None = None,
+    wrapper_clock: str | None = None,
+) -> tuple[fx.CliRun, Path]:
+    """Run the real preflight around the synthetic child.
+
+    ``wrapper_clock`` routes the same argv through the test-only clock boundary
+    so the wrapper's own ``datetime.now`` reads that instant; the supplied
+    observation clock in ``observations`` is untouched either way.
+    """
+    inputs = tmp_path / name / "inputs"
     inputs.mkdir(parents=True, exist_ok=True)
     source = fx.write_source(inputs, _eligible_source())
-    observations = fx.write_source(inputs, _eligible_observations(), name="observations")
-    receipt_root = tmp_path / "receipts"
+    observations_path = fx.write_source(
+        inputs, observations or _eligible_observations(), name="observations"
+    )
+    receipt_root = tmp_path / name / "receipts"
+    marker = tmp_path / name / "child-started.txt"
     args = [
         "--source",
         str(source),
@@ -293,7 +314,7 @@ def _write_receipt(tmp_path: Path) -> tuple[fx.CliRun, Path]:
         "--expected-head",
         HEAD,
         "--observations",
-        str(observations),
+        str(observations_path),
         "--receipt-dir",
         str(receipt_root),
         "--json",
@@ -308,10 +329,107 @@ def _write_receipt(tmp_path: Path) -> tuple[fx.CliRun, Path]:
         "0",
         "--route",
         ROUTE,
+        "--marker",
+        str(marker),
     ]
-    run = fx.run_cli(tmp_path, "preflight", PREFLIGHT, args, sources=[source, observations])
+    if wrapper_clock is None:
+        run = fx.run_cli(tmp_path, name, PREFLIGHT, args, sources=[source, observations_path])
+    else:
+        run = fx.run_cli(
+            tmp_path,
+            name,
+            CLOCK_BOUNDARY,
+            ["--now", wrapper_clock, "--", *args],
+            sources=[source, observations_path],
+        )
     [receipt_dir] = [p for p in receipt_root.iterdir() if p.is_dir()]
     return run, receipt_dir / "receipt.json"
+
+
+def _deadline_view(receipt_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    gate = next(g for g in receipt["gates"] if g["gate"] == "dispatch_deadline")
+    return receipt, gate
+
+
+def test_compatibility_fixture_deadline_is_not_bound_to_the_wall_clock(tmp_path: Path) -> None:
+    # Run the shipped fixture with the wrapper clock pinned to the instant the
+    # old fixed deadline expired: the receipt case must still be eligible.
+    run, receipt_path = _write_receipt(
+        tmp_path, name="fixture-at-old-deadline", wrapper_clock=OLD_FIXED_DEADLINE
+    )
+    receipt, gate = _deadline_view(receipt_path)
+
+    assert run.exit_code == 0, run.stderr
+    assert run.sources_unchanged
+    assert b"synthetic wrapper clock injected: " + OLD_FIXED_DEADLINE.encode() in run.stderr
+    assert receipt["eligible"] is True and receipt["result"] == "success"
+    assert (tmp_path / "fixture-at-old-deadline" / "child-started.txt").exists()
+    assert gate["status"] == "pass"
+    clocks = {c["source"]: c for c in receipt["dispatch_deadline"]["clocks"]}
+    assert clocks["wrapper clock"]["now"] == OLD_FIXED_DEADLINE
+    assert clocks["wrapper clock"]["expired"] is False
+    assert clocks["supplied observation clock"]["now"] == SUPPLIED_NOW
+    assert receipt["dispatch_deadline"]["expires_at"] > OLD_FIXED_DEADLINE
+
+
+def test_old_fixed_deadline_blocked_the_receipt_case_at_the_wrapper_clock_boundary(
+    tmp_path: Path,
+) -> None:
+    # Characterizes the defect the fixture used to carry: an earlier supplied
+    # clock does not revive a deadline the wrapper's own clock has reached.
+    observations = _eligible_observations()
+    observations["observations"]["deadline"] = {
+        "expires_at": OLD_FIXED_DEADLINE,
+        "now": SUPPLIED_NOW,
+    }
+    run, receipt_path = _write_receipt(
+        tmp_path,
+        name="old-deadline-boundary",
+        observations=observations,
+        wrapper_clock=OLD_FIXED_DEADLINE,
+    )
+    receipt, gate = _deadline_view(receipt_path)
+
+    assert run.exit_code == 3, run.stderr
+    assert run.sources_unchanged
+    assert receipt["eligible"] is False and receipt["result"] == "preflight_blocked"
+    assert receipt["blocked_reasons"] == ["dispatch_deadline:blocked"]
+    assert receipt["child"]["launched"] is False
+    assert not (tmp_path / "old-deadline-boundary" / "child-started.txt").exists()
+    assert gate["status"] == "blocked"
+    assert (
+        f"dispatch deadline {OLD_FIXED_DEADLINE} already passed on wrapper clock"
+        in (gate["detail"])
+    )
+    clocks = {c["source"]: c for c in receipt["dispatch_deadline"]["clocks"]}
+    assert clocks["supplied observation clock"]["expired"] is False
+    assert clocks["wrapper clock"]["expired"] is True
+    assert clocks["wrapper clock"]["now"] == OLD_FIXED_DEADLINE
+
+
+def test_expired_deadline_still_blocks_on_the_real_wrapper_clock(tmp_path: Path) -> None:
+    # No clock injection: the production preflight reads real time and must
+    # still refuse a deadline that has genuinely passed on both clocks.
+    observations = _eligible_observations()
+    observations["observations"]["deadline"] = {
+        "expires_at": EARLIER_DEADLINE,
+        "now": SUPPLIED_NOW,
+    }
+    run, receipt_path = _write_receipt(
+        tmp_path, name="real-clock-expired", observations=observations
+    )
+    receipt, gate = _deadline_view(receipt_path)
+
+    assert run.exit_code == 3, run.stderr
+    assert b"synthetic wrapper clock injected" not in run.stderr
+    assert receipt["eligible"] is False and receipt["child"]["launched"] is False
+    assert gate["status"] == "blocked" and "already passed" in gate["detail"]
+    assert all(c["expired"] is True for c in receipt["dispatch_deadline"]["clocks"])
+    assert [c["source"] for c in receipt["dispatch_deadline"]["clocks"]] == [
+        "supplied observation clock",
+        "wrapper clock",
+    ]
 
 
 def test_execution_receipt_is_separate_from_prepared_evidence(tmp_path: Path) -> None:

@@ -269,6 +269,130 @@ def test_completeness_text_output_is_concise_and_sourced(tmp_path: Path) -> None
     assert fx.HISTORY_TEXT not in text
 
 
+def test_completeness_mixed_budget_representations_are_carried_and_flagged(
+    tmp_path: Path,
+) -> None:
+    document = fx.mission_source()
+    document["statements"].append(
+        {
+            "id": "workers-remaining",
+            "type": "budget",
+            "name": "factory-workers",
+            "remaining": 1,
+            "authority": "operator",
+            "applies_to": "*",
+            "ref": "steering.md:capacity",
+        }
+    )
+    mission = fx.write_source(tmp_path, document)
+    run = _build(tmp_path, "budget-mixed", mission, extra=["--format", "json"])
+
+    assert run.exit_code == 1, run.stderr
+    packet = run.json
+    assert packet["flags"] == ["conflicting_budget"]
+    [diag] = packet["diagnostics"]
+    assert fx.reference_keys(diag) == {"mission:workers-budget", "mission:workers-remaining"}
+    # Both balances are reproduced with their own derivation; neither is picked.
+    by_id = {b["source"]["statement_id"]: b for b in packet["budgets"]}
+    assert by_id["workers-budget"]["remaining"] == 2
+    assert by_id["workers-budget"]["balance_source"].startswith("derived")
+    assert by_id["workers-remaining"]["remaining"] == 1
+    assert by_id["workers-remaining"]["balance_source"] == "supplied"
+
+    text = _build(tmp_path, "budget-mixed-text", mission).text
+    assert "factory-workers: limit=4 consumed=2 remaining=2" in text
+    assert "factory-workers: limit=None consumed=None remaining=1 (supplied)" in text
+    assert "[conflict] conflicting_budget:" in text
+    assert "<- mission:workers-remaining (steering.md:capacity)" in text
+
+
+def _applicable_keys(document: dict) -> set[str]:
+    keys: set[str] = set()
+    for s in document["statements"]:
+        scope = s.get("applies_to")
+        if s["type"] == "history":
+            continue
+        if scope == "*" or (isinstance(scope, list) and fx.FEATURE in scope):
+            keys.add(f"{document['source_id']}:{s['id']}")
+    return keys
+
+
+def test_completeness_text_output_keeps_route_lifecycle_and_note_references(
+    tmp_path: Path,
+) -> None:
+    document = fx.mission_source()
+    document["statements"] += [
+        {
+            "id": "constraint-note",
+            "type": "note",
+            "text": "Use the owner-provided bounded inputs",
+            "applies_to": "*",
+            "ref": "steering.md:12",
+        },
+        {
+            "id": "started",
+            "type": "lifecycle",
+            "event": "started",
+            "at": "2026-09-22T05:40:25Z",
+            "observed_by": "worker_started progress event",
+            "detail": "modelId observed at start; backend route not independently observed",
+            "applies_to": [fx.FEATURE],
+        },
+        {
+            "id": "unrelated-note",
+            "type": "note",
+            "text": "OTHER FEATURE NOTE THAT MUST NOT BE COPIED",
+            "applies_to": [fx.OTHER_FEATURE],
+        },
+    ]
+    mission = fx.write_source(tmp_path, document)
+    as_json = _build(tmp_path, "refs-json", mission, extra=["--format", "json"])
+    assert as_json.exit_code == 0, as_json.stderr
+    [note] = as_json.json["notes"]
+    assert note["text"] == "Use the owner-provided bounded inputs"
+    assert note["source"]["ref"] == "steering.md:12"
+
+    run = _build(tmp_path, "refs-text", mission)
+    assert run.exit_code == 0, run.stderr
+    assert run.sources_unchanged
+    text = run.text
+    # Every applicable statement reference the JSON carries is also in the text.
+    missing = {key for key in _applicable_keys(document) if key not in text}
+    assert missing == set(), missing
+    # Routes and lifecycle keep their summary lines and now cite their statements.
+    assert (
+        f'routes: requested=supplied("{fx.AUTHOR_ROUTE}") configured=supplied("{fx.AUTHOR_ROUTE}") observed=unknown'
+        in text
+    )
+    assert f'  - requested="{fx.AUTHOR_ROUTE}" <- mission:route-requested' in text
+    assert f'  - configured="{fx.AUTHOR_ROUTE}" <- mission:route-configured' in text
+    assert (
+        "lifecycle: delivered=observed acknowledged=observed started=observed accepted_completion=unknown"
+        in text
+    )
+    assert (
+        "  - delivered at=2026-09-22T05:40:23Z observed_by=factory UI <- mission:delivered" in text
+    )
+    assert (
+        "  - acknowledged at=2026-09-22T05:40:24Z observed_by=factory UI <- mission:acknowledged"
+        in text
+    )
+    assert (
+        "  - started at=2026-09-22T05:40:25Z observed_by=worker_started progress event"
+        " detail=modelId observed at start; backend route not independently observed"
+        " <- mission:started" in text
+    )
+    assert "accepted_completion" in text and "accepted_completion=unknown" in text
+    assert "notes:" in text
+    assert (
+        "  - Use the owner-provided bounded inputs <- mission:constraint-note (steering.md:12)"
+        in text
+    )
+    assert "OTHER FEATURE NOTE" not in text
+    assert fx.HISTORY_TEXT not in text
+    assert "flags: none" in text
+
+
 def test_completeness_undeclared_feature_is_flagged(tmp_path: Path) -> None:
     mission = fx.write_source(tmp_path, fx.mission_source())
     run = fx.run_cli(
