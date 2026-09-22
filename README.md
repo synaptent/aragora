@@ -209,6 +209,222 @@ anchoring are in-flight. See the [proof ladder](#proof-ladder).
 - **Compliance buyer** — [Enterprise features](docs/enterprise/ENTERPRISE_FEATURES.md) → EU AI Act / SOC 2 status in [honest current state](#honest-current-state)
 - **Agent / tool builder** — the [ODR](docs/specs/OPEN_DECISION_RECEIPT.md) as the external contract → MCP tools → [API Reference](docs/api/API_REFERENCE.md)
 
+## Factory execution diagnostics (additive, non-evidence)
+
+Four read-only scripts help an operator check the instructions handed to an
+autonomous worker, project a concise dispatch packet, and preflight one bounded
+command with byte-preserving capture. They sit *around* the trusted review
+collector and settlement code and change none of it. Nothing they print is
+review evidence, quorum input, an allowance or a merge decision.
+
+| Script | Purpose | Exit codes |
+|--------|---------|------------|
+| `scripts/check_factory_execution_instructions.py` | Report contradictions, unknown applicability and unknown authority across explicit sources. Never picks a winner. | 0 clean · 1 findings · 2 unusable input |
+| `scripts/build_factory_execution_packet.py` | Project one feature into a packet: one next action, applicable grants/budgets with sources, acceptance refs, ownership, routes, lifecycle. History is counted, not copied. | 0 no flags · 1 flags · 2 unusable input |
+| `scripts/factory_execution_preflight.py` | Check nine gates from explicit inputs, then run one command with stdout/stderr captured from startup and write a NON-EVIDENCE receipt. | 0 accepted · 1 ran, not accepted · 2 unusable input · 3 blocked, no child |
+| `scripts/explain_factory_execution_tier.py` | Explain, for one scoped fixture only (PR 10137 at its exact head), why a settlement dry run is report-only. Skipped probes stay unknown. Cannot approve, merge or settle. | 0 explained and every independent gate positively observed (still not authority) · 1 not explainable · 2 unusable input |
+
+Run `--help` on any script for the full option list. Inputs are explicit JSON
+sources (`aragora-factory-execution-source/1`, see `scripts/factory_execution_sources.py`
+for the statement types) plus, for preflight, an observations document
+(`aragora-factory-execution-observations/1`). No prose is parsed and no other
+file is consulted.
+
+### Synthetic example
+
+The example below is a **documentation check with synthetic inputs**. It is not
+a pilot, not owner consent and not an allowance; the grant, owner and route in
+it are fixture values. Save these three files under a scratch directory
+(`example/` here) and run from the repository root with a sanitized
+environment (`ARAGORA_USE_SECRETS_MANAGER=false`, no provider keys).
+
+`example/source.json`:
+
+```json
+{
+  "schema": "aragora-factory-execution-source/1",
+  "source_id": "example",
+  "origin": "SYNTHETIC documentation example; not a real grant, owner or route",
+  "statements": [
+    {"id": "feature", "type": "feature", "feature_id": "docs-example",
+     "acceptance": ["VAL-DOCS-001"], "applies_to": ["docs-example"]},
+    {"id": "next", "type": "next_action", "text": "Run the synthetic child once",
+     "applies_to": ["docs-example"], "ref": "README.md:example"},
+    {"id": "route-grant", "type": "grant", "subject": "child_route",
+     "value": "synthetic-route", "authority": "synthetic example authority",
+     "applies_to": "*"},
+    {"id": "allowance", "type": "grant", "subject": "execution_allowance",
+     "value": "synthetic example allowance (no live proof)",
+     "authority": "synthetic example authority", "applies_to": ["docs-example"]},
+    {"id": "budget", "type": "budget", "name": "example-attempts",
+     "limit": 1, "consumed": 0, "authority": "synthetic example authority",
+     "applies_to": "*"},
+    {"id": "owner", "type": "ownership", "kind": "shared",
+     "owner_session": "example-session", "applies_to": "*"},
+    {"id": "requested", "type": "route", "stage": "requested",
+     "value": "synthetic-route", "applies_to": "*"},
+    {"id": "configured", "type": "route", "stage": "configured",
+     "value": "synthetic-route", "applies_to": "*"}
+  ]
+}
+```
+
+`example/steering.json` (a second source that contradicts the first):
+
+```json
+{
+  "schema": "aragora-factory-execution-source/1",
+  "source_id": "steering",
+  "origin": "SYNTHETIC documentation example of a contradicting second source",
+  "statements": [
+    {"id": "read-ok", "type": "read_required", "path": "/example/contract.md",
+     "applies_to": ["docs-example"]},
+    {"id": "read-no", "type": "read_denied", "path": "/example/contract.md",
+     "applies_to": ["docs-example"]},
+    {"id": "budget", "type": "budget", "name": "example-attempts",
+     "limit": 1, "consumed": 1, "authority": "synthetic example authority",
+     "applies_to": "*"}
+  ]
+}
+```
+
+`example/observations.json` (what the operator actually observed; omitting it
+leaves head, dissent and deadline unknown):
+
+```json
+{
+  "schema": "aragora-factory-execution-observations/1",
+  "observations": {
+    "head": {"value": "0000000000000000000000000000000000000000",
+             "observed_by": "synthetic example"},
+    "dissent": {"unresolved": false, "observed_by": "synthetic example"},
+    "deadline": {"expires_at": "2099-01-01T00:00:00Z"}
+  }
+}
+```
+
+Check and project:
+
+```bash
+# exit 0: no contradiction among the supplied statements (not authorization)
+python scripts/check_factory_execution_instructions.py \
+  --source example/source.json --feature docs-example
+
+# exit 1: contradictory_read and conflicting_budget, each citing both sides;
+# neither source is edited and no balance is chosen
+python scripts/check_factory_execution_instructions.py \
+  --source example/source.json --source example/steering.json \
+  --feature docs-example --json
+
+# exit 0: packet with one next action, both grants, the derived budget
+# balance, shared owner, requested/configured routes; observed route and all
+# four lifecycle facts stay "unknown" because nothing supplied them
+python scripts/build_factory_execution_packet.py \
+  --source example/source.json --feature docs-example --format text
+```
+
+Preflight (`--session` is the worker's own session id; `--expected-head` is
+the exact head the dispatch was prepared for; the child after `--` is the
+naturally terminating synthetic child from the test suite):
+
+```bash
+# exit 3, no child launched: head, dissent and dispatch_deadline are unknown
+# because no observations document was supplied. Unknown blocks, like failed.
+python scripts/factory_execution_preflight.py \
+  --source example/source.json --feature docs-example \
+  --session example-session \
+  --expected-head 0000000000000000000000000000000000000000 \
+  --receipt-dir .aragora/factory-execution/receipts \
+  -- python tests/scripts/factory_execution_synthetic_child.py --exit 0
+
+# exit 3, no child launched: the preservation gate refuses the unchanged
+# trusted collector route before anything runs (see "Known blocks" below)
+python scripts/factory_execution_preflight.py \
+  --source example/source.json --feature docs-example \
+  --session example-session \
+  --expected-head 0000000000000000000000000000000000000000 \
+  --observations example/observations.json \
+  --receipt-dir .aragora/factory-execution/receipts \
+  -- python scripts/collect_quorum_evidence.py --help
+
+# exit 0: all nine gates pass, the child runs once, its bytes land in
+# stdout.bin/stderr.bin, and it self-reports the route so the verdict is
+# "match". accepted_as_authorized_execution is still NOT review evidence.
+python scripts/factory_execution_preflight.py \
+  --source example/source.json --feature docs-example \
+  --session example-session \
+  --expected-head 0000000000000000000000000000000000000000 \
+  --observations example/observations.json \
+  --receipt-dir .aragora/factory-execution/receipts \
+  -- python tests/scripts/factory_execution_synthetic_child.py \
+     --stdout-hex 68656c6c6f0a --exit 0 --route synthetic-route
+```
+
+Each preflight run creates a new `<receipt-dir>/<UTC stamp>-<8 hex>/` directory
+holding `receipt.json` and, when a child was launched, `stdout.bin` and
+`stderr.bin`. Existing directories are never touched. Receipt output is
+prefixed with the banner `EXECUTION RECEIPT. NON-EVIDENCE` and ends with
+`evidence: false; authority_resolved: false`.
+
+### What the receipts do and do not say
+
+- **NON-EVIDENCE.** A receipt describes transport and capture only. It is not a
+  review, not quorum evidence, not a settlement input and not an allowance. It
+  refunds no consumed attempt, substitutes no reviewer family and infers no
+  provider or account isolation. Feeding a receipt to the collector as
+  `--prepared-json` is rejected.
+- **Originals are preserved.** Child stdout/stderr are written as raw bytes
+  from startup, including partial output when the child exits nonzero or
+  overruns an observe-only deadline. The receipt references them by path,
+  size and sha256; it never replaces them with a decoded summary.
+- **Routes stay separate.** `requested` and `configured` come from the sources
+  you supplied. `observed` comes only from what the child itself wrote to the
+  path in `ARAGORA_FACTORY_EXECUTION_ROUTE_OBSERVATION`. No observation means
+  `unknown`, and the verdict is `unknown`, not `match`. A UI-saved model
+  setting or a parent's selection is never treated as proof of the child's
+  route, and no fallback route is substituted.
+- **Fail closed.** Gates run in order: `head`, `dissent`, `ownership`, `route`,
+  `allowance`, `budgets`, `dispatch_deadline`, `command_deadline`,
+  `preservation`. Any gate that is `blocked` **or** `unknown` blocks the run
+  and no child starts. Local custody records are not shared-owner exclusion
+  proof (the ownership gate needs `kind: "shared"` naming your session); grants
+  and budgets without an `authority` are unknown; exhausted budgets block
+  without any refund or invented fallback spending.
+- **Only success plus an observed matching route exits 0.** Partial output,
+  timeout, transport failure, mismatched or unobserved route exit 1: the
+  command ran, but it is not accepted as authorized execution.
+
+### Known blocks
+
+- **Trusted collector cleanup.** The unchanged `collect_quorum_evidence.py`
+  (also as `-m ... collect_quorum_evidence` or `review-queue collect-evidence`)
+  deletes reviewer output, MCP config and lint bodies inside `finally` blocks.
+  Outer capture, `TMPDIR` relocation, polling and interception do not preserve
+  that scratch, so the preservation gate refuses the route before launch. This
+  is a known-route detector over argv tokens; shell wrappers, `-c` snippets,
+  imports and argparse prefix abbreviations are outside it.
+- **Unsafe deadlines.** `--deadline-mode terminate` and any command carrying
+  `--overall-timeout` are refused: honoring them would require killing or
+  signalling a process, which these tools do not do. `--deadline-mode observe`
+  records an overrun after natural exit; a hanging child keeps the wrapper
+  waiting. That is a stated capability limit, not a guarantee.
+- **Separate retention proposal, not approved, not implemented.**
+  [docs/specs/factory-execution-retention-tier4-proposal.md](docs/specs/factory-execution-retention-tier4-proposal.md)
+  describes an opt-in owned output directory for the collector. It is a Tier-4
+  change to trusted code and needs explicit operator approval before any
+  implementation. Nothing on this branch implements it.
+
+### Status
+
+The implementation and its fixtures (`tests/scripts/test_factory_execution_*.py`)
+were independently reviewed and validated. This README section was checked by
+running the help text and the synthetic examples above; that check is
+documentation only. The single bounded comparison pilot described in the
+mission (one already-authorized eligible unit, under its own current grant,
+remaining named budget and current owner consent) has **not** been performed
+and remains pending until a genuine eligible unit, consent and allowance are
+established. Running these examples grants none of those.
+
 ## Documentation
 
 - [Quickstart](docs/quickstart.md) · [Cold Reviewer Guide](docs/COLD_REVIEWER_GUIDE.md) · [CLI Reference](docs/CLI_REFERENCE.md)
