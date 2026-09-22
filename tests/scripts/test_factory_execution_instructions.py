@@ -230,7 +230,7 @@ def test_conflicts_inconsistent_supplied_budget_arithmetic_is_flagged(tmp_path: 
     assert fx.reference_keys(budget) == {"mission:workers-budget"}
 
 
-def _with_remaining_only_budget(remaining: int) -> dict:
+def _with_remaining_only_budget(remaining: int | float) -> dict:
     """mission_source plus a second factory-workers budget stated as a bare balance."""
     document = fx.mission_source()
     document["statements"].append(
@@ -300,6 +300,74 @@ def test_conflicts_mixed_budget_representations_with_equal_balances_are_consiste
     assert run.sources_unchanged
     assert run.json["diagnostics"] == []
     assert run.json["summary"] == {"conflict": 0, "unknown": 0}
+
+
+def test_conflicts_mixed_budget_representations_with_equal_float_balance_are_consistent(
+    tmp_path: Path,
+) -> None:
+    # limit=4/consumed=2 derives 2; a supplied remaining=2.0 states the same
+    # balance and is only spelled differently in JSON.
+    mission = fx.write_source(tmp_path, _with_remaining_only_budget(2.0))
+    assert b"2.0" in mission.read_bytes()
+    run = fx.run_cli(
+        tmp_path,
+        "budget-mixed-equal-float",
+        fx.CHECKER,
+        [*fx.source_args(mission), "--feature", fx.FEATURE, "--json"],
+        sources=[mission],
+    )
+    assert run.exit_code == 0, run.stderr
+    assert run.sources_unchanged
+    assert run.json["diagnostics"] == []
+    assert run.json["summary"] == {"conflict": 0, "unknown": 0}
+
+
+def test_conflicts_same_budget_field_stated_as_equal_int_and_float_is_consistent(
+    tmp_path: Path,
+) -> None:
+    # Both statements supply the raw remaining field: 2 and 2.0 are one value.
+    document = _with_remaining_only_budget(2.0)
+    document["statements"].append(
+        {
+            "id": "workers-remaining-int",
+            "type": "budget",
+            "name": "factory-workers",
+            "remaining": 2,
+            "authority": "operator",
+            "applies_to": "*",
+            "ref": "steering.md:capacity-restated",
+        }
+    )
+    mission = fx.write_source(tmp_path, document)
+    run = fx.run_cli(
+        tmp_path,
+        "budget-raw-equal-float",
+        fx.CHECKER,
+        [*fx.source_args(mission), "--feature", fx.FEATURE, "--json"],
+        sources=[mission],
+    )
+    assert run.exit_code == 0, run.stderr
+    assert run.sources_unchanged
+    assert run.json["diagnostics"] == []
+
+    # A genuinely different raw value still conflicts with every reference kept.
+    document["statements"][-1]["remaining"] = 1
+    differing = fx.write_source(tmp_path, document, name="mission-differing.json")
+    run = fx.run_cli(
+        tmp_path,
+        "budget-raw-differing",
+        fx.CHECKER,
+        [*fx.source_args(differing), "--feature", fx.FEATURE, "--json"],
+        sources=[differing],
+    )
+    assert run.exit_code == 1, run.stderr
+    conflicts = fx.diagnostics_by_code(run.json)["conflicting_budget"]
+    assert any("differing remaining values" in c["message"] for c in conflicts)
+    assert all(
+        fx.reference_keys(c)
+        == {"mission:workers-budget", "mission:workers-remaining", "mission:workers-remaining-int"}
+        for c in conflicts
+    )
 
 
 # --- failure paths ------------------------------------------------------------

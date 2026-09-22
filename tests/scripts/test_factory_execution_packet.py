@@ -306,6 +306,45 @@ def test_completeness_mixed_budget_representations_are_carried_and_flagged(
     assert "<- mission:workers-remaining (steering.md:capacity)" in text
 
 
+def test_completeness_equal_int_and_float_budget_balances_are_carried_without_flag(
+    tmp_path: Path,
+) -> None:
+    document = fx.mission_source()
+    document["statements"].append(
+        {
+            "id": "workers-remaining",
+            "type": "budget",
+            "name": "factory-workers",
+            "remaining": 2.0,
+            "authority": "operator",
+            "applies_to": "*",
+            "ref": "steering.md:capacity",
+        }
+    )
+    mission = fx.write_source(tmp_path, document)
+    run = _build(tmp_path, "budget-mixed-equal-float", mission, extra=["--format", "json"])
+
+    assert run.exit_code == 0, run.stderr
+    assert run.sources_unchanged
+    packet = run.json
+    assert packet["flags"] == [] and packet["diagnostics"] == []
+    # Each statement keeps its own supplied value and derivation; 2.0 is not
+    # rewritten to 2 and neither balance is chosen over the other.
+    by_id = {b["source"]["statement_id"]: b for b in packet["budgets"]}
+    assert by_id["workers-budget"]["remaining"] == 2
+    assert by_id["workers-budget"]["balance_source"].startswith("derived")
+    assert by_id["workers-remaining"]["remaining"] == 2.0
+    assert by_id["workers-remaining"]["balance_source"] == "supplied"
+    assert b'"remaining": 2.0' in run.stdout
+    assert _refs(packet["budgets"]) == {"mission:workers-budget", "mission:workers-remaining"}
+
+    text = _build(tmp_path, "budget-mixed-equal-float-text", mission).text
+    assert "factory-workers: limit=4 consumed=2 remaining=2" in text
+    assert "factory-workers: limit=None consumed=None remaining=2.0 (supplied)" in text
+    assert "conflicting_budget" not in text
+    assert "flags: none" in text
+
+
 def _applicable_keys(document: dict) -> set[str]:
     keys: set[str] = set()
     for s in document["statements"]:

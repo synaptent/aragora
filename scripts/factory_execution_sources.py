@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -414,6 +415,16 @@ def effective_budget_balance(fields: dict[str, Any]) -> tuple[Any, str] | None:
     return None
 
 
+def _budget_numbers_differ(values: Iterable[Any]) -> bool:
+    """True when supplied budget numbers are not all one value.
+
+    Budget fields are loaded as int or float, so ``2`` and ``2.0`` state the
+    same balance even though they serialize to different JSON text. Exact
+    numeric equality is the only comparison made; nothing is rounded.
+    """
+    return len(set(values)) > 1
+
+
 def _grant_conflicts(projection: Projection) -> list[Diagnostic]:
     out: list[Diagnostic] = []
     grants = projection.candidates_of("grant")
@@ -495,10 +506,8 @@ def _budget_conflicts(projection: Projection) -> list[Diagnostic]:
             continue
         raw_conflict = False
         for key in BUDGET_FIELDS:
-            supplied = {
-                json.dumps(b.fields.get(key)) for b in group if b.fields.get(key) is not None
-            }
-            if len(supplied) > 1:
+            supplied = [b.fields.get(key) for b in group if b.fields.get(key) is not None]
+            if _budget_numbers_differ(supplied):
                 raw_conflict = True
                 out.append(
                     Diagnostic(
@@ -518,7 +527,7 @@ def _budget_conflicts(projection: Projection) -> list[Diagnostic]:
             balance = effective_budget_balance(b.fields)
             if balance is not None:
                 balances.append((b, balance[0], balance[1]))
-        if len({json.dumps(value) for _, value, _ in balances}) > 1:
+        if _budget_numbers_differ(value for _, value, _ in balances):
             described = "; ".join(f"{b.source_id}:{b.id} {how}" for b, _, how in balances)
             out.append(
                 Diagnostic(

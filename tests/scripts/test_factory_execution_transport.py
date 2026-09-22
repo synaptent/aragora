@@ -513,7 +513,7 @@ def test_preflight_restrictive_statement_of_unknown_applicability_makes_gate_unk
         assert result.receipt["allowance"]["status"] == "unknown"
 
 
-def _workers_remaining_budget(remaining: int) -> dict[str, Any]:
+def _workers_remaining_budget(remaining: int | float) -> dict[str, Any]:
     return {
         "id": "workers-remaining",
         "type": "budget",
@@ -558,6 +558,31 @@ def test_preflight_mixed_budget_representations_with_equal_balances_pass(
     assert result.exit_code == EXIT_ACCEPTED, result.run.stderr
     assert result.gate("budgets")["status"] == "pass"
     assert sorted(b["remaining"] for b in result.receipt["budgets"]) == [2, 2]
+
+
+def test_preflight_mixed_budget_representations_with_equal_float_balance_pass(
+    tmp_path: Path,
+) -> None:
+    # limit=4/consumed=2 derives 2; supplied remaining=2.0 is the same balance.
+    source = eligible_source()
+    source["statements"].append(_workers_remaining_budget(2.0))
+    result = run_preflight(
+        tmp_path, "budget-mixed-equal-float", source=source, observations=eligible_observations()
+    )
+    receipt = result.receipt
+
+    assert result.exit_code == EXIT_ACCEPTED, result.run.stderr
+    assert result.child_started is True
+    assert receipt["eligible"] is True and receipt["blocked_reasons"] == []
+    assert result.gate("budgets")["status"] == "pass"
+    assert receipt["result"] == "success"
+    assert receipt["accepted_as_authorized_execution"] is True
+    # Each statement's value is reproduced as supplied, with no chosen balance.
+    by_id = {b["source"]["statement_id"]: b for b in receipt["budgets"]}
+    assert by_id["workers-budget"]["remaining"] == 2
+    assert by_id["workers-remaining"]["remaining"] == 2.0
+    assert isinstance(by_id["workers-remaining"]["remaining"], float)
+    assert receipt["attempt_accounting"]["refunded"] is False
 
 
 def test_preflight_grant_of_unknown_applicability_authorizes_nothing(tmp_path: Path) -> None:
