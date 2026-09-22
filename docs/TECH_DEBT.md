@@ -143,6 +143,17 @@ reports. It is independent of required-check umbrellas. The existing
   existing error-code overrides stay unchanged. The baseline tracks module
   membership (859 keys / 859 occurrences), not annotation counts. Remove modules from
   the block as they become typed, then run the shrink-only update.
+- Thirteen names in that override block resolve to no module on disk:
+  `aragora.server.handlers.{_oauth_impl, backup_handler, backup_offsite_handler,
+  decision_analytics, differentiation, gdpr_deletion, moderation_analytics,
+  outcome_dashboard, privacy, scim_handler, security_debate, system_health,
+  threat_intel}`. Their exemptions are inert; they were dead before the block
+  was adopted and are kept as the literal `GRANDFATHERED_UNRESOLVED` set in
+  `scripts/ci/check_mypy_override_resolvability.py` (no baseline file, hand
+  edited, shrink only). Every other name must resolve statically or the
+  `readiness-lint-root` gate fails; see [RATCHETS.md](RATCHETS.md). Clean-up
+  is to delete the inert entries from `pyproject.toml`, shrink the exemption
+  ratchet, and remove the names from the set in the same commit.
 - The operator authorized one file-size re-adoption on 2026-09-05 before
   enabling the gate. Three tracked files already exceeded 2,000 lines at
   mission-base but were absent from the original 32-entry census:

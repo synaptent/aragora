@@ -282,6 +282,27 @@ command), where the count is `len(findings)`.
   root regardless of cwd. Exit codes: 0 subset, 1 growth (added names printed),
   2 baseline/config/usage error. `--update` creates or shrinks the baseline;
   growth requires `--update --allow-grow --reason "<why>"`.
+- **mypy override resolvability.** `scripts/ci/check_mypy_override_resolvability.py`
+  runs right after the exemption ratchet in `readiness-lint-root`. An override
+  whose module name matches nothing is silently inert: mypy never warns, the
+  exemption evaporates and the global rule applies wherever the module actually
+  lives (30 exemptions vanished this way when handler modules were relocated
+  into sub-packages). The check maps every concrete name in the
+  `disallow_untyped_defs = false` block to `<pkg>/<mod>.py` or
+  `<pkg>/<mod>/__init__.py` under the repository root and tests for existence;
+  it never imports application code. A directory without `__init__.py` or a
+  `.pyi` stub alone does not resolve. Only the literal `GRANDFATHERED_UNRESOLVED`
+  set in the script is tolerated: the 13 `aragora.server.handlers.*` names that
+  were already dead when the block was adopted. There is no baseline file, no
+  `--update`, `--adopt` or discovery mode; the set is edited by hand and only
+  shrinks (the check prints a note when a tolerance is no longer used). Exit
+  codes: 0 clean, 1 at least one other unresolved name, 2 pyproject shape, I/O
+  or usage error. Each failure line names the ratchet key and the property it
+  violates. Three independent properties govern the same block, and a rename
+  must satisfy all of them: membership (the ratchet above), ordering
+  (`tests/ci/test_check_mypy_overrides.py::test_repository_has_one_sorted_relaxation_block`
+  requires one sorted, duplicate-free block) and resolvability (this check).
+  `--source-root` and `--report-json` exist for tests and CI reports.
 - **Required full mypy tier.** `bash scripts/test_tiers.sh typecheck` calls
   `scripts/ci/mypy_with_baseline.py --baseline scripts/baselines/root-mypy-full.json`.
   This mode uses the shared JSON ratchet, not the legacy `.mypy-baseline`

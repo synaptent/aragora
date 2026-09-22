@@ -428,6 +428,8 @@ readiness-lint-root:
 	python3 scripts/ci/check_mypy_overrides.py \
 		--baseline scripts/baselines/root-mypy-overrides.json \
 		--report-json "$(READINESS_REPORT_DIR)/root-mypy-overrides.report.json" && \
+	python3 scripts/ci/check_mypy_override_resolvability.py \
+		--report-json "$(READINESS_REPORT_DIR)/root-mypy-override-resolvability.report.json" && \
 	python3 scripts/ci/check_todo_ratchet.py \
 		--baseline scripts/baselines/root-todo.json \
 		--report-json "$(READINESS_REPORT_DIR)/root-todo.report.json" && \
