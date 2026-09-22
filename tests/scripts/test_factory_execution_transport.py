@@ -709,6 +709,29 @@ def test_receipts_text_output_names_the_receipt_and_non_evidence(tmp_path: Path)
                 "424242",
             ],
         ),
+        (
+            "collector-module",
+            [
+                sys.executable,
+                "-m",
+                "scripts.collect_quorum_evidence",
+                "--repo",
+                "synaptent/aragora",
+                "--pr",
+                "424242",
+            ],
+        ),
+        (
+            "collector-module-attached",
+            [
+                sys.executable,
+                "-mscripts.collect_quorum_evidence",
+                "--repo",
+                "synaptent/aragora",
+                "--pr",
+                "424242",
+            ],
+        ),
     ],
 )
 def test_preservation_destructive_trusted_collector_is_refused_before_launch(
@@ -742,15 +765,22 @@ def test_preservation_terminating_deadline_mode_is_refused(tmp_path: Path) -> No
     assert result.receipt["blocked_reasons"] == ["command_deadline:blocked"]
 
 
-def test_preservation_overall_timeout_flag_is_refused_as_unsafe_deadline(tmp_path: Path) -> None:
-    marker = tmp_path / "preservation-overall" / "child-started.txt"
+@pytest.mark.parametrize(
+    ("name", "flag_tokens"),
+    [("separate", ["--overall-timeout", "5"]), ("equals", ["--overall-timeout=5"])],
+)
+def test_preservation_overall_timeout_flag_is_refused_as_unsafe_deadline(
+    tmp_path: Path, name: str, flag_tokens: list[str]
+) -> None:
+    marker = tmp_path / f"preservation-overall-{name}" / "child-started.txt"
     result = run_preflight(
         tmp_path,
-        "preservation-overall",
+        f"preservation-overall-{name}",
         observations=eligible_observations(),
-        command=[*child_argv(marker=marker), "--overall-timeout", "5"],
+        command=[*child_argv(marker=marker), *flag_tokens],
     )
     assert_blocked_without_launch(result, "command_deadline", "--overall-timeout")
+    assert result.receipt["command_deadline"]["enforcement"] == "refused"
     assert "killpg" in result.gate("command_deadline")["detail"]
 
 

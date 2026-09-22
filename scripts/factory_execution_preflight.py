@@ -70,8 +70,13 @@ SHARED_OWNERSHIP_KIND = "shared"
 # Command shapes that reach the unchanged trusted collector. Its cleanup runs in
 # ``finally`` blocks, so no outer capture, TMPDIR relocation, polling or
 # interception preserves the scratch it deletes; see
-# docs/specs/factory-execution-retention-tier4-proposal.md.
+# docs/specs/factory-execution-retention-tier4-proposal.md. This is a known-route
+# detector over argv tokens: script path, ``-m`` module (separate or attached)
+# and CLI subcommand forms. Routes that hide the collector behind ``-c``, a
+# shell wrapper or an import are outside it, as are argparse prefix
+# abbreviations of the unsafe deadline flag.
 KNOWN_DESTRUCTIVE_BASENAMES = frozenset({"collect_quorum_evidence.py"})
+KNOWN_DESTRUCTIVE_MODULES = frozenset({"collect_quorum_evidence"})
 KNOWN_DESTRUCTIVE_SUBCOMMANDS = (("review-queue", "collect-evidence"),)
 UNSAFE_DEADLINE_FLAGS = frozenset({"--overall-timeout"})
 
@@ -557,7 +562,7 @@ def gate_command_deadline(
     if mode == DEADLINE_MODE_TERMINATE:
         view["enforcement"] = "refused"
         return _gate("command_deadline", GATE_BLOCKED, TERMINATION_EXPLANATION), view
-    unsafe = sorted(UNSAFE_DEADLINE_FLAGS.intersection(command))
+    unsafe = unsafe_deadline_flags(command)
     if unsafe:
         view["enforcement"] = "refused"
         gate = _gate(
@@ -572,10 +577,33 @@ def gate_command_deadline(
     return _gate("command_deadline", GATE_PASS, "observe-only deadline handling"), view
 
 
+def unsafe_deadline_flags(command: list[str]) -> list[str]:
+    """Return argv tokens that carry an unsafe deadline flag, bare or ``--flag=value``."""
+    return sorted(
+        token
+        for token in command
+        if any(token == flag or token.startswith(f"{flag}=") for flag in UNSAFE_DEADLINE_FLAGS)
+    )
+
+
+def _module_argument(command: list[str], index: int) -> str | None:
+    """Return the module named by ``-m`` at ``index`` (``-m mod`` or ``-mmod``), if any."""
+    token = command[index]
+    if token == "-m":
+        return command[index + 1] if index + 1 < len(command) else None
+    if token.startswith("-m") and not token.startswith("--"):
+        return token[2:] or None
+    return None
+
+
 def known_destructive_route(command: list[str]) -> str | None:
     for token in command:
         if os.path.basename(token) in KNOWN_DESTRUCTIVE_BASENAMES:
             return f"command invokes trusted collector {os.path.basename(token)}"
+    for index in range(len(command)):
+        module = _module_argument(command, index)
+        if module is not None and module.rpartition(".")[2] in KNOWN_DESTRUCTIVE_MODULES:
+            return f"command invokes trusted collector module {module}"
     for first, second in KNOWN_DESTRUCTIVE_SUBCOMMANDS:
         for index in range(len(command) - 1):
             if command[index] == first and command[index + 1] == second:
