@@ -375,6 +375,25 @@ interpreter to use when `python` on `PATH` is not the project environment:
 MYPY_CACHE_DIR="$(mktemp -d)" bash scripts/test_tiers.sh typecheck
 ```
 
+What a passing run proves depends on the tree it ran against:
+
+- **Current-head typing proof.** The focused suite command and the full-tier
+  typecheck above check typing and preserved behaviour for the tree that is
+  checked out, and only for that tree.
+- **Direct and sequential relocation proof.** Evidence that the same typed
+  edits still hold once main's handler relocation is applied is separate. It
+  comes from running the same checks on independently built trees: the branch
+  merged directly with the pinned main commit that relocates these modules
+  ("direct"), and the ordered stack of branches merged one after another onto
+  that main ("sequential"). Check each tree from its own isolated, complete
+  snapshot, for example a `git archive` of the merged tree extracted to a
+  scratch directory, and run the commands from that directory with
+  `TYPING_SNAPSHOT_ROOT` set to it. Module origins (`__file__`) must resolve
+  inside that snapshot, not to the editable checkout the environment was
+  installed from.
+
+A pass on one of these trees does not prove the others.
+
 When writing or extending these suites:
 
 - **Await decorated results before inspecting them.** Entry points wrapped by
