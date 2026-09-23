@@ -16,6 +16,7 @@ property and their types/relationships are asserted in code.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib
 import importlib.util
 import inspect
@@ -24,11 +25,13 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
 import traceback
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
@@ -356,6 +359,20 @@ def _make_backup(manager: Any, source_db: Path) -> Any:
     backup = manager.create_backup(source_path=source_db)
     assert backup.verified is True
     return backup
+
+
+def _rows_digest(db_path: Path) -> str:
+    """SHA-256 of the fixture ``debates`` rows, read through a read-only connection."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        rows = conn.execute("SELECT id, topic FROM debates ORDER BY id").fetchall()
+    finally:
+        conn.close()
+    return hashlib.sha256(json.dumps(rows).encode("utf-8")).hexdigest()
+
+
+def _file_digest(path: Path) -> str | None:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
 # ---------------------------------------------------------------------------
@@ -907,6 +924,236 @@ class TestTYPEADMIN003FastAPIBridge:
         observation["body"] = norm(response.json(), roots, known)
         observe(record_property, observation, raw={"case": case, "body": response.json()})
 
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "default_present",
+            "default_absent",
+            "explicit_allowed",
+            "allowed_base_iteration",
+            "missing",
+            "traversal",
+            "outside_allowed",
+            "invalid_backup_type",
+            "verify_restore_dry_run",
+            "unauthenticated",
+        ],
+    )
+    def test_TYPEADMIN_001_bridge_create(
+        self,
+        case: str,
+        client,
+        manager,
+        backup_paths: dict[str, Path],
+        source_db: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        rbac_enabled,
+        record_property,
+    ) -> None:
+        from aragora.backup.manager import BackupManager
+        from aragora.server.fastapi.dependencies.auth import require_authenticated
+
+        module = flat("backup_handler")
+        roots = tmp_roots(tmp_path)
+        known: dict[str, str] = {}
+        auth = context("backups:read", "backups:create", "backups:verify", "backups:restore")
+        # Default-source discovery reads ARAGORA_DATA_DIR (set by ``backup_paths``) and
+        # ARAGORA_DB_MODE; pin the mode so the default name is ``core.db``.
+        monkeypatch.setenv("ARAGORA_DB_MODE", "consolidated")
+        default_source = tmp_path / "default-data" / "core.db"
+        outside = tmp_path / "outside" / "source.db"
+        body: dict[str, Any] = {"source_path": "source.db"}
+        expected_source: Path | None = source_db.resolve()
+
+        if case == "default_present":
+            default_source.parent.mkdir()
+            shutil.copyfile(source_db, default_source)
+            monkeypatch.setenv("ARAGORA_DATA_DIR", str(default_source.parent))
+            body, expected_source = {}, default_source.resolve()
+        elif case == "default_absent":
+            body, expected_source = {}, None
+        elif case == "allowed_base_iteration":
+            other_base = tmp_path / "other-base"
+            other_base.mkdir()
+            monkeypatch.setattr(
+                module,
+                "_ALLOWED_BACKUP_SOURCE_DIRS",
+                [
+                    (tmp_path / "absent-base").resolve(),
+                    other_base.resolve(),
+                    backup_paths["data"].resolve(),
+                ],
+            )
+        elif case in {"missing", "traversal", "outside_allowed"}:
+            outside.parent.mkdir()
+            shutil.copyfile(source_db, outside)
+            body = {
+                "source_path": {
+                    "missing": "missing.db",
+                    "traversal": "../outside/source.db",
+                    "outside_allowed": str(outside.resolve()),
+                }[case]
+            }
+            expected_source = None
+        elif case == "invalid_backup_type":
+            body = {"source_path": "source.db", "backup_type": "weekly"}
+            expected_source = None
+        elif case == "unauthenticated":
+            expected_source = None
+
+        sources = {"source": source_db, "default_source": default_source, "outside": outside}
+        present = {role: path for role, path in sources.items() if path.exists()}
+        digests_before = {
+            role: (_rows_digest(path), _file_digest(path)) for role, path in present.items()
+        }
+        assert manager.list_backups() == []
+
+        if case != "unauthenticated":
+            client.app.dependency_overrides[require_authenticated] = lambda: auth
+        created = client.post("/api/v2/backups", json=body)
+        created_body = created.json()
+        client.app.dependency_overrides[require_authenticated] = lambda: auth
+        manifest = manager.list_backups()
+        listing = client.get("/api/v2/backups")
+        stats = client.get("/api/v2/backups/stats")
+        observation: dict[str, Any] = {"case": case}
+
+        if expected_source is not None:
+            assert created.status_code == 201, created.text
+            backup = created_body["backup"]
+            known[backup["id"]] = "<backup_0>"
+            assert created_body["message"] == f"Backup created: {backup['id']}"
+            assert backup["source_path"] == str(expected_source)
+            assert backup["verified"] is True
+            assert backup["tables"] == ["debates"]
+            assert backup["row_counts"] == {"debates": 3}
+            assert [b.id for b in manifest] == [backup["id"]]
+            assert stats.json()["stats"]["latest_backup"]["id"] == backup["id"]
+        else:
+            assert manifest == []
+            if case == "unauthenticated":
+                assert created.status_code == 401
+                assert created_body["detail"] == "Authentication required"
+            elif case == "default_absent":
+                assert created.status_code == 404
+                assert created_body["error"] == "Default backup source not found"
+            elif case == "invalid_backup_type":
+                assert created.status_code == 400
+                assert created_body["error"] == (
+                    "Invalid backup_type: weekly. Valid: full, incremental, differential"
+                )
+            else:
+                assert created.status_code == 400
+                assert created_body["error"] == (
+                    "Invalid source path. Path must be within allowed backup directories."
+                )
+        assert listing.status_code == stats.status_code == 200
+        assert [b["id"] for b in listing.json()["backups"]] == [b.id for b in manifest]
+        assert listing.json()["pagination"]["total"] == len(manifest)
+        assert stats.json()["stats"]["total_backups"] == len(manifest)
+        assert stats.json()["stats"]["verified_backups"] == sum(b.verified for b in manifest)
+
+        if case == "verify_restore_dry_run":
+            backup_id = manifest[0].id
+            handler = module.BackupHandler({})
+            handler._manager = manager
+            handler._auth_context = auth
+            restore_spy = Spy(manager.restore_backup)
+            manager.restore_backup = restore_spy
+            target = backup_paths["restore"] / "restore-target.db"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"readiness disposable restore target\n")
+            target_before = _file_digest(target)
+            verified = asyncio.run(
+                handler.handle(f"/api/v2/backups/{backup_id}/verify", {}, Request(method="POST"))
+            )
+            restored = asyncio.run(
+                handler.handle(
+                    f"/api/v2/backups/{backup_id}/restore-test",
+                    {},
+                    Request(method="POST", body={"target_path": target.name}),
+                )
+            )
+            assert verified.status_code == 200, payload(verified)
+            assert payload(verified)["verified"] is True
+            assert restored.status_code == 200, payload(restored)
+            assert payload(restored)["restore_test_passed"] is True
+            assert payload(restored)["dry_run"] is True
+            assert payload(restored)["target_path"] == str(target.resolve())
+            assert restore_spy.calls == [
+                (
+                    (),
+                    {"backup_id": backup_id, "target_path": str(target.resolve()), "dry_run": True},
+                )
+            ]
+            assert _file_digest(target) == target_before
+            assert [b.id for b in manager.list_backups()] == [backup_id]
+            observation["handler"] = {
+                "verify": summarize(verified, roots, known),
+                "restore_test": summarize(restored, roots, known),
+                "restore_calls": [
+                    {
+                        "backup_id": known[kwargs["backup_id"]],
+                        "target_path": norm(kwargs["target_path"], roots),
+                        "dry_run": kwargs["dry_run"],
+                    }
+                    for _, kwargs in restore_spy.calls
+                ],
+                "target": {
+                    "exists": target.exists(),
+                    "sha256": _file_digest(target),
+                    "unchanged": _file_digest(target) == target_before,
+                },
+            }
+
+        digests_after = {
+            role: (_rows_digest(path), _file_digest(path)) for role, path in present.items()
+        }
+        assert digests_after == digests_before
+        origin = Path(inspect.getfile(type(manager))).resolve()
+        assert isinstance(manager, BackupManager)
+        assert client.app.state.context["backup_manager"] is manager
+        observation.update(
+            {
+                "request": {
+                    "method": "POST",
+                    "route": "/api/v2/backups",
+                    "source_path": norm(body.get("source_path"), roots),
+                    "backup_type": body.get("backup_type"),
+                    "authenticated": case != "unauthenticated",
+                },
+                "create": {
+                    "status": created.status_code,
+                    "content_type": created.headers.get("content-type"),
+                    "body": norm(created_body, roots, known),
+                },
+                "expected_source": None
+                if expected_source is None
+                else norm(str(expected_source), roots),
+                "manifest": {"ids": [known[b.id] for b in manifest], "count": len(manifest)},
+                "list": {"status": listing.status_code, "body": norm(listing.json(), roots, known)},
+                "stats": {"status": stats.status_code, "body": norm(stats.json(), roots, known)},
+                "source_rows_sha256": {role: rows for role, (rows, _) in digests_before.items()},
+                "sources_unchanged": digests_after == digests_before,
+                "manager": {
+                    "class": f"{type(manager).__module__}.{type(manager).__qualname__}",
+                    "origin": str(origin.relative_to(tree_root())),
+                    "bridge_uses_fixture_manager": True,
+                },
+            }
+        )
+        observe(
+            record_property,
+            observation,
+            raw={
+                "case": case,
+                "create": created_body,
+                "manifest": [b.id for b in manifest],
+                "digests": {"before": digests_before, "after": digests_after},
+            },
+        )
+
 
 # ---------------------------------------------------------------------------
 # VAL-TYPEADMIN-004: optional manager getters and first-use failures
@@ -1125,6 +1372,111 @@ class TestTYPEADMIN004OptionalManager:
         observation["factory_calls"] = factory_spy.count
         observe(record_property, observation)
 
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "backup_delete",
+            "backup_verify_comprehensive",
+            "backup_cleanup",
+            "dr_drill_truthy_id",
+            "order_invalid_source",
+            "order_invalid_type",
+            "order_denied_auth",
+        ],
+    )
+    async def test_TYPEADMIN_004_first_use_members(
+        self,
+        case: str,
+        source_db: Path,
+        backup_paths,
+        tmp_path: Path,
+        rbac_enabled,
+        record_property,
+    ) -> None:
+        roots = tmp_roots(tmp_path)
+        module_name, cls = (
+            ("dr_handler", "DRHandler")
+            if case.startswith("dr_")
+            else ("backup_handler", "BackupHandler")
+        )
+        module = flat(module_name)
+        handler = getattr(module, cls)({})
+        factory_spy = _none_factory(handler)
+        handler._auth_context = context(
+            "backups:read",
+            "backups:create",
+            "backups:verify",
+            "backups:restore",
+            "backups:delete",
+            "dr:read",
+            "dr:drill",
+        )
+        observation: dict[str, Any] = {"case": case, "module": module_name}
+
+        first_use: dict[str, tuple[str, Request, str]] = {
+            "backup_delete": ("/api/v2/backups/abc", Request(method="DELETE"), "list_backups"),
+            "backup_verify_comprehensive": (
+                "/api/v2/backups/abc/verify-comprehensive",
+                Request(method="POST"),
+                "verify_restore_comprehensive",
+            ),
+            "backup_cleanup": (
+                "/api/v2/backups/cleanup",
+                Request(method="POST", body={}),
+                "apply_retention_policy",
+            ),
+            "dr_drill_truthy_id": (
+                "/api/v2/dr/drill",
+                Request(method="POST", body={"backup_id": "abc"}),
+                "list_backups",
+            ),
+        }
+
+        if case in first_use:
+            path, request, member = first_use[case]
+            with pytest.raises(AttributeError) as excinfo:
+                await handler.handle(path, {}, request)
+            assert str(excinfo.value) == NONE_ATTR.format(member)
+            frames = exc_frames(excinfo.value, module)
+            assert factory_spy.count >= 1
+            observation.update(
+                {
+                    "exception": "AttributeError",
+                    "message": str(excinfo.value),
+                    "expected_member": member,
+                    "innermost_frame": frames[-1] if frames else None,
+                }
+            )
+        elif case == "order_denied_auth":
+            handler._auth_context = context("backups:read")
+            with pytest.raises(PermissionDeniedError) as excinfo:
+                await handler.handle(
+                    "/api/v2/backups", {}, Request(method="POST", body={"source_path": "source.db"})
+                )
+            observation["exception"] = "PermissionDeniedError"
+            observation["message"] = str(excinfo.value)
+        else:
+            body, expected_error = {
+                "order_invalid_source": (
+                    {"source_path": "missing.db"},
+                    "Invalid source path. Path must be within allowed backup directories.",
+                ),
+                "order_invalid_type": (
+                    {"source_path": "source.db", "backup_type": "weekly"},
+                    "Invalid backup_type: weekly. Valid: full, incremental, differential",
+                ),
+            }[case]
+            result = await handler.handle("/api/v2/backups", {}, Request(method="POST", body=body))
+            assert result.status_code == 400
+            assert payload(result)["error"] == expected_error
+            observation["result"] = summarize(result, roots)
+
+        if case.startswith("order_"):
+            assert factory_spy.count == 0
+            assert handler._manager is None
+        observation["factory_calls"] = factory_spy.count
+        observe(record_property, observation)
+
 
 # ---------------------------------------------------------------------------
 # VAL-TYPEADMIN-005: moderation analytics on the real integration and queue
@@ -1284,6 +1636,165 @@ class TestTYPEADMIN005Moderation:
         if case in {"denied", "missing_context"}:
             assert moderation_state["size_spy"].count == 0
             assert moderation_state["list_spy"].count == 0
+        observe(record_property, observation)
+
+    @pytest.mark.parametrize(
+        "case",
+        [
+            "available_stats",
+            "available_page",
+            "default_page",
+            "unavailable_helpers",
+            "unavailable_entry",
+            "unknown_route",
+            "denied",
+        ],
+    )
+    def test_TYPEADMIN_007_moderation(
+        self,
+        case: str,
+        moderation_state,
+        monkeypatch: pytest.MonkeyPatch,
+        rbac_enabled,
+        record_property,
+    ) -> None:
+        module = flat("moderation_analytics")
+        from aragora.moderation import spam_integration as si
+
+        handler = module.ModerationAnalyticsHandler({})
+        items = moderation_state["items"]
+        newest_first = list(reversed(items))
+        size_spy, list_spy = moderation_state["size_spy"], moderation_state["list_spy"]
+        known = {item.id: f"<queue_item_{i}>" for i, item in enumerate(items)}
+        request = Request(auth=context("admin:read"))
+        observation: dict[str, Any] = {"case": case}
+
+        def queue_records() -> list[dict[str, Any]]:
+            return [item.to_dict() for item in si._REVIEW_QUEUE.values()]
+
+        queue_before = queue_records()
+        unavailable_stats = {
+            "total_checks": 0,
+            "blocked_count": 0,
+            "flagged_count": 0,
+            "clean_count": 0,
+            "block_rate": 0.0,
+            "false_positive_rate": 0.0,
+            "queue_size": 0,
+            "available": False,
+        }
+
+        if case == "available_stats":
+            result = handler.handle("/api/v1/moderation/stats", {}, request)
+            assert result.status_code == 200
+            assert payload(result) == {
+                "total_checks": 0,
+                "blocked_count": 1,
+                "flagged_count": 1,
+                "clean_count": 0,
+                "block_rate": 0.0,
+                "false_positive_rate": 0.0,
+                "queue_size": 3,
+                "available": True,
+            }
+            assert size_spy.calls == [((), {})]
+            assert list_spy.count == 0
+            observation["result"] = summarize(result, known=known)
+        elif case == "available_page":
+            result = handler.handle(
+                "/api/v1/moderation/queue", {"limit": "2", "offset": "1"}, request
+            )
+            body = payload(result)
+            assert result.status_code == 200
+            assert body == {
+                "items": [item.to_dict() for item in newest_first[1:3]],
+                "count": 2,
+                "limit": 2,
+                "offset": 1,
+            }
+            assert list_spy.calls == [((), {"limit": 2, "offset": 1})]
+            page = module._list_queue(limit=2, offset=1)
+            assert [item is expected for item, expected in zip(page, newest_first[1:3])] == [
+                True,
+                True,
+            ]
+            assert all(type(item) is si.ModerationQueueItem for item in page)
+            total = module._get_queue_size()
+            assert total == 3 and type(total) is int
+            observation["result"] = summarize(result, known=known)
+            observation["page_ids"] = [known[item["id"]] for item in body["items"]]
+            observation["page_fields"] = [sorted(item) for item in body["items"]]
+            observation["page_item_types"] = sorted({type(item).__name__ for item in page})
+            observation["total"] = total
+        elif case == "default_page":
+            defaults = {
+                name: parameter.default
+                for name, parameter in inspect.signature(module._list_queue).parameters.items()
+            }
+            assert defaults == {"limit": 50, "offset": 0}
+            listed = module._list_queue()
+            assert [item is expected for item, expected in zip(listed, newest_first)] == [
+                True,
+                True,
+                True,
+            ]
+            result = handler.handle("/api/v1/moderation/queue", {}, request)
+            body = payload(result)
+            assert result.status_code == 200
+            assert (body["limit"], body["offset"], body["count"]) == (50, 0, 3)
+            assert body["items"] == [item.to_dict() for item in newest_first]
+            assert list_spy.calls == [((), {"limit": 50, "offset": 0})] * 2
+            observation["helper_defaults"] = defaults
+            observation["helper_ids"] = [known[item.id] for item in listed]
+            observation["result"] = summarize(result, known=known)
+        elif case == "unavailable_helpers":
+            monkeypatch.setitem(sys.modules, "aragora.moderation", None)
+            with pytest.raises(ImportError) as import_failure:
+                importlib.import_module("aragora.moderation")
+            moderation = module._get_moderation()
+            size = module._get_queue_size()
+            listed = module._list_queue()
+            assert moderation is None
+            assert size == 0 and type(size) is int
+            assert listed == [] and type(listed) is list
+            assert size_spy.count == list_spy.count == 0
+            observation["import_failure"] = {
+                "type": type(import_failure.value).__name__,
+                "message": str(import_failure.value),
+            }
+            observation["fallbacks"] = {
+                "_get_moderation": moderation,
+                "_get_queue_size": [size, type(size).__name__],
+                "_list_queue": [listed, type(listed).__name__],
+            }
+        elif case == "unavailable_entry":
+            monkeypatch.setitem(sys.modules, "aragora.moderation", None)
+            stats = handler.handle("/api/v1/moderation/stats", {}, request)
+            queue = handler.handle("/api/v1/moderation/queue", {}, request)
+            assert stats.status_code == queue.status_code == 200
+            assert payload(stats) == unavailable_stats
+            assert payload(queue) == {"items": [], "count": 0, "limit": 50, "offset": 0}
+            assert size_spy.count == list_spy.count == 0
+            observation["results"] = {"stats": summarize(stats), "queue": summarize(queue)}
+        elif case == "unknown_route":
+            assert handler.handle("/api/v1/moderation/other", {}, request) is None
+            assert size_spy.count == list_spy.count == 0
+            observation["result"] = None
+        else:
+            with pytest.raises(PermissionDeniedError) as excinfo:
+                handler.handle(
+                    "/api/v1/moderation/queue", {}, Request(auth=context("analytics:read"))
+                )
+            assert size_spy.count == list_spy.count == 0
+            observation["exception"] = "PermissionDeniedError"
+            observation["message"] = str(excinfo.value)
+
+        queue_after = queue_records()
+        assert queue_after == queue_before
+        observation["queue_size_calls"] = size_spy.count
+        observation["list_queue_calls"] = list_spy.count
+        observation["queue_unchanged"] = queue_after == queue_before
+        observation["queue"] = norm(queue_before, known=known)
         observe(record_property, observation)
 
 
@@ -1728,3 +2239,288 @@ def test_TYPEALIAS_001_identity(
         assert legacy_file == (root / "aragora" / "server" / "handlers" / f"{name}.py").resolve()
         observation["identity"] = "not applicable: flat tree, relocated destination absent"
     observe(record_property, observation)
+
+
+# ---------------------------------------------------------------------------
+# VAL-TYPEALIAS-001: primary cases replayed through the legacy and relocated names
+# ---------------------------------------------------------------------------
+
+REPLAY_LEGS = ("legacy", "relocated")
+NOT_APPLICABLE = "not applicable: flat tree, relocated destination absent"
+_PARAMETER_SET = type(pytest.param(None))
+_LABEL_RE = re.compile(r"[A-Za-z0-9_.]+")
+_FAMILY_MODULE = {
+    "backup": "backup_handler",
+    "offsite": "backup_offsite_handler",
+    "dr": "dr_handler",
+}
+
+# (owning class, test name, driven module or ``arguments -> module``). Every parametrized
+# case of these tests is replayed unless ``REPLAY_EXCLUSIONS`` names it.
+REPLAY_SOURCES: list[tuple[type, str, Any]] = [
+    (TestTYPEADMIN001BackupHandler, "test_TYPEADMIN_001_handler_entry", "backup_handler"),
+    (TestTYPEADMIN001BackupHandler, "test_TYPEADMIN_001_real_rbac_denial", "backup_handler"),
+    (TestTYPEADMIN002OffsiteHandler, "test_TYPEADMIN_002_offsite_entry", "backup_offsite_handler"),
+    (
+        TestTYPEADMIN002OffsiteHandler,
+        "test_TYPEADMIN_002_real_rbac_denial",
+        "backup_offsite_handler",
+    ),
+    (TestTYPEADMIN003DRHandler, "test_TYPEADMIN_003_call_forms", "dr_handler"),
+    (
+        TestTYPEADMIN003FastAPIBridge,
+        "test_TYPEADMIN_003_fastapi_bridge",
+        lambda args: "backup_handler" if args["case"].startswith("http_backups") else "dr_handler",
+    ),
+    (TestTYPEADMIN003FastAPIBridge, "test_TYPEADMIN_001_bridge_create", "backup_handler"),
+    (
+        TestTYPEADMIN004OptionalManager,
+        "test_TYPEADMIN_004_getter_triplet",
+        lambda args: args["module_name"],
+    ),
+    (
+        TestTYPEADMIN004OptionalManager,
+        "test_TYPEADMIN_004_first_use_failure",
+        lambda args: _FAMILY_MODULE[args["case"].split("_", 1)[0]],
+    ),
+    (
+        TestTYPEADMIN004OptionalManager,
+        "test_TYPEADMIN_004_first_use_members",
+        lambda args: "dr_handler" if args["case"].startswith("dr_") else "backup_handler",
+    ),
+    (TestTYPEADMIN005Moderation, "test_TYPEADMIN_005_getters", "moderation_analytics"),
+    (TestTYPEADMIN005Moderation, "test_TYPEADMIN_005_handler_entry", "moderation_analytics"),
+    (TestTYPEADMIN005Moderation, "test_TYPEADMIN_007_moderation", "moderation_analytics"),
+    (
+        TestTYPEADMIN006DecisionAnalytics,
+        "test_TYPEADMIN_006_singleton_identity",
+        "decision_analytics",
+    ),
+    (TestTYPEADMIN006DecisionAnalytics, "test_TYPEADMIN_006_handler_entry", "decision_analytics"),
+    (TestTYPEADMIN007SystemHealth, "test_TYPEADMIN_007_system_health", "system_health"),
+    (TestTYPEADMIN007Differentiation, "test_TYPEADMIN_007_differentiation", "differentiation"),
+    (TestTYPEADMIN007OutcomeDashboard, "test_TYPEADMIN_007_outcome_dashboard", "outcome_dashboard"),
+]
+
+_NONE_FACTORY = "injected seam: None-returning _manager_factory.get (first-use/factory-count row)"
+_IMPORT_FAILURE = "forced optional-import failure: sys.modules['aragora.moderation'] = None"
+_FALLBACK = "forced optional-import failure: module re-executed with aragora.rbac.decorators = None"
+REPLAY_EXCLUSIONS: dict[str, str] = {
+    "TYPEADMIN_004_getter_triplet": "injected seam: _manager_factory.get replaced (injected/lazy/None)",
+    "TYPEADMIN_004_first_use_failure": _NONE_FACTORY,
+    "TYPEADMIN_004_first_use_members": _NONE_FACTORY,
+    "TYPEADMIN_005_handler_entry.stats_unavailable": _IMPORT_FAILURE,
+    "TYPEADMIN_007_moderation.unavailable_helpers": _IMPORT_FAILURE,
+    "TYPEADMIN_007_moderation.unavailable_entry": _IMPORT_FAILURE,
+    "TYPEADMIN_007_system_health.fallback_identity": _FALLBACK,
+    "TYPEADMIN_007_differentiation.fallback_identity": _FALLBACK,
+}
+
+
+@dataclass(frozen=True)
+class ReplayCase:
+    module: str
+    label: str
+    owner: type
+    function: Any
+    arguments: dict[str, Any]
+    marks: tuple[Any, ...]
+    excluded: str | None
+
+
+def _param_sets(function: Any) -> list[tuple[str, dict[str, Any], list[Any]]]:
+    """``(label, arguments, marks)`` for every parametrized call of ``function``."""
+    combos: list[tuple[list[str], dict[str, Any], list[Any]]] = [([], {}, [])]
+    for mark in getattr(function, "pytestmark", []):
+        if mark.name != "parametrize":
+            continue
+        names = mark.args[0]
+        names = [n.strip() for n in names.split(",")] if isinstance(names, str) else list(names)
+        ids = mark.kwargs.get("ids")
+        expanded = []
+        for index, value in enumerate(mark.args[1]):
+            param_id, param_marks = None, []
+            if isinstance(value, _PARAMETER_SET):
+                param_id, param_marks, value = value.id, list(value.marks), value.values
+            elif len(names) == 1:
+                value = (value,)
+            if param_id is None and ids is not None:
+                param_id = ids[index]
+            if param_id is None:
+                param_id = "-".join(
+                    item for item in value if isinstance(item, str) and _LABEL_RE.fullmatch(item)
+                )
+            expanded.append((param_id, dict(zip(names, value, strict=True)), param_marks))
+        combos = [
+            (labels + [param_id], {**arguments, **extra}, marks + extra_marks)
+            for labels, arguments, marks in combos
+            for param_id, extra, extra_marks in expanded
+        ]
+    return [("-".join(labels), arguments, marks) for labels, arguments, marks in combos]
+
+
+def replay_cases() -> list[ReplayCase]:
+    """The derived replay list: every source case, with its exclusion reason if excluded."""
+    cases = []
+    for owner, name, module in REPLAY_SOURCES:
+        function = vars(owner)[name]
+        short = name.removeprefix("test_")
+        inherited = list(getattr(owner, "pytestmark", []))
+        inherited += [m for m in getattr(function, "pytestmark", []) if m.name != "parametrize"]
+        for param_label, arguments, marks in _param_sets(function):
+            label = f"{short}.{param_label}" if param_label else short
+            cases.append(
+                ReplayCase(
+                    module=module(arguments) if callable(module) else module,
+                    label=label,
+                    owner=owner,
+                    function=function,
+                    arguments=arguments,
+                    marks=tuple(inherited + marks),
+                    excluded=REPLAY_EXCLUSIONS.get(label, REPLAY_EXCLUSIONS.get(short)),
+                )
+            )
+    ids = [f"{case.module}:{case.label}" for case in cases]
+    assert len(ids) == len(set(ids)), "replay case ids must be unique"
+    return cases
+
+
+_FIXTURE_TYPE = type(rbac_enabled)
+
+
+class _LegFixtures:
+    """Builds one leg's fixtures from this module's own fixture functions."""
+
+    def __init__(self, owner: type | None, builtins: dict[str, Any]) -> None:
+        self.instance = owner() if owner is not None else None
+        self.values = dict(builtins)
+        self.teardown: list[Any] = []
+
+    def bind(self, function: Any) -> Any:
+        return function if self.instance is None else function.__get__(self.instance)
+
+    def resolve(self, name: str) -> Any:
+        if name not in self.values:
+            owned = vars(type(self.instance)).get(name) if self.instance is not None else None
+            if isinstance(owned, _FIXTURE_TYPE):
+                function = self.bind(owned.__wrapped__)
+            elif isinstance(globals().get(name), _FIXTURE_TYPE):
+                function = globals()[name].__wrapped__
+            else:
+                raise AssertionError(f"replay leg cannot build fixture {name!r}")
+            kwargs = {arg: self.resolve(arg) for arg in inspect.signature(function).parameters}
+            value = function(**kwargs)
+            if inspect.isgenerator(value):
+                self.teardown.append(value)
+                value = next(value)
+            self.values[name] = value
+        return self.values[name]
+
+    def close(self) -> None:
+        while self.teardown:
+            next(self.teardown.pop(), None)
+
+
+def _run_leg(replay: ReplayCase, leg: str, tmp_path: Path, caplog: Any) -> dict[str, Any]:
+    """Run one source case with fresh fixtures, importing through the leg's module name."""
+    root = tree_root()
+    area = BATCH_A[replay.module][0]
+    leg_id = f"{replay.module}:{replay.label}:{leg}"
+    relocated_path = root / "aragora" / "server" / "handlers" / area / f"{replay.module}.py"
+    if leg == "relocated" and not relocated_path.exists():
+        return {"id": leg_id, "applicable": False, "status": NOT_APPLICABLE, "error_object": None}
+
+    def import_name(name: str) -> str:
+        prefix = f"{HANDLERS_PKG}.{BATCH_A[name][0]}" if leg == "relocated" else HANDLERS_PKG
+        return f"{prefix}.{name}"
+
+    def leg_flat(name: str) -> ModuleType:
+        requested.append(name)
+        return importlib.import_module(import_name(name))
+
+    requested: list[str] = []
+    target = importlib.import_module(import_name(replay.module))
+    if leg == "relocated":
+        assert Path(target.__file__ or "").resolve() == relocated_path.resolve()
+    leg_dir = tmp_path / leg
+    leg_dir.mkdir()
+    records: list[tuple[str, str]] = []
+    error: BaseException | None = None
+    caplog.clear()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setitem(globals(), "flat", leg_flat)
+        fixtures = _LegFixtures(
+            replay.owner,
+            {
+                "tmp_path": leg_dir,
+                "monkeypatch": monkeypatch,
+                "caplog": caplog,
+                "record_property": lambda key, value: records.append((key, value)),
+            },
+        )
+        try:
+            call = fixtures.bind(replay.function)
+            kwargs = {
+                name: fixtures.resolve(name)
+                for name in inspect.signature(call).parameters
+                if name not in replay.arguments
+            }
+            try:
+                run(call(**kwargs, **replay.arguments))
+            except (Exception, pytest.fail.Exception) as exc:
+                error = exc
+        finally:
+            fixtures.close()
+    return {
+        "id": leg_id,
+        "applicable": True,
+        "import_name": import_name(replay.module),
+        "module": target.__name__,
+        "module_file": str(Path(target.__file__ or "").resolve().relative_to(root)),
+        "flat_names": sorted(set(requested)),
+        "outcome": "passed" if error is None else "failed",
+        "error": None
+        if error is None
+        else {
+            "type": type(error).__name__,
+            "message": norm((str(error).splitlines() or [""])[0], tmp_roots(leg_dir)),
+        },
+        "observations": [json.loads(value) for key, value in records if key == "observation"],
+        "error_object": error,
+    }
+
+
+def _paired_result(leg: dict[str, Any]) -> dict[str, Any]:
+    keys = ("module", "module_file", "flat_names", "outcome", "error", "observations")
+    return {key: leg[key] for key in keys}
+
+
+@pytest.mark.parametrize(
+    "replay",
+    [
+        pytest.param(case, id=f"{case.module}:{case.label}", marks=case.marks)
+        for case in replay_cases()
+        if case.excluded is None
+    ],
+)
+def test_TYPEALIAS_001_replay(
+    replay: ReplayCase, tmp_path: Path, caplog: pytest.LogCaptureFixture, record_property
+) -> None:
+    legacy, relocated = (_run_leg(replay, leg, tmp_path, caplog) for leg in REPLAY_LEGS)
+    observation: dict[str, Any] = {
+        "module": replay.module,
+        "case": replay.label,
+        "source": f"{replay.owner.__name__}::{replay.function.__name__}",
+        "legs": [
+            {key: value for key, value in leg.items() if key != "error_object"}
+            for leg in (legacy, relocated)
+        ],
+    }
+    paired_equal = not relocated["applicable"] or _paired_result(relocated) == _paired_result(
+        legacy
+    )
+    observation["paired_equal"] = paired_equal if relocated["applicable"] else NOT_APPLICABLE
+    observe(record_property, observation)
+    assert paired_equal, observation
+    if legacy["error_object"] is not None:
+        raise legacy["error_object"]

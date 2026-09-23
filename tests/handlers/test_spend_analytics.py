@@ -11,13 +11,20 @@ instance methods that record forwarded arguments.
 from __future__ import annotations
 
 import asyncio
+import importlib
+import inspect
 import itertools
 import json
 import logging
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+import aragora
 from aragora.billing import spend_analytics as spend_service
 from aragora.billing.cost_tracker import CostTracker
 from aragora.server.handlers import spend_analytics as spend_module
@@ -381,3 +388,226 @@ def test_TYPEADMIN_008_real_credentials(
             "tracker": _tracker_state(spend["tracker"]),
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# VAL-TYPEALIAS-001: primary cases replayed through the legacy and relocated names
+# ---------------------------------------------------------------------------
+
+HANDLERS_PKG = "aragora.server.handlers"
+MODULE_NAME = "spend_analytics"
+RELOCATED_AREA = "analytics"
+REPLAY_LEGS = ("legacy", "relocated")
+NOT_APPLICABLE = "not applicable: flat tree, relocated destination absent"
+_PARAMETER_SET = type(pytest.param(None))
+_LABEL_RE = re.compile(r"[A-Za-z0-9_.]+")
+
+# Every parametrized case of these tests is replayed unless ``REPLAY_EXCLUSIONS`` names it.
+REPLAY_SOURCES: list[Any] = [
+    test_TYPEADMIN_008_workspace_resolution,
+    test_TYPEADMIN_008_forecast_days,
+    test_TYPEADMIN_008_routes_close_loops,
+    test_TYPEADMIN_008_precedence_and_dispatch,
+    test_TYPEADMIN_008_service_error_closes_loop,
+    test_TYPEADMIN_008_real_credentials,
+]
+
+REPLAY_EXCLUSIONS: dict[str, str] = {
+    "TYPEADMIN_008_service_error_closes_loop": (
+        "targeted operation fault: analytics.get_spend_trend raises"
+    ),
+}
+
+
+@dataclass(frozen=True)
+class ReplayCase:
+    module: str
+    label: str
+    function: Any
+    arguments: dict[str, Any]
+    marks: tuple[Any, ...]
+    excluded: str | None
+
+
+def _param_sets(function: Any) -> list[tuple[str, dict[str, Any], list[Any]]]:
+    """``(label, arguments, marks)`` for every parametrized call of ``function``."""
+    combos: list[tuple[list[str], dict[str, Any], list[Any]]] = [([], {}, [])]
+    for mark in getattr(function, "pytestmark", []):
+        if mark.name != "parametrize":
+            continue
+        names = mark.args[0]
+        names = [n.strip() for n in names.split(",")] if isinstance(names, str) else list(names)
+        ids = mark.kwargs.get("ids")
+        expanded = []
+        for index, value in enumerate(mark.args[1]):
+            param_id, param_marks = None, []
+            if isinstance(value, _PARAMETER_SET):
+                param_id, param_marks, value = value.id, list(value.marks), value.values
+            elif len(names) == 1:
+                value = (value,)
+            if param_id is None and ids is not None:
+                param_id = ids[index]
+            if param_id is None:
+                param_id = "-".join(
+                    item for item in value if isinstance(item, str) and _LABEL_RE.fullmatch(item)
+                )
+            expanded.append((param_id, dict(zip(names, value, strict=True)), param_marks))
+        combos = [
+            (labels + [param_id], {**arguments, **extra}, marks + extra_marks)
+            for labels, arguments, marks in combos
+            for param_id, extra, extra_marks in expanded
+        ]
+    return [("-".join(labels), arguments, marks) for labels, arguments, marks in combos]
+
+
+def replay_cases() -> list[ReplayCase]:
+    """The derived replay list: every source case, with its exclusion reason if excluded."""
+    cases = []
+    for function in REPLAY_SOURCES:
+        short = function.__name__.removeprefix("test_")
+        inherited = [m for m in getattr(function, "pytestmark", []) if m.name != "parametrize"]
+        for param_label, arguments, marks in _param_sets(function):
+            label = f"{short}.{param_label}" if param_label else short
+            cases.append(
+                ReplayCase(
+                    module=MODULE_NAME,
+                    label=label,
+                    function=function,
+                    arguments=arguments,
+                    marks=tuple(inherited + marks),
+                    excluded=REPLAY_EXCLUSIONS.get(label, REPLAY_EXCLUSIONS.get(short)),
+                )
+            )
+    ids = [f"{case.module}:{case.label}" for case in cases]
+    assert len(ids) == len(set(ids)), "replay case ids must be unique"
+    return cases
+
+
+def tree_root() -> Path:
+    env_root = os.environ.get("TYPING_SNAPSHOT_ROOT")
+    if env_root:
+        return Path(env_root).resolve()
+    return Path(aragora.__file__).resolve().parents[1]
+
+
+_FIXTURE_TYPE = type(spend)
+
+
+class _LegFixtures:
+    """Builds one leg's fixtures from this module's own fixture functions."""
+
+    def __init__(self, builtins: dict[str, Any]) -> None:
+        self.values = dict(builtins)
+        self.teardown: list[Any] = []
+
+    def resolve(self, name: str) -> Any:
+        if name not in self.values:
+            if not isinstance(globals().get(name), _FIXTURE_TYPE):
+                raise AssertionError(f"replay leg cannot build fixture {name!r}")
+            function = globals()[name].__wrapped__
+            kwargs = {arg: self.resolve(arg) for arg in inspect.signature(function).parameters}
+            value = function(**kwargs)
+            if inspect.isgenerator(value):
+                self.teardown.append(value)
+                value = next(value)
+            self.values[name] = value
+        return self.values[name]
+
+    def close(self) -> None:
+        while self.teardown:
+            next(self.teardown.pop(), None)
+
+
+def _run_leg(replay: ReplayCase, leg: str, caplog: Any) -> dict[str, Any]:
+    """Run one source case with fresh fixtures, importing through the leg's module name."""
+    from aragora.rbac.checker import get_permission_checker
+
+    root = tree_root()
+    leg_id = f"{replay.module}:{replay.label}:{leg}"
+    relocated_path = root / "aragora" / "server" / "handlers" / RELOCATED_AREA / f"{MODULE_NAME}.py"
+    if leg == "relocated" and not relocated_path.exists():
+        return {"id": leg_id, "applicable": False, "status": NOT_APPLICABLE, "error_object": None}
+
+    prefix = f"{HANDLERS_PKG}.{RELOCATED_AREA}" if leg == "relocated" else HANDLERS_PKG
+    import_name = f"{prefix}.{MODULE_NAME}"
+    target = importlib.import_module(import_name)
+    if leg == "relocated":
+        assert Path(target.__file__ or "").resolve() == relocated_path.resolve()
+    records: list[tuple[str, str]] = []
+    error: BaseException | None = None
+    # Both legs replay the same client-IP sequence, so the module limiter keyed by
+    # client IP and the process-wide permission cache start empty for each leg.
+    target._spend_limiter.clear()
+    get_permission_checker().clear_cache()
+    caplog.clear()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setitem(globals(), "spend_module", target)
+        monkeypatch.setitem(globals(), "_ip_counter", itertools.count(1))
+        fixtures = _LegFixtures(
+            {
+                "monkeypatch": monkeypatch,
+                "caplog": caplog,
+                "record_property": lambda key, value: records.append((key, value)),
+            }
+        )
+        try:
+            kwargs = {
+                name: fixtures.resolve(name)
+                for name in inspect.signature(replay.function).parameters
+                if name not in replay.arguments
+            }
+            try:
+                replay.function(**kwargs, **replay.arguments)
+            except (Exception, pytest.fail.Exception) as exc:
+                error = exc
+        finally:
+            fixtures.close()
+    return {
+        "id": leg_id,
+        "applicable": True,
+        "import_name": import_name,
+        "module": target.__name__,
+        "module_file": str(Path(target.__file__ or "").resolve().relative_to(root)),
+        "outcome": "passed" if error is None else "failed",
+        "error": None
+        if error is None
+        else {"type": type(error).__name__, "message": (str(error).splitlines() or [""])[0]},
+        "observations": [json.loads(value) for key, value in records if key == "observation"],
+        "error_object": error,
+    }
+
+
+def _paired_result(leg: dict[str, Any]) -> dict[str, Any]:
+    keys = ("module", "module_file", "outcome", "error", "observations")
+    return {key: leg[key] for key in keys}
+
+
+@pytest.mark.parametrize(
+    "replay",
+    [
+        pytest.param(case, id=f"{case.module}:{case.label}", marks=case.marks)
+        for case in replay_cases()
+        if case.excluded is None
+    ],
+)
+def test_TYPEALIAS_001_replay(
+    replay: ReplayCase, caplog: pytest.LogCaptureFixture, record_property: Any
+) -> None:
+    legacy, relocated = (_run_leg(replay, leg, caplog) for leg in REPLAY_LEGS)
+    observation: dict[str, Any] = {
+        "module": replay.module,
+        "case": replay.label,
+        "source": replay.function.__name__,
+        "legs": [
+            {key: value for key, value in leg.items() if key != "error_object"}
+            for leg in (legacy, relocated)
+        ],
+    }
+    paired_equal = not relocated["applicable"] or _paired_result(relocated) == _paired_result(
+        legacy
+    )
+    observation["paired_equal"] = paired_equal if relocated["applicable"] else NOT_APPLICABLE
+    observe(record_property, observation)
+    assert paired_equal, observation
+    if legacy["error_object"] is not None:
+        raise legacy["error_object"]

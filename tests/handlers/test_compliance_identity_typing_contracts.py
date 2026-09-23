@@ -24,11 +24,14 @@ import csv
 import importlib
 import inspect
 import io
+import itertools
 import json
 import os
 import re
 import tempfile
+import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
@@ -1740,3 +1743,276 @@ def test_TYPEALIAS_001_identity(
         assert legacy_file == (root / "aragora" / "server" / "handlers" / f"{name}.py").resolve()
         observation["identity"] = "not applicable: flat tree, relocated destination absent"
     observe(record_property, observation)
+
+
+# ---------------------------------------------------------------------------
+# VAL-TYPEALIAS-001: primary cases replayed through the legacy and relocated names
+# ---------------------------------------------------------------------------
+
+REPLAY_LEGS = ("legacy", "relocated")
+NOT_APPLICABLE = "not applicable: flat tree, relocated destination absent"
+_PARAMETER_SET = type(pytest.param(None))
+_LABEL_RE = re.compile(r"[A-Za-z0-9_.]+")
+
+# (owning class, test name, driven module). Every parametrized case of these tests is
+# replayed unless ``REPLAY_EXCLUSIONS`` names it.
+REPLAY_SOURCES: list[tuple[type, str, str]] = [
+    (TestTYPEIDENTITY001AuditExport, "test_TYPEIDENTITY_001_export", "audit_export"),
+    (TestTYPEIDENTITY002AuditVerify, "test_TYPEIDENTITY_002_verify", "audit_export"),
+    (TestTYPEIDENTITY003GDPRDeletion, "test_TYPEIDENTITY_003_deletion", "gdpr_deletion"),
+    (TestTYPEIDENTITY004Privacy, "test_TYPEIDENTITY_004_privacy", "privacy"),
+    (TestTYPEIDENTITY005SCIM, "test_TYPEIDENTITY_005_scim", "scim_handler"),
+    (TestTYPEIDENTITY006OAuthState, "test_TYPEIDENTITY_006_state", "_oauth_impl"),
+]
+
+REPLAY_EXCLUSIONS: dict[str, str] = {
+    "TYPEIDENTITY_001_export.exporter_failure": "targeted operation fault: audit.export_json raises",
+    "TYPEIDENTITY_003_deletion.cancel_conflict": (
+        "targeted operation fault: scheduler.cancel_deletion raises ValueError"
+    ),
+    "TYPEIDENTITY_005_scim.missing_module": (
+        "forced optional-import failure: SCIM_AVAILABLE injected False"
+    ),
+    "TYPEIDENTITY_006_state.delegation": (
+        "injected seam: _validate_state_internal replaced by spy and sentinel"
+    ),
+}
+
+
+@dataclass(frozen=True)
+class ReplayCase:
+    module: str
+    label: str
+    owner: type
+    function: Any
+    arguments: dict[str, Any]
+    marks: tuple[Any, ...]
+    excluded: str | None
+
+
+def _param_sets(function: Any) -> list[tuple[str, dict[str, Any], list[Any]]]:
+    """``(label, arguments, marks)`` for every parametrized call of ``function``."""
+    combos: list[tuple[list[str], dict[str, Any], list[Any]]] = [([], {}, [])]
+    for mark in getattr(function, "pytestmark", []):
+        if mark.name != "parametrize":
+            continue
+        names = mark.args[0]
+        names = [n.strip() for n in names.split(",")] if isinstance(names, str) else list(names)
+        ids = mark.kwargs.get("ids")
+        expanded = []
+        for index, value in enumerate(mark.args[1]):
+            param_id, param_marks = None, []
+            if isinstance(value, _PARAMETER_SET):
+                param_id, param_marks, value = value.id, list(value.marks), value.values
+            elif len(names) == 1:
+                value = (value,)
+            if param_id is None and ids is not None:
+                param_id = ids[index]
+            if param_id is None:
+                param_id = "-".join(
+                    item for item in value if isinstance(item, str) and _LABEL_RE.fullmatch(item)
+                )
+            expanded.append((param_id, dict(zip(names, value, strict=True)), param_marks))
+        combos = [
+            (labels + [param_id], {**arguments, **extra}, marks + extra_marks)
+            for labels, arguments, marks in combos
+            for param_id, extra, extra_marks in expanded
+        ]
+    return [("-".join(labels), arguments, marks) for labels, arguments, marks in combos]
+
+
+def replay_cases() -> list[ReplayCase]:
+    """The derived replay list: every source case, with its exclusion reason if excluded."""
+    cases = []
+    for owner, name, module in REPLAY_SOURCES:
+        function = vars(owner)[name]
+        short = name.removeprefix("test_")
+        inherited = list(getattr(owner, "pytestmark", []))
+        inherited += [m for m in getattr(function, "pytestmark", []) if m.name != "parametrize"]
+        for param_label, arguments, marks in _param_sets(function):
+            label = f"{short}.{param_label}" if param_label else short
+            cases.append(
+                ReplayCase(
+                    module=module,
+                    label=label,
+                    owner=owner,
+                    function=function,
+                    arguments=arguments,
+                    marks=tuple(inherited + marks),
+                    excluded=REPLAY_EXCLUSIONS.get(label, REPLAY_EXCLUSIONS.get(short)),
+                )
+            )
+    ids = [f"{case.module}:{case.label}" for case in cases]
+    assert len(ids) == len(set(ids)), "replay case ids must be unique"
+    return cases
+
+
+_FIXTURE_TYPE = type(rbac_enabled)
+
+
+class _LegFixtures:
+    """Builds one leg's fixtures from this module's own fixture functions."""
+
+    def __init__(self, owner: type, builtins: dict[str, Any]) -> None:
+        self.instance = owner()
+        self.values = dict(builtins)
+        self.teardown: list[Any] = []
+
+    def resolve(self, name: str) -> Any:
+        if name not in self.values:
+            owned = vars(type(self.instance)).get(name)
+            if isinstance(owned, _FIXTURE_TYPE):
+                function = owned.__wrapped__.__get__(self.instance)
+            elif isinstance(globals().get(name), _FIXTURE_TYPE):
+                function = globals()[name].__wrapped__
+            else:
+                raise AssertionError(f"replay leg cannot build fixture {name!r}")
+            kwargs = {arg: self.resolve(arg) for arg in inspect.signature(function).parameters}
+            value = function(**kwargs)
+            if inspect.isgenerator(value):
+                self.teardown.append(value)
+                value = next(value)
+            self.values[name] = value
+        return self.values[name]
+
+    def close(self) -> None:
+        while self.teardown:
+            next(self.teardown.pop(), None)
+
+
+def _fresh_process_state() -> None:
+    """Start each leg with a cold RBAC decision cache and empty rate-limit buckets.
+
+    Both legs run under one pytest node id, which the ``@rate_limit`` key includes,
+    and the permission cache and the limiters captured at decoration time are
+    process-wide.
+    """
+    from aragora.rbac.checker import get_permission_checker
+    from aragora.server.handlers.utils.rate_limit import clear_all_limiters
+    from aragora.server.middleware.rate_limit.distributed import reset_distributed_limiter
+
+    get_permission_checker().clear_cache()
+    reset_distributed_limiter()
+    clear_all_limiters()
+
+
+def _run_leg(replay: ReplayCase, leg: str, tmp_path: Path) -> dict[str, Any]:
+    """Run one source case with fresh fixtures, importing through the leg's module name."""
+    root = tree_root()
+    area = BATCH_B[replay.module][0]
+    leg_id = f"{replay.module}:{replay.label}:{leg}"
+    relocated_path = root / "aragora" / "server" / "handlers" / area / f"{replay.module}.py"
+    if leg == "relocated" and not relocated_path.exists():
+        return {"id": leg_id, "applicable": False, "status": NOT_APPLICABLE, "error_object": None}
+
+    def import_name(name: str) -> str:
+        prefix = f"{HANDLERS_PKG}.{BATCH_B[name][0]}" if leg == "relocated" else HANDLERS_PKG
+        return f"{prefix}.{name}"
+
+    def leg_flat(name: str) -> ModuleType:
+        requested.append(name)
+        return importlib.import_module(import_name(name))
+
+    requested: list[str] = []
+    target = importlib.import_module(import_name(replay.module))
+    if leg == "relocated":
+        assert Path(target.__file__ or "").resolve() == relocated_path.resolve()
+    leg_dir = tmp_path / leg
+    leg_dir.mkdir()
+    records: list[tuple[str, str]] = []
+    error: BaseException | None = None
+    _fresh_process_state()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setitem(globals(), "flat", leg_flat)
+        # Seeded audit events get the same ids in both legs; the source cases label
+        # them by sorted id, so random ids would reorder labels between legs.
+        sequence = itertools.count(1)
+        monkeypatch.setattr(
+            "aragora.audit.log.uuid4", lambda: uuid.UUID(int=next(sequence), version=4)
+        )
+        fixtures = _LegFixtures(
+            replay.owner,
+            {
+                "tmp_path": leg_dir,
+                "monkeypatch": monkeypatch,
+                "record_property": lambda key, value: records.append((key, value)),
+            },
+        )
+        try:
+            call = replay.function.__get__(fixtures.instance)
+            kwargs = {
+                name: fixtures.resolve(name)
+                for name in inspect.signature(call).parameters
+                if name not in replay.arguments
+            }
+            try:
+                run(call(**kwargs, **replay.arguments))
+            except (Exception, pytest.fail.Exception) as exc:
+                error = exc
+        finally:
+            fixtures.close()
+    return {
+        "id": leg_id,
+        "applicable": True,
+        "import_name": import_name(replay.module),
+        "module": target.__name__,
+        "module_file": str(Path(target.__file__ or "").resolve().relative_to(root)),
+        "flat_names": sorted(set(requested)),
+        "outcome": "passed" if error is None else "failed",
+        "error": None
+        if error is None
+        else {
+            "type": type(error).__name__,
+            "message": norm((str(error).splitlines() or [""])[0], tmp_roots(leg_dir)),
+        },
+        "observations": [json.loads(value) for key, value in records if key == "observation"],
+        "error_object": error,
+    }
+
+
+_EMBEDDED_TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:\d{2}|Z)?")
+
+
+def _without_wall_clock(value: Any) -> Any:
+    """Stores stamp rows with the wall clock, which differs between two sequential legs."""
+    if isinstance(value, dict):
+        return {key: _without_wall_clock(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_wall_clock(item) for item in value]
+    if isinstance(value, str):
+        return _EMBEDDED_TS_RE.sub("<ts>", value)
+    return value
+
+
+def _paired_result(leg: dict[str, Any]) -> dict[str, Any]:
+    keys = ("module", "module_file", "flat_names", "outcome", "error", "observations")
+    return _without_wall_clock({key: leg[key] for key in keys})
+
+
+@pytest.mark.parametrize(
+    "replay",
+    [
+        pytest.param(case, id=f"{case.module}:{case.label}", marks=case.marks)
+        for case in replay_cases()
+        if case.excluded is None
+    ],
+)
+def test_TYPEALIAS_001_replay(replay: ReplayCase, tmp_path: Path, record_property: Any) -> None:
+    legacy, relocated = (_run_leg(replay, leg, tmp_path) for leg in REPLAY_LEGS)
+    observation: dict[str, Any] = {
+        "module": replay.module,
+        "case": replay.label,
+        "source": f"{replay.owner.__name__}::{replay.function.__name__}",
+        "legs": [
+            {key: value for key, value in leg.items() if key != "error_object"}
+            for leg in (legacy, relocated)
+        ],
+    }
+    paired_equal = not relocated["applicable"] or _paired_result(relocated) == _paired_result(
+        legacy
+    )
+    observation["paired_equal"] = paired_equal if relocated["applicable"] else NOT_APPLICABLE
+    observe(record_property, observation)
+    assert paired_equal, observation
+    if legacy["error_object"] is not None:
+        raise legacy["error_object"]

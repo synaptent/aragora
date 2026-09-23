@@ -34,6 +34,7 @@ import re
 import tempfile
 import traceback
 import warnings
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -413,8 +414,18 @@ def threat_env(
         enable_phishtank=False,
         enable_urlhaus=False,
         use_redis_cache=False,
+        enable_event_emission=False,
         cache_db_path=str(tmp_path / "threat-cache.db"),
     )
+    isolation_switches = {
+        "enable_virustotal": config.enable_virustotal,
+        "enable_abuseipdb": config.enable_abuseipdb,
+        "enable_phishtank": config.enable_phishtank,
+        "enable_urlhaus": config.enable_urlhaus,
+        "use_redis_cache": config.use_redis_cache,
+        "enable_event_emission": config.enable_event_emission,
+    }
+    assert isolation_switches == dict.fromkeys(isolation_switches, False)
     service = ThreatIntelligenceService(config=config)
     monkeypatch.setattr(module, "_threat_service", service)
     handler = module.ThreatIntelHandler()
@@ -431,6 +442,7 @@ def threat_env(
             "abuseipdb": config.enable_abuseipdb,
             "phishtank": config.enable_phishtank,
             "urlhaus": config.enable_urlhaus,
+            "event_emission": config.enable_event_emission,
             "has_keys": any(
                 (
                     config.virustotal_api_key,
@@ -1766,3 +1778,274 @@ def test_TYPEALIAS_001_identity(
         assert legacy_file == (root / "aragora" / "server" / "handlers" / f"{name}.py").resolve()
         observation["identity"] = "not applicable: flat tree, relocated destination absent"
     observe(record_property, observation)
+
+
+# ---------------------------------------------------------------------------
+# VAL-TYPEALIAS-001: primary cases replayed through the legacy and relocated names
+# ---------------------------------------------------------------------------
+
+REPLAY_LEGS = ("legacy", "relocated")
+NOT_APPLICABLE = "not applicable: flat tree, relocated destination absent"
+_PARAMETER_SET = type(pytest.param(None))
+_LABEL_RE = re.compile(r"[A-Za-z0-9_.]+")
+
+# (test function, driven module). Every parametrized case of these tests is replayed
+# unless ``REPLAY_EXCLUSIONS`` names it.
+REPLAY_SOURCES: list[tuple[Any, str]] = [
+    (test_TYPESEC_001_allowed_none, "threat_intel"),
+    (test_TYPESEC_001_missing_context, "threat_intel"),
+    (test_TYPESEC_001_denied_context, "threat_intel"),
+    (test_TYPESEC_001_registration_metadata, "threat_intel"),
+    (test_TYPESEC_002_body_guard, "threat_intel"),
+    (test_TYPESEC_002_parser_error_return, "threat_intel"),
+    (test_TYPESEC_002_over_limit, "threat_intel"),
+    (test_TYPESEC_002_rate_limited, "threat_intel"),
+    (test_TYPESEC_002_unauthenticated, "threat_intel"),
+    (test_TYPESEC_003_url, "threat_intel"),
+    (test_TYPESEC_003_url_flags, "threat_intel"),
+    (test_TYPESEC_003_urls_batch, "threat_intel"),
+    (test_TYPESEC_003_empty_path_value, "threat_intel"),
+    (test_TYPESEC_003_ip_get, "threat_intel"),
+    (test_TYPESEC_003_hash_get, "threat_intel"),
+    (test_TYPESEC_003_ips_20, "threat_intel"),
+    (test_TYPESEC_003_hashes_20, "threat_intel"),
+    (test_TYPESEC_003_email_headers, "threat_intel"),
+    (test_TYPESEC_003_email_no_headers, "threat_intel"),
+    (test_TYPESEC_003_status, "threat_intel"),
+    (test_TYPESEC_003_service_failure, "threat_intel"),
+    (test_TYPESEC_004_rejections, "security_debate"),
+    (test_TYPESEC_004_defaults, "security_debate"),
+    (test_TYPESEC_004_option_clamps, "security_debate"),
+    (test_TYPESEC_004_critical_event, "security_debate"),
+    (test_TYPESEC_004_completed_empty_votes, "security_debate"),
+    (test_TYPESEC_004_completed_qualifying_votes, "security_debate"),
+    (test_TYPESEC_004_fetch_hit, "security_debate"),
+    (test_TYPESEC_004_fetch_miss, "security_debate"),
+    (test_TYPESEC_004_denied_post, "security_debate"),
+    (test_TYPESEC_004_denied_get, "security_debate"),
+    (test_TYPESEC_004_route_shape, "security_debate"),
+    (test_TYPESEC_005_coroutine_ownership, "security_debate"),
+    (test_TYPESEC_005_fetch_value, "security_debate"),
+    (test_TYPESEC_005_import_unavailable, "security_debate"),
+]
+
+_EXECUTOR_FAULT = "targeted operation fault: labelled run_async executor fault ({mode})"
+REPLAY_EXCLUSIONS: dict[str, str] = {
+    "TYPESEC_002_parser_error_return": "parser-seam injection: parse_json_body replaced",
+    "TYPESEC_003_service_failure": "targeted operation fault: service.check_ip raises",
+    "TYPESEC_005_fetch_value": _EXECUTOR_FAULT.format(mode="short_circuit fetch value"),
+    "TYPESEC_005_import_unavailable": "forced optional-import failure: events helper deleted",
+    **{
+        f"TYPESEC_005_coroutine_ownership.{param.id}": _EXECUTOR_FAULT.format(mode=param.values[1])
+        for param in _matrix()
+        if param.values[1] != "consume"
+    },
+}
+
+
+@dataclass(frozen=True)
+class ReplayCase:
+    module: str
+    label: str
+    function: Any
+    arguments: dict[str, Any]
+    marks: tuple[Any, ...]
+    excluded: str | None
+
+
+def _param_sets(function: Any) -> list[tuple[str, dict[str, Any], list[Any]]]:
+    """``(label, arguments, marks)`` for every parametrized call of ``function``."""
+    combos: list[tuple[list[str], dict[str, Any], list[Any]]] = [([], {}, [])]
+    for mark in getattr(function, "pytestmark", []):
+        if mark.name != "parametrize":
+            continue
+        names = mark.args[0]
+        names = [n.strip() for n in names.split(",")] if isinstance(names, str) else list(names)
+        ids = mark.kwargs.get("ids")
+        expanded = []
+        for index, value in enumerate(mark.args[1]):
+            param_id, param_marks = None, []
+            if isinstance(value, _PARAMETER_SET):
+                param_id, param_marks, value = value.id, list(value.marks), value.values
+            elif len(names) == 1:
+                value = (value,)
+            if param_id is None and ids is not None:
+                param_id = ids[index]
+            if param_id is None:
+                param_id = "-".join(
+                    item for item in value if isinstance(item, str) and _LABEL_RE.fullmatch(item)
+                )
+            expanded.append((param_id, dict(zip(names, value, strict=True)), param_marks))
+        combos = [
+            (labels + [param_id], {**arguments, **extra}, marks + extra_marks)
+            for labels, arguments, marks in combos
+            for param_id, extra, extra_marks in expanded
+        ]
+    return [("-".join(labels), arguments, marks) for labels, arguments, marks in combos]
+
+
+def replay_cases() -> list[ReplayCase]:
+    """The derived replay list: every source case, with its exclusion reason if excluded."""
+    cases = []
+    for function, module in REPLAY_SOURCES:
+        short = function.__name__.removeprefix("test_")
+        inherited = [m for m in getattr(function, "pytestmark", []) if m.name != "parametrize"]
+        for param_label, arguments, marks in _param_sets(function):
+            label = f"{short}.{param_label}" if param_label else short
+            cases.append(
+                ReplayCase(
+                    module=module,
+                    label=label,
+                    function=function,
+                    arguments=arguments,
+                    marks=tuple(inherited + marks),
+                    excluded=REPLAY_EXCLUSIONS.get(label, REPLAY_EXCLUSIONS.get(short)),
+                )
+            )
+    ids = [f"{case.module}:{case.label}" for case in cases]
+    assert len(ids) == len(set(ids)), "replay case ids must be unique"
+    return cases
+
+
+_FIXTURE_TYPE = type(rbac_enabled)
+
+
+class _LegFixtures:
+    """Builds one leg's fixtures from this module's own fixture functions."""
+
+    def __init__(self, builtins: dict[str, Any]) -> None:
+        self.values = dict(builtins)
+        self.teardown: list[Any] = []
+
+    def resolve(self, name: str) -> Any:
+        if name not in self.values:
+            if not isinstance(globals().get(name), _FIXTURE_TYPE):
+                raise AssertionError(f"replay leg cannot build fixture {name!r}")
+            function = globals()[name].__wrapped__
+            kwargs = {arg: self.resolve(arg) for arg in inspect.signature(function).parameters}
+            value = function(**kwargs)
+            if inspect.isgenerator(value):
+                self.teardown.append(value)
+                value = next(value)
+            self.values[name] = value
+        return self.values[name]
+
+    def close(self) -> None:
+        while self.teardown:
+            next(self.teardown.pop(), None)
+
+
+def _fresh_process_state() -> None:
+    """Start each leg with a cold RBAC decision cache and empty rate-limit buckets.
+
+    Both legs share one user id and client IP, and the permission cache and the
+    limiter captured by ``@rate_limit`` at decoration time are process-wide.
+    """
+    from aragora.rbac.checker import get_permission_checker
+    from aragora.server.middleware.rate_limit.distributed import reset_distributed_limiter
+
+    get_permission_checker().clear_cache()
+    reset_distributed_limiter()
+
+
+def _run_leg(replay: ReplayCase, leg: str, case_id: str, tmp_path: Path) -> dict[str, Any]:
+    """Run one source case with fresh fixtures, importing through the leg's module name."""
+    root = tree_root()
+    area = BATCH_C[replay.module][0]
+    leg_id = f"{replay.module}:{replay.label}:{leg}"
+    relocated_path = root / "aragora" / "server" / "handlers" / area / f"{replay.module}.py"
+    if leg == "relocated" and not relocated_path.exists():
+        return {"id": leg_id, "applicable": False, "status": NOT_APPLICABLE, "error_object": None}
+
+    def import_name(name: str) -> str:
+        prefix = f"{HANDLERS_PKG}.{BATCH_C[name][0]}" if leg == "relocated" else HANDLERS_PKG
+        return f"{prefix}.{name}"
+
+    def leg_flat(name: str) -> ModuleType:
+        requested.append(name)
+        return importlib.import_module(import_name(name))
+
+    requested: list[str] = []
+    target = importlib.import_module(import_name(replay.module))
+    if leg == "relocated":
+        assert Path(target.__file__ or "").resolve() == relocated_path.resolve()
+    leg_dir = tmp_path / leg
+    leg_dir.mkdir()
+    records: list[tuple[str, str]] = []
+    error: BaseException | None = None
+    _fresh_process_state()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setitem(globals(), "flat", leg_flat)
+        fixtures = _LegFixtures(
+            {
+                "tmp_path": leg_dir,
+                "monkeypatch": monkeypatch,
+                "case_id": case_id,
+                "record_property": lambda key, value: records.append((key, value)),
+            }
+        )
+        try:
+            kwargs = {
+                name: fixtures.resolve(name)
+                for name in inspect.signature(replay.function).parameters
+                if name not in replay.arguments
+            }
+            try:
+                run(replay.function(**kwargs, **replay.arguments))
+            except (Exception, pytest.fail.Exception) as exc:
+                error = exc
+        finally:
+            fixtures.close()
+    return {
+        "id": leg_id,
+        "applicable": True,
+        "import_name": import_name(replay.module),
+        "module": target.__name__,
+        "module_file": str(Path(target.__file__ or "").resolve().relative_to(root)),
+        "flat_names": sorted(set(requested)),
+        "outcome": "passed" if error is None else "failed",
+        "error": None
+        if error is None
+        else {
+            "type": type(error).__name__,
+            "message": norm((str(error).splitlines() or [""])[0], tmp_roots(leg_dir)),
+        },
+        "observations": [json.loads(value) for key, value in records if key == "observation"],
+        "error_object": error,
+    }
+
+
+def _paired_result(leg: dict[str, Any]) -> dict[str, Any]:
+    keys = ("module", "module_file", "flat_names", "outcome", "error", "observations")
+    return {key: leg[key] for key in keys}
+
+
+@pytest.mark.parametrize(
+    "replay",
+    [
+        pytest.param(case, id=f"{case.module}:{case.label}", marks=case.marks)
+        for case in replay_cases()
+        if case.excluded is None
+    ],
+)
+def test_TYPEALIAS_001_replay(
+    replay: ReplayCase, case_id: str, tmp_path: Path, record_property: Any
+) -> None:
+    legacy, relocated = (_run_leg(replay, leg, case_id, tmp_path) for leg in REPLAY_LEGS)
+    observation: dict[str, Any] = {
+        "module": replay.module,
+        "case": replay.label,
+        "source": replay.function.__name__,
+        "legs": [
+            {key: value for key, value in leg.items() if key != "error_object"}
+            for leg in (legacy, relocated)
+        ],
+    }
+    paired_equal = not relocated["applicable"] or _paired_result(relocated) == _paired_result(
+        legacy
+    )
+    observation["paired_equal"] = paired_equal if relocated["applicable"] else NOT_APPLICABLE
+    observe(record_property, observation)
+    assert paired_equal, observation
+    if legacy["error_object"] is not None:
+        raise legacy["error_object"]
