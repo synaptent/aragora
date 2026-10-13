@@ -696,6 +696,28 @@ def test_header_tuples_ordered_dicts_and_har_entries_mask_the_value(producer, na
 
 
 @pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "name", ["Authorization", "Proxy-Authorization", "X-Api-Key", "access_token"]
+)
+@pytest.mark.parametrize("indent", [None, 0, 2], ids=["single-line", "indent-0", "indent-2"])
+@pytest.mark.parametrize(
+    "fields",
+    [{"comment": "x"}, {"comment": "rotated, see ticket", "size": 7}, {"httpOnly": False}],
+    ids=["comment", "two-fields", "flag"],
+)
+def test_a_har_entry_with_fields_between_name_and_value_masks_the_value(fields, indent, name, path):
+    entry = {"name": name, **fields, "value": "Bearer SECRET-HARF-1"}
+    _assert_never_leaks(json.dumps(entry, indent=indent), path)
+    _assert_never_leaks(json.dumps({"headers": [entry], "n": 1}, indent=indent), path)
+    _assert_never_leaks(repr([entry]), path)
+
+
+def test_a_har_value_after_another_field_is_masked_to_the_end_of_its_line():
+    entry = {"name": "Authorization", "comment": "x", "value": "Bearer SECRET-HARF-2"}
+    assert redact(json.dumps(entry, indent=0)) == '{\n"name": "Authorization",\n***\n}'
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
 @pytest.mark.parametrize("header", _HEADERS)
 @pytest.mark.parametrize(
     ("template", "kept"),
@@ -717,6 +739,72 @@ def test_authorization_phrasing_masks_the_value_to_the_line_end(template, kept, 
     if kept is None:
         kept = text[: text.index("AWS4")]
     assert masked == kept.format(h=header) + "***"
+
+
+# Producers of the text a log call receives for one string.
+_STRING_PRODUCERS = {
+    "plain": lambda text: text,
+    "exception-repr": lambda text: repr(RuntimeError(text)),
+    "dict-repr": lambda text: repr({"msg": text}),
+    "json": lambda text: json.dumps({"msg": text}),
+}
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("header", _HEADERS)
+@pytest.mark.parametrize(
+    "space", ["\t", "\n", "\r", "\x0b", "\xa0"], ids=["tab", "lf", "cr", "vt", "nbsp"]
+)
+@pytest.mark.parametrize("producer", ["exception-repr", "dict-repr", "json"])
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{h} was{s}Bearer SECRET-ESP-1",
+        "{h}{s}Basic SECRET-ESP-2",
+        "{h} header was Digest{s}SECRET-ESP-3",
+    ],
+    ids=["before-scheme", "after-name", "after-scheme"],
+)
+def test_an_escaped_space_around_an_auth_scheme_masks_the_credential(
+    template, producer, space, header, path
+):
+    text = _STRING_PRODUCERS[producer](template.format(h=header, s=space))
+    # repr() and json.dumps() write the space as an escape sequence.
+    assert space not in text
+    _assert_never_leaks(text, path)
+
+
+@pytest.mark.parametrize("producer", ["exception-repr", "dict-repr", "json"])
+@pytest.mark.parametrize(
+    "scheme",
+    [
+        "Basic",
+        "Bearer",
+        "Digest",
+        "Negotiate",
+        "NTLM",
+        "Token",
+        "ApiKey",
+        "AWS4-HMAC-SHA256",
+        "HOBA",
+        "Mutual",
+        "SCRAM-SHA-1",
+        "SCRAM-SHA-256",
+        "vapid",
+        "DPoP",
+        "OAuth",
+    ],
+)
+def test_every_auth_scheme_between_escaped_tabs_masks_the_credential(scheme, producer):
+    text = _STRING_PRODUCERS[producer](f"Proxy-Authorization was\t{scheme}\tSECRET-ESP-4")
+    masked = redact(text)
+    assert "SECRET-" not in masked
+    assert redact(masked) == masked
+
+
+def test_an_escaped_tab_before_the_scheme_keeps_the_text_before_it():
+    text = repr(RuntimeError("Authorization was\tBearer SECRET-ESP-5"))
+    assert redact(text) == "RuntimeError('Authorization was\\t***"
 
 
 @pytest.mark.parametrize("path", _LOG_PATHS)
@@ -977,6 +1065,30 @@ def test_a_value_closing_inside_another_string_keeps_the_rest_readable(text, exp
 
 
 @pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("producer", list(_STRING_PRODUCERS))
+@pytest.mark.parametrize("value", ["(x)", "[x]", "{x}", "'x'", "u'x'"])
+@pytest.mark.parametrize("tail", ["''", "'\\", "')", "))", "'\"", '"\\', '""', ")'"])
+def test_closing_quotes_and_brackets_that_run_on_into_text_mask_the_rest_of_the_line(
+    tail, value, producer, path
+):
+    text = _STRING_PRODUCERS[producer](f"password={value}{tail}SECRET-TAIL-1")
+    _assert_never_leaks(text, path)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("password=(x)''SECRET-TAIL-2", "password=***"),
+        ('{"msg": "token=(x)\'\'SECRET-TAIL-3", "n": 1}', '{"msg": "token=***'),
+        ("f(token=(x)) next", "f(token=(***)) next"),
+        ("{'token': 'x'}, n=1", "{'token': '***'}, n=1"),
+    ],
+)
+def test_closing_quotes_and_brackets_end_a_value_only_before_a_delimiter(text, expected):
+    assert redact(text) == expected
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -1008,6 +1120,35 @@ def test_a_one_level_value_whose_strings_hold_brackets_is_masked_whole(payload):
     masked = redact(json.dumps(payload, indent=0))
     assert masked.endswith('\n"n": 1\n}')
     assert "SECRET-" not in masked
+
+
+_ESCAPED_QUOTES_IN_STRINGS = [
+    ['say "hi" SECRET-EQ-1'],
+    ['SECRET-EQ-2"', 'x"SECRET-EQ-3'],
+    ['it\'s "quoted" SECRET-EQ-4', "SECRET-EQ-5"],
+    {"k": 'say "hi" SECRET-EQ-6', "k2": "SECRET-EQ-7"},
+]
+_ESCAPED_QUOTES_IDS = ["list", "two-items", "both-quotes", "object"]
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("key", ["api_key", "Authorization", "Proxy-Authorization", "access_token"])
+@pytest.mark.parametrize("indent", [0, 2])
+@pytest.mark.parametrize("value", _ESCAPED_QUOTES_IN_STRINGS, ids=_ESCAPED_QUOTES_IDS)
+def test_a_one_level_value_whose_strings_hold_escaped_quotes_never_leaks(value, indent, key, path):
+    _assert_never_leaks(json.dumps({key: value, "n": 1}, indent=indent), path)
+    _assert_never_leaks(json.dumps({"request": {key: value}, "n": 1}, indent=indent), path)
+
+
+@pytest.mark.parametrize("value", _ESCAPED_QUOTES_IN_STRINGS, ids=_ESCAPED_QUOTES_IDS)
+def test_an_unscanned_value_is_masked_up_to_the_line_holding_its_closer(value):
+    masked = redact(json.dumps({"api_key": value, "n": 1}, indent=0))
+    assert masked == '{\n"api_key": ***\n"n": 1\n}'
+
+
+def test_a_value_opening_a_container_with_no_closing_line_is_masked_to_the_end():
+    text = '{\n"api_key": [\n"x\\"SECRET-EQ-8",\n"SECRET-EQ-9"'
+    assert redact(text) == '{\n"api_key": ***'
 
 
 @pytest.mark.parametrize("formatter", ["text", "json"])

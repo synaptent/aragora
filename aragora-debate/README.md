@@ -440,8 +440,13 @@ escaped quote (a repr inside a JSON string), an unquoted value that ends in
 another secret name and its separator, or a value that runs into an
 `Authorization` name. A secret value that starts before that line end and
 runs past it is masked to the end of its own line, and pprint string literals
-that continue a quoted value are masked with it. Log objects rather than their
-repr to keep their other fields readable: mappings are redacted field by field.
+that continue a quoted value are masked with it. A HAR entry's value field that
+follows other fields is masked to the end of its own line, and a bracket that
+ends its line without closing within one level (`json.dumps(..., indent=0)` of a
+list whose strings hold escaped quotes) also masks the lines after it, up to the
+line where its closing bracket starts at the key's indentation, or to the end of
+the text. Log objects rather than their repr to keep their other fields
+readable: mappings are redacted field by field.
 
 Matching fails closed, so it over-masks: labels such as `token_count: 5` are
 masked, keys such as `authorization_token` or `Authorization.value` get

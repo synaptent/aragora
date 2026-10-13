@@ -76,20 +76,23 @@ _ASSIGNMENT = re.compile(
 )
 # An Authorization word followed on its line, within 64 characters and with no = or :
 # in between, by an auth scheme and a credential ("Authorization header was Bearer x").
+# Inside a repr or JSON string a space around the scheme may be an escape ("was\tBearer").
+_ESCAPED_SPACE = r"\\(?:[tnrf]|x0[bc]|xa0|u000[bc]|u00a0)"
 _AUTH_PHRASE = re.compile(
-    r"(?<![\w-])(?=[\w-]*?authorization)[\w-]+(?![\w-])[^\r\n=:]{0,64}?(?<![\w-])"
+    r"(?<![\w-])(?=[\w-]*?authorization)[\w-]+(?![\w-])[^\r\n=:]{0,64}?"
+    r"(?:(?<![\w-])|(?<=\\[tnrf])|(?<=\\x0[bc]|\\xa0)|(?<=\\u000[bc]|\\u00a0))"
     r"(?P<scheme>Basic|Bearer|Digest|Negotiate|NTLM|Token|ApiKey|AWS4-HMAC-SHA256|HOBA"
-    r"|Mutual|SCRAM-SHA-1|SCRAM-SHA-256|vapid|DPoP|OAuth)[ \t]+(?=\S)",
+    rf"|Mutual|SCRAM-SHA-1|SCRAM-SHA-256|vapid|DPoP|OAuth)(?:[ \t]|{_ESCAPED_SPACE})+(?=\S)",
     re.IGNORECASE,
 )
 # The one form whose end is trusted for an Authorization value: a quoted key and a
 # quoted value that closes its container, as json.dumps() and repr() of a mapping
 # write it ({"Authorization": "...", "n": 1}).
 _CLOSES_CONTAINER = re.compile(r"\s*(?:[,;})\]]|\Z)")
-# A quoted or bracketed value ends where its token does; "'x'y" or "(x)y" runs on.
-# A quote after it ends the token only as the end of an enclosing string, followed
-# by the end of that string's own token ("token='x'", "n": 1).
-_ENDS_TOKEN = re.compile(r"""[\s,;})\]]|\\{0,7}["'](?:[\s,;})\]"'\\]|\Z)|\Z""")
+# A quoted or bracketed value ends where its token does: at whitespace, a , or ; or the
+# end, after any quotes and brackets that close around it ("token='x'", "n": 1 or
+# f(token=(x)) ...). "'x'y", "(x)y" and "(x)''y" run on into more text.
+_ENDS_TOKEN = re.compile(r"""(?:\\{0,7}["']|[})\]])*(?:[\s,;]|\Z)""")
 # A value opening with an escaped quote (a repr inside a JSON string) has no known end.
 _ESCAPED_VALUE_QUOTE = re.compile(r"""[bBuU]?\\+["']""")
 # A bare value ending in a secret key and its separator ("Basic x_token:", or "token"
@@ -106,6 +109,15 @@ _PAIR_CONTEXT = re.compile(
     r"""(?:\(\s*[bBuU]?|(?<![\w-])name\\{0,7}["']\s*:\s*)\Z""", re.IGNORECASE
 )
 _PAIR_LOOKBEHIND = 16
+# A HAR entry may hold other fields between its name and its value; the value field is
+# looked for up to a fixed distance ahead within the same object.
+_PAIR_VALUE_FIELD = re.compile(r"""[^{}]{0,512}?(?<![\w-])value\\{0,7}["']\s*:\s*""", re.IGNORECASE)
+# A container whose scan failed (a string in it holds an escaped quote) and whose opening
+# bracket ends its line, as json.dumps(..., indent=0) writes it, reaches the line where
+# its closing bracket starts at the key's indentation or less, or else the end of the text.
+_OPENS_LINE = re.compile(r"[\[{(][ \t]*\r?\n")
+_CLOSING_LINE = re.compile(r"\n([ \t]*)([\]})])")
+_CLOSERS = {"[": "]", "{": "}", "(": ")"}
 # A line break ends a header value unless the next line starts with a space or tab
 # (a folded continuation line, RFC 9112 obs-fold); a lone "\r" does not end it.
 _VALUE_LINE_END = re.compile(r"\r?\n(?![ \t])")
@@ -202,6 +214,32 @@ def _unsure(text: str, match: re.Match[str], end: int) -> bool:
     return not (trusted and _CLOSES_CONTAINER.match(text, end))
 
 
+def _container_end(text: str, match: re.Match[str]) -> int:
+    """How far a value whose container scan failed reaches when its opening bracket
+    ends its line: to the line where its closer starts at the key's indentation or
+    less, or to the end of the text. The search runs once from the value; what it
+    passes over is masked."""
+    value_start = match.end("sep")
+    if match.group("br") is not None or not _OPENS_LINE.match(text, value_start):
+        return value_start
+    closer = _CLOSERS[text[value_start]]
+    before_key = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
+    indent = len(before_key) - len(before_key.lstrip(" \t"))
+    for line in _CLOSING_LINE.finditer(text, value_start):
+        if line.group(2) == closer and len(line.group(1)) <= indent:
+            return line.end()
+    return len(text)
+
+
+def _reach(text: str, match: re.Match[str]) -> int:
+    """How far an uncertain value reaches past its match: to a HAR entry's value field
+    when other fields come between it and the name, or over a container's lines."""
+    if match.group("pair") is None:
+        return _container_end(text, match)
+    field = _PAIR_VALUE_FIELD.match(text, match.end("sep"))
+    return match.end() if field is None else field.end()
+
+
 def _masked_value(match: re.Match[str]) -> str:
     value = match.group(0)[match.end("sep") - match.start() :]
     quoted = match.group("dq") or match.group("sq")
@@ -225,7 +263,7 @@ def _redact_assignment(text: str, match: re.Match[str], assignments: _Matches) -
     end = _value_end(text, match)
     if not _unsure(text, match, end):
         return head + _masked_value(match), end
-    end = _masked_line_end(text, assignments, value_start, end)
+    end = _masked_line_end(text, assignments, value_start, max(end, _reach(text, match)))
     return head + (_REDACTED if end > value_start else ""), end
 
 
@@ -289,7 +327,9 @@ def redact(obj: Any) -> Any:
     The rest of the line is masked too after an escaped key quote, a header
     tuple or HAR name/value pair, an unbalanced bracket, or a value that runs
     into an Authorization name, and a secret value that crosses that line end
-    is masked to the end of its own line.
+    is masked to the end of its own line. A HAR value field after other fields
+    is masked to the end of its line, and an unbalanced bracket that ends its
+    line masks the lines up to its closing bracket at the key's indentation.
     """
     return _redact(obj, frozenset())
 
