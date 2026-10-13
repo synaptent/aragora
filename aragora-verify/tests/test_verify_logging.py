@@ -5,9 +5,12 @@ import io
 import json
 import logging
 import os
+import pprint
 import random
 import subprocess
 import sys
+import time
+from collections import OrderedDict
 from datetime import datetime
 
 import pytest
@@ -354,10 +357,24 @@ _LOG_PATHS = [
 ]
 
 
+# Further producers of the text a log call receives for a payload.
+_PRODUCERS = {
+    "double-json": lambda payload: json.dumps(json.dumps(payload, default=repr)),
+    "exception-repr": lambda payload: repr(RuntimeError(payload)),
+    "json-indent-0": lambda payload: json.dumps(payload, default=repr, indent=0),
+    "json-indent-2": lambda payload: json.dumps(payload, default=repr, indent=2),
+    "ordered-dict-repr": lambda payload: repr(OrderedDict(payload)),
+    "item-tuples": lambda payload: str(list(payload.items())),
+}
+
+
 def _rendered(payload, render):
     """The text logging receives for payload, and the exception the arena would log."""
     if render == "repr":
         return repr(payload), RuntimeError(payload)
+    if render in _PRODUCERS:
+        text = _PRODUCERS[render](payload)
+        return text, RuntimeError(text)
     text = json.dumps(payload, default=repr)
     return text, RuntimeError(text)
 
@@ -580,7 +597,7 @@ def test_seeded_repr_and_json_payloads_never_leak_through_any_path(seed):
     try:
         for index in range(_GENERATED_PER_SEED):
             payload = generator.payload(index)
-            for render in ("repr", "json.dumps"):
+            for render in ("repr", "json.dumps", *_PRODUCERS):
                 text, error = _rendered(payload, render)
                 for stream in streams.values():
                     stream.seek(0)
@@ -597,6 +614,536 @@ def test_seeded_repr_and_json_payloads_never_leak_through_any_path(seed):
         for handler in handlers:
             logger.removeHandler(handler)
     assert generator.count > _GENERATED_PER_SEED
+
+
+_HEADERS = ("Authorization", "Proxy-Authorization")
+
+
+def _assert_never_leaks(text, path, error=None):
+    """Render text through path: no synthetic secret survives and redact() is stable."""
+    output, masked = _render_through(path, text, error)
+    assert "SECRET-" not in output
+    assert redact(masked) == masked
+    return masked
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("header", _HEADERS)
+@pytest.mark.parametrize(
+    "produce",
+    [
+        lambda header: str({"msg": json.dumps({header: _DIGEST})}),
+        lambda header: repr(RuntimeError(json.dumps({header: _DIGEST, "n": 1}))),
+        lambda header: str([json.dumps({"n": 1, header: _DIGEST}), "ok"]),
+        lambda header: repr({"body": json.dumps({header: 'Bearer SECRET-ESCV-1 "x"', "n": 1})}),
+    ],
+    ids=["dict-repr", "exception-repr", "list-repr", "bearer-with-quote"],
+)
+def test_an_escaped_authorization_value_inside_a_repr_string_is_masked_to_the_line_end(
+    produce, header, path
+):
+    # json.dumps() escapes the quotes inside the value and repr() escapes those
+    # backslashes again, so the value's closing quote cannot be trusted.
+    masked = _assert_never_leaks(produce(header), path)
+    assert masked.endswith(f'"{header}": ***')
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "authorization_token",
+        "X-Authorization-Secret",
+        "proxy_authorization_key",
+        "Authorization-Password",
+    ],
+)
+@pytest.mark.parametrize("separator", [": ", "=", " = "])
+def test_authorization_anywhere_in_a_key_masks_its_value_to_the_line_end(key, separator, path):
+    text = f'{key}{separator}Digest username="Jane Doe", response="SECRET-AK-1"'
+    assert _assert_never_leaks(text, path) == f"{key}{separator}***"
+
+
+_PAIR_PRODUCERS = {
+    "header-list": lambda name, value: str([(name, value)]),
+    "bytes-header-list": lambda name, value: str([(name.lower().encode(), value.encode())]),
+    "exception-args": lambda name, value: str(RuntimeError(name, value)),
+    "exception-repr": lambda name, value: repr(RuntimeError(name, value)),
+    "nested-tuple": lambda name, value: str(((name, value),)),
+    "ordered-dict": lambda name, value: repr(OrderedDict([("Accept", "*/*"), (name, value)])),
+    "dict-items": lambda name, value: str(list({"n": "1", name: value}.items())),
+    "har-json": lambda name, value: json.dumps([{"name": name, "value": value}]),
+    "har-repr": lambda name, value: repr(
+        [{"name": "Cookie", "value": "x"}, {"name": name.lower(), "value": value}]
+    ),
+    "har-indent": lambda name, value: json.dumps(
+        {"headers": [{"name": name, "value": value}]}, indent=2
+    ),
+}
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "name", ["Authorization", "Proxy-Authorization", "X-Api-Key", "access_token"]
+)
+@pytest.mark.parametrize("producer", list(_PAIR_PRODUCERS))
+def test_header_tuples_ordered_dicts_and_har_entries_mask_the_value(producer, name, path):
+    text = _PAIR_PRODUCERS[producer](name, "Bearer SECRET-PAIR-1, realm=SECRET-PAIR-2")
+    masked = _assert_never_leaks(text, path)
+    # The name stays; the value and the rest of its line are masked.
+    assert name.lower() in masked.lower()
+    assert "***" in masked
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("header", _HEADERS)
+@pytest.mark.parametrize(
+    ("template", "kept"),
+    [
+        ("{h} header: Bearer SECRET-PH-1", "{h} header: "),
+        ('invalid {h} header: Digest realm="r", response="SECRET-PH-2"', "invalid {h} header: "),
+        ("{h} header was Bearer SECRET-PH-3", "{h} header was "),
+        ("{h} value = Bearer SECRET-PH-4", "{h} value = "),
+        ("{h} credentials: Basic SECRET-PH-5 (retrying)", "{h} credentials: "),
+        ("rejected {h} field=Negotiate SECRET-PH-6", "rejected {h} field="),
+        ('sent {h} using Digest response="SECRET-PH-7"', "sent {h} using "),
+        ("{h} still DPoP SECRET-PH-8, n=1", "{h} still "),
+        ("{h} for the upstream call carried AWS4-HMAC-SHA256 SECRET-PH-9", None),
+    ],
+)
+def test_authorization_phrasing_masks_the_value_to_the_line_end(template, kept, header, path):
+    text = template.format(h=header)
+    masked = _assert_never_leaks(text, path)
+    if kept is None:
+        kept = text[: text.index("AWS4")]
+    assert masked == kept.format(h=header) + "***"
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("header", _HEADERS)
+@pytest.mark.parametrize(
+    "produce",
+    [
+        lambda header: json.dumps(json.dumps({header: "Bearer SECRET-ESC-1"})),
+        lambda header: json.dumps(json.dumps(json.dumps({header: "Negotiate SECRET-ESC-2"}))),
+        lambda header: repr("{'%s': 'Basic SECRET-ESC-3', \"x\": 1}" % header),
+        lambda header: json.dumps(
+            {"e": RuntimeError(json.dumps({header: "Bearer SECRET-ESC-4"}))}, default=repr
+        ),
+        lambda header: repr(
+            RuntimeError(f"upstream rejected request with headers { ({header: _DIGEST}) }")
+        ),
+        lambda header: str([RuntimeError(f"upstream rejected { ({header: _DIGEST}) }")]),
+    ],
+    ids=[
+        "double-json",
+        "triple-json",
+        "repr-of-str",
+        "json-default-repr",
+        "exception-repr",
+        "list",
+    ],
+)
+def test_escaped_key_quotes_mask_an_authorization_value_to_the_line_end(produce, header, path):
+    masked = _assert_never_leaks(produce(header), path)
+    assert header in masked
+    assert masked.endswith("***")
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("key", ["api_key", "token", "password", "client_secret"])
+@pytest.mark.parametrize(
+    "produce",
+    [
+        lambda key: json.dumps(json.dumps({key: "SECRET-ESK-1 two words", "n": 1})),
+        lambda key: json.dumps(json.dumps(json.dumps({key: "SECRET-ESK-2"}))),
+        lambda key: repr("{'%s': 'SECRET-ESK-3', \"x\": 1}" % key),
+        lambda key: json.dumps(
+            {"e": RuntimeError(json.dumps({key: "SECRET-ESK-4"}))}, default=repr
+        ),
+    ],
+    ids=["double-json", "triple-json", "repr-of-str", "json-default-repr"],
+)
+def test_escaped_key_quotes_mask_any_secret_value_to_the_line_end(produce, key, path):
+    masked = _assert_never_leaks(produce(key), path)
+    assert key in masked
+    assert masked.endswith("***")
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("key", ["Authorization", "Proxy-Authorization", "api_key", "password"])
+@pytest.mark.parametrize("width", [40, 60])
+def test_pprint_literals_that_continue_a_value_are_masked(key, width, path):
+    value = "Bearer " + " ".join(f"SECRET-PP-{n}" for n in range(8))
+    text = pprint.pformat({key: value, "n": 1}, width=width)
+    assert text.count("\n") > 2
+    _assert_never_leaks(text, path)
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("header", _HEADERS)
+@pytest.mark.parametrize(
+    "template",
+    [
+        "n='token=', '{h}': 'SECRET-LF-1' password=\"SECRET-LF-2\nSECRET-LF-3\"",
+        "{h}: Bearer SECRET-LF-4 token='SECRET-LF-5\nSECRET-LF-6' tail",
+        '{h} header was Bearer SECRET-LF-7 api_key="a\nSECRET-LF-8"',
+    ],
+)
+def test_a_secret_value_running_past_a_masked_line_end_is_masked(template, header, path):
+    masked = _assert_never_leaks(template.format(h=header), path)
+    assert masked.endswith("***")
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "http.request.header.authorization",
+        "http.request.header.proxy-authorization",
+        " Authorization",
+        "Proxy Authorization",
+        "header:authorization",
+        "Authorization.value",
+        "user.password",
+        " api_key",
+        "x:token",
+    ],
+)
+@pytest.mark.parametrize(
+    "produce",
+    [
+        lambda key: repr({key: ["Bearer SECRET-KEY-1"], "n": 1}),
+        lambda key: repr({key: "Bearer SECRET-KEY-2"}),
+        lambda key: json.dumps({key: "Bearer SECRET-KEY-3", "n": 1}),
+        lambda key: json.dumps({"attributes": {key: "Bearer SECRET-KEY-4"}}),
+    ],
+    ids=["repr-list", "repr", "json", "nested-json"],
+)
+def test_dotted_spaced_and_colon_keys_are_recognised(produce, key, path):
+    masked = _assert_never_leaks(produce(key), path)
+    assert key in masked
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("key", ["Authorization", "Proxy-Authorization", "api_key", "tokens"])
+@pytest.mark.parametrize("indent", [0, 2])
+@pytest.mark.parametrize(
+    "value",
+    [["Bearer SECRET-IND-1"], ["SECRET-IND-2", "SECRET-IND-3"], {"value": "SECRET-IND-4", "n": 1}],
+    ids=["list", "two-items", "object"],
+)
+def test_an_indented_json_list_or_object_value_is_masked_whole(value, indent, key, path):
+    text = json.dumps({key: value, "n": 1}, indent=indent)
+    masked = _assert_never_leaks(text, path)
+    if indent and "Authorization" in key:
+        # Indented lines read as folded continuation lines of the header value.
+        assert masked == "{\n" + " " * indent + f'"{key}": ***\n}}'
+    else:
+        assert masked.endswith('"n": 1\n}')
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("api_key=SECRET-BC-1,SECRET-BC-2", "api_key=***"),
+        ("token=SECRET-BS-1;SECRET-BS-2 next=1", "token=*** next=1"),
+        ("secret=SECRET-BB-1]SECRET-BB-2", "secret=***"),
+        ("password: SECRET-BR-1}SECRET-BR-2", "password: ***"),
+        ("api_key=SECRET-BM-1,SECRET-BM-2;SECRET-BM-3]x}y, model=m", "api_key=***, model=m"),
+        ("Request(token=SECRET-BP-1,SECRET-BP-2, n=1)", "Request(token=***, n=1)"),
+    ],
+)
+def test_a_bare_value_continues_over_embedded_delimiters(text, expected, path):
+    assert _assert_never_leaks(text, path) == expected
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "access_token=SECRET-NK-1,refresh_token: SECRET-NK-2",
+            "access_token=***,refresh_token: ***",
+        ),
+        ("api_key=SECRET-NK-3;password: SECRET-NK-4", "api_key=***;password: ***"),
+        ("token=SECRET-NK-5,secret: SECRET-NK-6 next=1", "token=***,secret: *** next=1"),
+        ("token=SECRET-NK-7,x/password: SECRET-NK-8", "token=***,x/password: ***"),
+        ('token=SECRET-NK-9,password="SECRET-NK-10 x"', 'token=***,password="***"'),
+    ],
+)
+def test_a_bare_value_stops_before_another_secret_key(text, expected, path):
+    assert _assert_never_leaks(text, path) == expected
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "password=(x)SECRET-RUN-1",
+        "login failed password=(pw)SECRET-RUN-2 retry",
+        "token=[a]SECRET-RUN-3",
+        "secret={a}SECRET-RUN-4, n=1",
+        "token=u'x'SECRET-RUN-5",
+        'token=b"x"SECRET-RUN-6',
+        "token='x'SECRET-RUN-7",
+        'api_key="a b"SECRET-RUN-8',
+    ],
+)
+def test_a_quoted_or_bracketed_value_that_runs_on_is_masked_to_the_line_end(text, path):
+    assert _assert_never_leaks(text, path).endswith("=***")
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps({"msg": repr({"api_key": "it's SECRET-ESCVAL-1"})}),
+        json.dumps({"msg": repr({"token": "O'Brien SECRET-ESCVAL-2", "n": 1})}),
+        json.dumps({"error": repr(RuntimeError({"password": "pa'ss SECRET-ESCVAL-3"}))}),
+    ],
+    ids=["repr-in-json", "repr-in-json-two-keys", "exception-repr-in-json"],
+)
+def test_an_escaped_value_quote_masks_to_the_line_end(text, path):
+    # repr() picks double quotes for a value holding a single quote, and json.dumps()
+    # escapes them, so the value starts with a backslash-quote of unknown extent.
+    assert _assert_never_leaks(text, path).endswith(": ***")
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        repr(OrderedDict([("http.request.header.authorization", "SECRET-QN-1")])),
+        repr([("Accept", "*/*"), ("Proxy Authorization", "SECRET-QN-2")]),
+        repr({"headers": [{"name": "header:authorization", "value": "SECRET-QN-3"}]}),
+        repr([(" Authorization", "SECRET-QN-4")]),
+        repr([(b"Authorization.value", b"SECRET-QN-5")]),
+        repr(RuntimeError("x.api_key", "SECRET-QN-6")),
+        json.dumps({"headers": [{"name": "Proxy Authorization", "value": "SECRET-QN-7"}]}),
+    ],
+    ids=["dotted", "spaced", "colon-har", "leading-space", "dotted-suffix", "exc", "har-json"],
+)
+def test_a_dotted_spaced_or_colon_name_in_a_pair_masks_the_rest_of_the_line(text, path):
+    assert _assert_never_leaks(text, path).endswith(", ***")
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            '"error:token": Basic abc_token: \'header:authorization\', "SECRET-KE-1"',
+            '"error:token": ***',
+        ),
+        ("x.api_key: Bearer my_password= 'Authorization', 'SECRET-KE-2'", "x.api_key: ***"),
+        ("token=Basic abc_secret= Authorization SECRET-KE-3", "token=***"),
+    ],
+)
+def test_a_bare_value_that_ends_in_another_key_masks_to_the_line_end(text, expected, path):
+    # The value swallowed the next key and its separator, so where it ends is unknown.
+    assert _assert_never_leaks(text, path) == expected
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "password=(x)'SECRET-RQ-1",
+        'password=(x)"SECRET-RQ-2',
+        "password=(a)\\SECRET-RQ-3",
+        "token=(a)'SECRET-RQ-4' more",
+        "password=u'a'\"SECRET-RQ-5",
+        "password=[a]'SECRET-RQ-6",
+        'password={a}"SECRET-RQ-7',
+        "password='a'\"SECRET-RQ-8",
+    ],
+)
+def test_a_value_followed_by_a_quote_and_more_text_is_masked_to_the_line_end(text, path):
+    assert _assert_never_leaks(text, path).endswith("=***")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('{"msg": "token=\'x\'", "n": 1}', '{"msg": "token=\'***\'", "n": 1}'),
+        ('{"msg": "token=(x)", "n": 1}', '{"msg": "token=(***)", "n": 1}'),
+        ("{'msg': 'password=\"x\"', 'n': 1}", "{'msg': 'password=\"***\"', 'n': 1}"),
+    ],
+)
+def test_a_value_closing_inside_another_string_keeps_the_rest_readable(text, expected):
+    assert redact(text) == expected
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('api_key"= token = SECRET-SK-1', 'api_key"= ***'),
+        ('api_key"= password: SECRET-SK-2', 'api_key"= ***'),
+    ],
+)
+def test_a_bare_value_that_is_another_key_masks_to_the_line_end(text, expected, path):
+    assert _assert_never_leaks(text, path) == expected
+
+
+_BRACKETS_IN_STRINGS = [
+    {"api_key": ["p(ss-SECRET-BK-1"], "n": 1},
+    {"api_key": ["ok", "x]y", "SECRET-BK-2"], "n": 1},
+    {"api_key": {"k": "SECRET-{BK-3"}, "n": 1},
+    {"token": ["a[b", "SECRET-BK-4"], "n": 1},
+]
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("indent", [0, 2])
+@pytest.mark.parametrize("payload", _BRACKETS_IN_STRINGS)
+def test_a_one_level_value_whose_strings_hold_brackets_never_leaks(payload, indent, path):
+    _assert_never_leaks(json.dumps(payload, indent=indent), path)
+
+
+@pytest.mark.parametrize("payload", _BRACKETS_IN_STRINGS)
+def test_a_one_level_value_whose_strings_hold_brackets_is_masked_whole(payload):
+    masked = redact(json.dumps(payload, indent=0))
+    assert masked.endswith('\n"n": 1\n}')
+    assert "SECRET-" not in masked
+
+
+@pytest.mark.parametrize("formatter", ["text", "json"])
+def test_exception_text_with_a_value_that_runs_on_is_masked(formatter):
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(
+        JsonFormatter() if formatter == "json" else TextFormatter("%(levelname)s %(message)s")
+    )
+    logger = logging.getLogger("aragora_verify.tests.exception_text")
+    logger.propagate = False
+    logger.addHandler(handler)
+    try:
+        try:
+            raise RuntimeError("login failed password=(pw)SECRET-EXC-1\ntoken=u'x'SECRET-EXC-2")
+        except RuntimeError:
+            logger.exception("request failed")
+    finally:
+        logger.removeHandler(handler)
+    output = stream.getvalue()
+    assert "password=***" in output
+    assert "SECRET-" not in output
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"api_key": ["SECRET-STABLE-1"]},
+        {"token": ("SECRET-STABLE-2", 1)},
+        {"n": {"password": {"v": "SECRET-STABLE-3"}}},
+    ],
+    ids=["list", "tuple", "object"],
+)
+def test_a_masked_container_value_stays_stable_inside_an_exception_repr(payload, path):
+    masked = _assert_never_leaks("request failed: " + repr(RuntimeError(payload)), path)
+    assert masked.endswith("})")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" * 40_000,
+        "token" * 8_000,
+        "authorization" * 3_077,
+        ("token=''" + "b" * 5_000 + " ") * 8,
+        "Authorization x " * 2_500,
+        "Authorization Bearer x\n" * 1_800 + "token=SECRET-LIN-1",
+        "token: [" * 5_000,
+        "a." * 20_000,
+        'api_key=["\\" ' * 3_000,
+        '"api_key": {"\\" ' * 2_500,
+        "Authorization: ('\\' " * 2_500,
+        'api_key=["[\'" ' * 3_000,
+        "api_key=['[\"' " * 3_000,
+        "password=a," + "token" * 8_000,
+        "password=a," + "a_token" * 5_700,
+        "token=x;" + "secret-" * 5_700,
+        "token=x}" + "token" * 8_000,
+        "token=x," + "api_key." * 5_000,
+        "Authorization=Bearer a," + "token" * 8_000,
+    ],
+    ids=[
+        "long-word",
+        "token-word",
+        "authorization-word",
+        "token-heavy-line",
+        "authorization-words",
+        "phrase-lines",
+        "open-brackets",
+        "dotted",
+        "open-brackets-with-quotes",
+        "open-braces-with-quotes",
+        "open-parentheses-with-quotes",
+        "open-brackets-with-quoted-brackets",
+        "open-brackets-with-quoted-brackets-sq",
+        "comma-then-token-word",
+        "comma-then-key-words",
+        "semicolon-then-secret-words",
+        "brace-then-token-word",
+        "comma-then-dotted-keys",
+        "authorization-comma-then-token-word",
+    ],
+)
+def test_redact_takes_linear_time_on_long_words_and_token_heavy_lines(text):
+    started = time.perf_counter()
+    masked = redact(text)
+    assert time.perf_counter() - started < 5
+    assert "SECRET-" not in masked
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "missing fields: ['api_key', 'model'] in request",
+        "{'type': 'token', 'value': 'v', 'n': 1}",
+        json.dumps({"required": ["api_key", "password"], "type": "token", "n": 1}),
+        "authorization failed for user bob: Bearer token expired",
+        "Authorization is required for this endpoint",
+    ],
+)
+def test_secret_names_without_a_value_stay_unchanged(text, path):
+    output, masked = _render_through(path, text)
+    assert masked == text
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Invalid Authorization header format - expected 'Bearer <token>'",
+            "Invalid Authorization header format - expected '***",
+        ),
+        ("token=abc,def next=1", "token=*** next=1"),
+        (
+            json.dumps({"Authorization": "Bearer SECRET-END-1", "n": 1}),
+            '{"Authorization": "***", "n": 1}',
+        ),
+        (
+            repr({"Proxy-Authorization": "Basic SECRET-END-2", "n": 1}),
+            "{'Proxy-Authorization': '***', 'n': 1}",
+        ),
+        ("token: [SECRET-END-3 (unclosed)\nnext", "token: ***\nnext"),
+        (
+            json.dumps({"api_key": ["SECRET-END-4"], "n": 1}, indent=0),
+            '{\n"api_key": [***],\n"n": 1\n}',
+        ),
+    ],
+)
+def test_masks_end_where_the_value_or_its_line_ends(text, expected, path):
+    output, masked = _render_through(path, text)
+    assert "SECRET-" not in output
+    assert masked == expected
+    assert redact(masked) == masked
 
 
 def test_unformattable_arguments_never_reach_the_logging_error_handler():

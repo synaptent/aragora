@@ -5,6 +5,12 @@ level, logger, and msg; exception/stack and extra record fields are optional.
 Formatters never raise: arguments that cannot be interpolated leave the
 redacted template plus a note naming the error, and any other formatting
 failure yields one JSON line with the redacted template and format_error.
+
+Redaction is name-based and takes linear time. A value is masked when it
+follows a secret name (api key, token, secret, password, authorization) as a
+mapping key, an assignment, a header tuple, a HAR entry or Authorization
+phrasing; where its end is uncertain, the rest of the line is masked.
+Credentials logged with no name at all are not recognised.
 """
 
 from __future__ import annotations
@@ -27,19 +33,79 @@ else:
 
 _SECRET_KEY = r"(?:api[_-]?key|token|secret|password|authorization)"
 _KEY_PATTERN = re.compile(_SECRET_KEY, re.IGNORECASE)
-_BARE = r"[^\s,;}\]]+"
+# A bare value ends at whitespace, or at , ; } ] when one is followed by whitespace,
+# a quote, another of them, the end or another secret key and its separator: "a,b"
+# is one value, and "a, b" and "a,token=b" are not. The key's secret word is found by
+# a lookahead before the greedy match, so a long word holding it often stays linear.
+_BARE = (
+    r"""(?:[^\s,;}\]]|[,;}\]](?![\s,;}\]"']|\Z"""
+    rf"""|[^\s,;}}\]]*?(?<![\w.-])(?=[\w.-]*?{_SECRET_KEY})[\w.-]+\\{{0,7}}["']?\s*[=:]))+"""
+)
 _DQ = r'"(?:\\.|[^"\\])*"'
-# key=value, key: value, and quoted keys as in JSON ("key": ...) or reprs ('key': ...).
-# An unquoted Authorization value matches empty here; _redact_text() masks it to the
-# end of the line without parsing the scheme, any auth-param or any quote.
+_SQ = r"'(?:\\.|[^'\\])*'"
+# One balanced container level. A quoted string inside it holds no line break and no
+# escaped quote, so a quote toggles the scan between in and out of a string the same
+# way from every starting bracket; a bracket that never closes is then scanned from at
+# most a few starting points, and later values are scanned once.
+_QUOTED_IN_BRACKET = r"""(?:"(?:\\[^"'\n]|[^"\\\n])*"|'(?:\\[^"'\n]|[^'\\\n])*')"""
+_BRACKET = (
+    rf"""\[(?:{_QUOTED_IN_BRACKET}|[^\[\]"'])*\]"""
+    rf"""|\{{(?:{_QUOTED_IN_BRACKET}|[^{{}}"'])*\}}"""
+    rf"""|\((?:{_QUOTED_IN_BRACKET}|[^()"'])*\)"""
+)
+# Up to seven backslashes: a key quoted inside a JSON or repr string, up to three deep.
+_KEY_QUOTE = r"""(?<!\\)\\{0,7}["']"""
+# key=value, key: value, a quoted key as in JSON or a repr, and a quoted name before a
+# comma (a header tuple's first item or a HAR "name" field). A key starts at a word
+# boundary and its secret word is found by a lookahead, so a long word takes linear
+# time. A quoted key may hold dots, start with a space, hold one more word ('Proxy
+# Authorization') and follow a colon whose prefix holds no secret word
+# ('header:authorization'), so it never holds an assignment such as 'token:x'. An
+# unquoted key may hold dots, or end in a quote that it does not start with, and an
+# Authorization name may be followed by one word ("Authorization header: ...").
 _ASSIGNMENT = re.compile(
-    r"""(?P<key>(?P<kq>["']?)[\w-]*"""
-    r"(?:api[_-]?key|token|secret|password|(?P<auth>authorization))"
-    r"""[\w-]*(?P=kq))(?P<sep>\s*[=:]\s*)"""
-    rf"""(?:(?P<dq>{_DQ})|(?P<sq>'(?:\\.|[^'\\])*')|"""
-    rf"(?(auth)|(?:(?:Bearer|Basic)\s+)?{_BARE}))",
+    rf"(?P<key>(?P<kq>{_KEY_QUOTE})(?=[ \w.:-]*?{_SECRET_KEY})"
+    rf"(?:(?![\w.-]*?{_SECRET_KEY})[\w.-]+:)? ?[\w.-]+(?: [\w.-]+)?(?P=kq)"
+    rf"|(?<![\w.-])(?=[\w.-]*?{_SECRET_KEY})[\w.-]+"
+    r"(?:(?<=authorization)[ \t]+(?:header|value|field|credentials?))?"
+    rf"(?P<tq>{_KEY_QUOTE})?)"
+    r"(?P<sep>\s*[=:]\s*|(?(kq)(?P<pair>\s*,\s*)|(?!)))"
+    rf"(?:[bBuU]?(?P<dq>{_DQ})|[bBuU]?(?P<sq>{_SQ})|(?P<br>{_BRACKET})"
+    rf"|(?:(?:Bearer|Basic)\s+)?{_BARE})?",
     re.IGNORECASE,
 )
+# An Authorization word followed on its line, within 64 characters and with no = or :
+# in between, by an auth scheme and a credential ("Authorization header was Bearer x").
+_AUTH_PHRASE = re.compile(
+    r"(?<![\w-])(?=[\w-]*?authorization)[\w-]+(?![\w-])[^\r\n=:]{0,64}?(?<![\w-])"
+    r"(?P<scheme>Basic|Bearer|Digest|Negotiate|NTLM|Token|ApiKey|AWS4-HMAC-SHA256|HOBA"
+    r"|Mutual|SCRAM-SHA-1|SCRAM-SHA-256|vapid|DPoP|OAuth)[ \t]+(?=\S)",
+    re.IGNORECASE,
+)
+# The one form whose end is trusted for an Authorization value: a quoted key and a
+# quoted value that closes its container, as json.dumps() and repr() of a mapping
+# write it ({"Authorization": "...", "n": 1}).
+_CLOSES_CONTAINER = re.compile(r"\s*(?:[,;})\]]|\Z)")
+# A quoted or bracketed value ends where its token does; "'x'y" or "(x)y" runs on.
+# A quote after it ends the token only as the end of an enclosing string, followed
+# by the end of that string's own token ("token='x'", "n": 1).
+_ENDS_TOKEN = re.compile(r"""[\s,;})\]]|\\{0,7}["'](?:[\s,;})\]"'\\]|\Z)|\Z""")
+# A value opening with an escaped quote (a repr inside a JSON string) has no known end.
+_ESCAPED_VALUE_QUOTE = re.compile(r"""[bBuU]?\\+["']""")
+# A bare value ending in a secret key and its separator ("Basic x_token:", or "token"
+# before " = ") swallowed that key, so the key's own value is not known.
+_KEY_ENDS_VALUE = re.compile(
+    rf"(?<![\w.-])(?=[\w.-]*?{_SECRET_KEY})[\w.-]+(?P<sep>[=:])?\Z", re.IGNORECASE
+)
+_SEPARATOR_NEXT = re.compile(r"[ \t]*[=:]")
+# pprint wraps a long string into adjacent literals on the following lines.
+_ADJACENT_LITERAL = re.compile(rf"[ \t]*\r?\n[ \t]*[bBuU]?(?:{_DQ}|{_SQ})")
+# A quoted name before a comma is a name/value pair only as a tuple's first item or
+# as a HAR "name" field; ['api_key', 'model'] is a list of names.
+_PAIR_CONTEXT = re.compile(
+    r"""(?:\(\s*[bBuU]?|(?<![\w-])name\\{0,7}["']\s*:\s*)\Z""", re.IGNORECASE
+)
+_PAIR_LOOKBEHIND = 16
 # A line break ends a header value unless the next line starts with a space or tab
 # (a folded continuation line, RFC 9112 obs-fold); a lone "\r" does not end it.
 _VALUE_LINE_END = re.compile(r"\r?\n(?![ \t])")
@@ -47,7 +113,7 @@ _VALUE_LINE_END = re.compile(r"\r?\n(?![ \t])")
 # it, past a quote or an escaped line break in a JSON or repr string, or by ending at
 # the quote that opens it ({'url': '?token=', 'Authorization': ...} matches ', ').
 _AUTH_NAME = re.compile("authorization", re.IGNORECASE)
-_AUTH_NAME_NEXT = re.compile(r"[\w-]*authorization", re.IGNORECASE)
+_AUTH_NAME_NEXT = re.compile(r"""\\{0,7}["']?[\w-]*authorization""", re.IGNORECASE)
 _REDACTED = "***"
 _CYCLE = "<cycle>"
 _MAPPING_FIELD = re.compile(
@@ -59,9 +125,24 @@ _STANDARD_FIELDS = frozenset(logging.makeLogRecord({}).__dict__) | {
 }
 
 
-def _mask_assignment(match: re.Match[str]) -> str:
-    quote = '"' if match.group("dq") else "'" if match.group("sq") else ""
-    return f"{match.group('key')}{match.group('sep')}{quote}{_REDACTED}{quote}"
+class _Matches:
+    """The leftmost match at or after a position, for positions that never decrease.
+
+    The text is searched again only once the position passes the last match (its
+    group), so one redaction scans the text a bounded number of times however many
+    keys it holds.
+    """
+
+    def __init__(self, pattern: re.Pattern[str], text: str, group: str | int = 0) -> None:
+        self._pattern = pattern
+        self._text = text
+        self._group = group
+        self._match = pattern.search(text)
+
+    def at(self, position: int) -> re.Match[str] | None:
+        if self._match is not None and self._match.start(self._group) < position:
+            self._match = self._pattern.search(self._text, position)
+        return self._match
 
 
 def _line_end(text: str, start: int) -> int:
@@ -70,28 +151,103 @@ def _line_end(text: str, start: int) -> int:
     return match.start() if match else len(text)
 
 
+def _masked_line_end(text: str, assignments: _Matches, value_start: int, end: int) -> int:
+    """The end of the line holding end, extended over any secret value that starts
+    before it and runs past it (a quoted value holding a line break)."""
+    end = _line_end(text, end)
+    position = value_start
+    while (inner := assignments.at(position)) is not None and inner.start() < end:
+        if inner.end() > end:
+            end = _line_end(text, inner.end())
+        position = inner.end()
+    return end
+
+
+def _value_end(text: str, match: re.Match[str]) -> int:
+    """The end of the value, past adjacent literals that continue a quoted one."""
+    end = match.end()
+    if match.group("dq") or match.group("sq"):
+        while adjacent := _ADJACENT_LITERAL.match(text, end):
+            end = adjacent.end()
+    return end
+
+
+def _swallows_key(text: str, value_start: int, end: int) -> bool:
+    """Whether the value ends in a secret key that a separator follows."""
+    key = _KEY_ENDS_VALUE.search(text, value_start, end)
+    return key is not None and (
+        key.group("sep") is not None or _SEPARATOR_NEXT.match(text, end) is not None
+    )
+
+
+def _unsure(text: str, match: re.Match[str], end: int) -> bool:
+    """Whether the value's end is uncertain, so the rest of its line is masked."""
+    value_start = match.end("sep")
+    quoted = match.group("dq") or match.group("sq") or ""
+    if (
+        "\\" in (match.group("kq") or "") + (match.group("tq") or "")
+        or match.group("pair") is not None
+        or quoted[-2:-1] == "\\"
+        or (match.group("br") is None and text.startswith(("[", "{", "("), value_start))
+        or ((quoted or match.group("br")) and not _ENDS_TOKEN.match(text, end))
+        or _ESCAPED_VALUE_QUOTE.match(text, value_start) is not None
+        or _swallows_key(text, value_start, end)
+        or _AUTH_NAME.search(text, value_start, end) is not None
+        or _AUTH_NAME_NEXT.match(text, end) is not None
+    ):
+        return True
+    if _AUTH_NAME.search(match.group("key")) is None:
+        return False
+    trusted = quoted and match.group("kq") and end == match.end()
+    return not (trusted and _CLOSES_CONTAINER.match(text, end))
+
+
+def _masked_value(match: re.Match[str]) -> str:
+    value = match.group(0)[match.end("sep") - match.start() :]
+    quoted = match.group("dq") or match.group("sq")
+    if quoted:
+        # Keep a b or u prefix and the quotes: b'***'.
+        return value[: len(value) - len(quoted) + 1] + _REDACTED + quoted[0]
+    if match.group("br"):
+        # Keep the brackets, so a masked value followed by "})" reads the same again.
+        return value[0] + _REDACTED + value[-1]
+    return _REDACTED if value else ""
+
+
+def _redact_assignment(text: str, match: re.Match[str], assignments: _Matches) -> tuple[str, int]:
+    """The masked text for one assignment and the position after what it replaces."""
+    if match.group("pair") is not None and not _PAIR_CONTEXT.search(
+        text, max(0, match.start() - _PAIR_LOOKBEHIND), match.start()
+    ):
+        return match.group("key"), match.end("key")
+    head = match.group("key") + match.group("sep")
+    value_start = match.end("sep")
+    end = _value_end(text, match)
+    if not _unsure(text, match, end):
+        return head + _masked_value(match), end
+    end = _masked_line_end(text, assignments, value_start, end)
+    return head + (_REDACTED if end > value_start else ""), end
+
+
 def _redact_text(text: str) -> str:
+    assignments = _Matches(_ASSIGNMENT, text)
+    phrases = _Matches(_AUTH_PHRASE, text, "scheme")
     parts: list[str] = []
     done = 0
-    while match := _ASSIGNMENT.search(text, done):
-        parts.append(text[done : match.start()])
-        value_start = match.end("sep")
-        hides_auth = (
-            _AUTH_NAME.search(text, value_start, match.end()) is not None
-            or _AUTH_NAME_NEXT.match(text, match.end()) is not None
-        )
-        quoted = match.group("dq") or match.group("sq")
-        # Only a quoted key ("Authorization": "...") makes a quoted value the whole
-        # value. Otherwise no quote is trusted to end an Authorization value, even the
-        # closing quote of a JSON or repr string: the rest of the line is masked.
-        if not hides_auth and (match.group("auth") is None or (quoted and match.group("kq"))):
-            parts.append(_mask_assignment(match))
-            done = match.end()
-            continue
-        parts.append(match.group("key") + match.group("sep"))
-        done = _line_end(text, match.end())
-        if done > value_start:
-            parts.append(_REDACTED)
+    while True:
+        match = assignments.at(done)
+        phrase = phrases.at(done)
+        # A phrase also wins when its scheme is inside a quoted key ('Bearer token1').
+        if phrase is not None and (match is None or phrase.start("scheme") < match.end("key")):
+            start = phrase.start("scheme")
+            parts += (text[done:start], _REDACTED)
+            done = _masked_line_end(text, assignments, start, phrase.end())
+        elif match is not None:
+            masked, end = _redact_assignment(text, match, assignments)
+            parts += (text[done : match.start()], masked)
+            done = end
+        else:
+            break
     parts.append(text[done:])
     return "".join(parts)
 
@@ -126,11 +282,14 @@ def redact(obj: Any) -> Any:
     Mapping keys other than str/int/float/None become strings, with the value
     masked, so the result is always JSON-encodable as far as keys go. A
     container that contains itself is replaced by "<cycle>" where it recurs.
-    An Authorization value is masked to the end of its line, folded continuation
-    lines included, also inside a JSON or repr string, where the rest of the line
-    is masked too; only a quoted key with a quoted value masks just that string.
-    Another secret's value that runs into an Authorization name, or whose quoted
-    value ends where one starts, is likewise masked to the end of its line.
+    An Authorization value (under any key containing "authorization", or after
+    Authorization phrasing and a scheme) is masked to the end of its line, folded
+    continuation lines included, also inside a JSON or repr string; only a quoted
+    key with a quoted value that closes its container masks just that string.
+    The rest of the line is masked too after an escaped key quote, a header
+    tuple or HAR name/value pair, an unbalanced bracket, or a value that runs
+    into an Authorization name, and a secret value that crosses that line end
+    is masked to the end of its own line.
     """
     return _redact(obj, frozenset())
 

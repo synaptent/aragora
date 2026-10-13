@@ -407,32 +407,80 @@ suppressed). Set `ARAGORA_LOG_FORMAT=json` for one JSON object per line:
 `ts` (UTC ISO-8601 timestamp), `level`, `logger`, and `msg`; optional fields are
 `exception`, `stack`, and structured extras.
 
-Both formatters use `redact()` to mask values as `***` for keys matching
-`(?i)(api[_-]?key|token|secret|password|authorization)` in nested mappings and
-sequences, and `key=value` or `key: value` assignments in messages (including
-quoted keys and values as in JSON or Python reprs, and Bearer/Basic values). An
-`Authorization` or `Proxy-Authorization` value is masked whole without being
+Both formatters use `redact()` to mask values as `***`. Redaction is name-based
+and takes linear time. A value is masked when it follows a name containing a
+secret word, `(?i)(api[_-]?key|token|secret|password|authorization)`, anywhere
+in the name: as a key in nested mappings and sequences, or in a message as a
+`key=value` or `key: value` assignment (quoted keys and values as in JSON or
+Python reprs, keys with dots, spaces or colons such as
+`http.request.header.authorization`, and Bearer/Basic values), as a header
+tuple, a two-argument exception, an `OrderedDict` repr or a HAR entry with the
+name first (`('Authorization', '…')`, `{"name": "Authorization", "value": "…"}`),
+or after Authorization phrasing (`Authorization header: …`,
+`Authorization value = …`, or an Authorization word followed on its line by a
+scheme such as `Bearer …`, with no `=` or `:` in between). An unquoted value
+ends at whitespace, or at a `,` `;` `}` `]` that is followed by whitespace, a
+quote, another of them, the end, or another secret name and its separator
+(`token=a,b` masks `a,b`; `token=a,secret=b` masks `a` and `b` separately); a
+list, tuple or object value that closes within one bracket level is masked inside
+its brackets (`[***]`).
+
+An `Authorization` or `Proxy-Authorization` value is masked whole without being
 parsed, whatever the scheme: the scheme, the credential, every parameter and the
 rest of the line, including continuation lines that start with a space or tab.
 That holds inside a JSON or Python-repr string too, so the rest of the line after
 the header name is masked, past the string's closing quote; only a quoted key
-with a quoted value (`"Authorization": "…"`) masks just that string. A secret
-value that runs into an `Authorization` name, or whose quoted value ends where
-one starts, is also masked to the end of its line. Log objects rather than their
+with a quoted value that closes its container (`{"Authorization": "…", "n": 1}`)
+masks just that string. Where a value's end is uncertain, the rest of its line
+is masked: after a backslash-escaped key quote (a JSON string inside another, or
+`%r` of a string holding both quote kinds), a header tuple or HAR name/value
+pair, a bracket that does not close within one level, a quoted or bracketed
+value that runs on into more text (`'x'y`, `(x)y`), a value that opens with an
+escaped quote (a repr inside a JSON string), an unquoted value that ends in
+another secret name and its separator, or a value that runs into an
+`Authorization` name. A secret value that starts before that line end and
+runs past it is masked to the end of its own line, and pprint string literals
+that continue a quoted value are masked with it. Log objects rather than their
 repr to keep their other fields readable: mappings are redacted field by field.
-Matching fails closed, so labels such as
-`token_count: 5` are masked too. Mapping keys JSON cannot encode become strings
-with their values masked, and a container that contains itself is logged as
-`<cycle>`. When the arguments do not fit the format string or cannot be
-converted, the message template is logged with an
-`[unformattable log arguments: …]` note instead of the arguments. If any other
-part of a record cannot be formatted, either formatter writes one JSON line with
-the redacted template and a `format_error` field naming the exception type, and
-the handler from `configure_logging()` reports a failed write by error type
-only. Interpolated messages and exceptions are redacted without mutating the
-original record.
-Unlabelled sensitive text is not automatically recognized; avoid logging
-credentials or user content.
+
+Matching fails closed, so it over-masks: labels such as `token_count: 5` are
+masked, keys such as `authorization_token` or `Authorization.value` get
+Authorization handling, and the rest of the line is masked after the uncertain
+forms above and after an Authorization phrase with a scheme
+(`Invalid Authorization header format - expected 'Bearer <token>'` loses
+`Bearer <token>'`). Mapping keys JSON cannot encode become strings with their values
+masked, and a container that contains itself is logged as `<cycle>`. When the
+arguments do not fit the format string or cannot be converted, the message
+template is logged with an `[unformattable log arguments: …]` note instead of
+the arguments. If any other part of a record cannot be formatted, either
+formatter writes one JSON line with the redacted template and a `format_error`
+field naming the exception type, and the handler from `configure_logging()`
+reports a failed write by error type only. Interpolated messages and exceptions
+are redacted without mutating the original record.
+
+### Remaining limitations
+
+These forms still leave a secret visible; avoid logging them:
+
+- A raw line feed inside a quoted Digest parameter (invalid HTTP): the
+  Authorization mask ends at that physical line, so the parameters after it
+  stay visible.
+- A name and value split across separate `%`-arguments when the name ends
+  another secret's unquoted value
+  (`logger.warning("%s%s", "token=x&Authorization:", " Bearer …")`): arguments
+  are redacted one at a time, and the second one has no name.
+- Unquoted values containing spaces for keys other than Authorization
+  (`password=correct horse battery`): only the first word is masked. Quote the
+  value or log the mapping.
+- pprint output that wraps a value onto the next string literal
+  (`'password: '` followed by `'…'` on the next line).
+- HAR entries serialized with the value before the name
+  (`{"value": "…", "name": "Authorization"}`).
+- Secret values nested more than one container level across lines, such as
+  `json.dumps(..., indent=0)` of nested lists under a secret key.
+- Credentials logged with no name at all (`calling upstream with Bearer …`):
+  unlabelled sensitive text is not recognized, so avoid logging credentials or
+  user content.
 
 ## When to use adversarial debate
 
