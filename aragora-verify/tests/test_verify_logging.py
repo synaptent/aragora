@@ -717,6 +717,167 @@ def test_a_har_value_after_another_field_is_masked_to_the_end_of_its_line():
     assert redact(json.dumps(entry, indent=0)) == '{\n"name": "Authorization",\n***\n}'
 
 
+# Text in the fields between a HAR entry's name and its value: quoted brackets, escaped
+# quotes, commas, colons and a decoy value field.
+_HAR_FIELD_TEXTS = [
+    "}",
+    "]",
+    "{",
+    "[",
+    'say "}" now',
+    'it\'s "]" {x}',
+    "a, b: c",
+    '}, "value": "decoy"',
+]
+_HAR_FIELDS = {
+    "one-field": lambda text: {"comment": text},
+    "several-fields": lambda text: {"comment": text, "size": 7, "other": text + "]"},
+    "nested-fields": lambda text: {"comment": [text, {"k": text}], "other": {"v": [text]}},
+}
+_HAR_LAYOUTS = {
+    "single-line": json.dumps,
+    "indent-0": lambda payload: json.dumps(payload, indent=0),
+    "indent-2": lambda payload: json.dumps(payload, indent=2),
+    "indent-4": lambda payload: json.dumps(payload, indent=4),
+    "repr": repr,
+    "pprint": lambda payload: pprint.pformat(payload, width=40),
+}
+
+
+def _har_payload(entry, wrap):
+    if wrap == "standalone":
+        return entry
+    other = {"name": "Accept", "value": "*/*"}
+    request, response = (
+        ([entry, other], [other]) if wrap == "request" else ([other], [other, entry])
+    )
+    return {
+        "log": {"entries": [{"request": {"headers": request}, "response": {"headers": response}}]}
+    }
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+def test_a_har_value_after_a_field_holding_a_quoted_brace_is_masked(path):
+    text = json.dumps(
+        {"name": "Authorization", "comment": "}", "value": "Bearer SECRET-F3"}, indent=0
+    )
+    assert _assert_never_leaks(text, path) == '{\n"name": "Authorization",\n***\n}'
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("name", _HEADERS)
+@pytest.mark.parametrize("wrap", ["standalone", "request", "response"])
+def test_har_fields_holding_quoted_brackets_never_hide_the_value(wrap, name, path):
+    failures = []
+    for fields, make in _HAR_FIELDS.items():
+        for field_text in _HAR_FIELD_TEXTS:
+            entry = {"name": name, **make(field_text), "value": "Bearer SECRET-HAR3-1"}
+            for layout, render in _HAR_LAYOUTS.items():
+                text = render(_har_payload(entry, wrap))
+                output, masked = _render_through(path, text)
+                if "SECRET-" in output or redact(masked) != masked or masked != redact(text):
+                    failures.append((fields, field_text, layout))
+    assert not failures
+
+
+def test_a_har_mask_ends_at_the_line_that_closes_the_entry():
+    entries = [
+        {"name": "Authorization", "comment": ["}", {"k": "]"}], "value": "Bearer SECRET-HAR3-2"},
+        {"name": "Accept", "value": "*/*"},
+    ]
+    assert redact(json.dumps(entries, indent=0)) == (
+        '[\n{\n"name": "Authorization",\n***\n},\n{\n"name": "Accept",\n"value": "*/*"\n}\n]'
+    )
+
+
+@pytest.mark.parametrize("render", [json.dumps, repr], ids=["json", "repr"])
+def test_a_single_line_har_entry_is_masked_to_the_end_of_its_line(render):
+    entry = {"name": "Authorization", "comment": "}", "value": "Bearer SECRET-HAR3-3"}
+    quote = '"' if render is json.dumps else "'"
+    expected = f"[{{{quote}name{quote}: {quote}Authorization{quote}, ***\nnext line"
+    assert redact(render([entry]) + "\nnext line") == expected
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize("layout", list(_HAR_LAYOUTS))
+def test_a_har_entry_for_another_header_with_quoted_brackets_stays_unchanged(layout, path):
+    entry = {"name": "Accept", "comment": "}", "other": ["]", {"k": "{"}], "value": "x, y: [z"}
+    text = _HAR_LAYOUTS[layout](_har_payload(entry, "request"))
+    output, masked = _render_through(path, text)
+    assert masked == text
+
+
+@pytest.mark.parametrize("path", _LOG_PATHS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"name": "Authorization", "comment": "x"\n, "value": "Bearer SECRET-HW-1"}',
+        '{"name": "Authorization", "comment": "}"\n, "value": "Bearer SECRET-HW-2"}',
+        '{ "name": "Authorization"\n, "comment": "}"\n, "value": "Bearer SECRET-HW-3"\n}',
+        '{"name": "Authorization", "comment": "}",\n"value": "Bearer SECRET-HW-4"}\nnext',
+        '"name": "Authorization", "c": "x"\n"value": "Bearer SECRET-HW-5"',
+        '{\n"name": "Authorization",\n"c": ["x",\n"y"\n],\n"value": "Bearer SECRET-HW-6"\n}',
+        '{\n"name": "Authorization",\n"c": ["}",\n"y"\n],\n"value": "Bearer SECRET-HW-7"\n}',
+        '  "name": "Authorization",\n  "c": "x",\n  }\n  more\nplain\n"value": "SECRET-HW-8"\n}',
+        '{\r\n"name": "Authorization",\r\n"comment": "}",\r\n"value": "Bearer SECRET-HW-9"\r\n}',
+        '{"name": "Authorization", "c": "x", "value": "Bearer SECRET-HW-10"}\n"c": 1\n'
+        '"value": "Bearer SECRET-HW-11"',
+        '{"name": "Authorization", "c": "x", "value": "Bearer SECRET-HW-12"}\n "c": null\n'
+        ', "c": 1\n"value": "Bearer SECRET-HW-13"\n]',
+        '{\n"name": "Authorization",\n"name": "Proxy-Authorization",\n],\n"c": 1,\n'
+        '"value": "Bearer SECRET-HW-14"\n}',
+    ],
+    ids=[
+        "comma-first-value",
+        "comma-first-value-after-quoted-brace",
+        "comma-first-fields",
+        "fields-wrapped-after-a-comma",
+        "value-on-the-next-line",
+        "list-opened-inside-a-line",
+        "list-opened-inside-a-line-holding-a-quoted-brace",
+        "indented-closer-then-unindented-text",
+        "crlf-lines",
+        "value-field-after-a-one-line-entry",
+        "comma-first-line-after-a-one-line-entry",
+        "name-before-the-closing-line",
+    ],
+)
+def test_hand_written_har_layouts_mask_the_value_and_stay_stable(text, path):
+    _assert_never_leaks(text, path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{\n"name": "Authorization",\n"comment": "}",\n"value": "Bearer SECRET-LIN-2"\n},\n'
+        * 2_000,
+        '"name": "Authorization",\n' + "[\n" * 20_000 + "token=SECRET-LIN-3",
+        '"name": "Authorization",\n}\n' * 8_000,
+        '{"name": "Authorization", "c": "}",\n}\n' * 6_000,
+        '("Authorization",\n' * 8_000,
+        '"name": "Authorization", ' + ", " * 20_000,
+        ' "name": "Authorization",\n' + " ]\nx\n" * 20_000 + '"value": "SECRET-LIN-4"',
+        '"name": "Authorization",\n' + ']\n"value": "SECRET-LIN-5",\n' * 10_000,
+    ],
+    ids=[
+        "entries-at-indent-0",
+        "open-bracket-lines",
+        "closed-name-lines",
+        "continued-name-lines",
+        "tuple-name-lines",
+        "long-name-line",
+        "indented-closer-lines",
+        "closer-then-value-lines",
+    ],
+)
+def test_har_entry_scans_take_linear_time(text):
+    started = time.perf_counter()
+    masked = redact(text)
+    assert time.perf_counter() - started < 5
+    # A count keeps a failure report from diffing the whole text.
+    assert masked.count("SECRET-") == 0
+
+
 @pytest.mark.parametrize("path", _LOG_PATHS)
 @pytest.mark.parametrize("header", _HEADERS)
 @pytest.mark.parametrize(

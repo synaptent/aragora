@@ -109,8 +109,19 @@ _PAIR_CONTEXT = re.compile(
     r"""(?:\(\s*[bBuU]?|(?<![\w-])name\\{0,7}["']\s*:\s*)\Z""", re.IGNORECASE
 )
 _PAIR_LOOKBEHIND = 16
-# A HAR entry may hold other fields between its name and its value; the value field is
-# looked for up to a fixed distance ahead within the same object.
+# A pair goes on below its name's line when that line ends in a comma or an opening
+# bracket, or the next line starts with a comma: a HAR entry written one field per
+# line (json.dumps(..., indent=0), pprint or comma-first), whose value field may follow
+# other fields. Their strings may hold any bracket, but no line break, so the entry's
+# extent is read from its lines, never from the brackets inside its strings.
+_PAIR_GOES_ON = re.compile(r"[^\n]*?(?:[,\[{][ \t\r]*\n|\n[ \t]*,)")
+# A line that ends in an opening bracket, or one that starts with a closing one.
+_STRUCTURE_LINE = re.compile(r"[\[{][ \t]*(?=\r?\n)|\r?\n(?P<indent>[ \t]*)[\]}]")
+_CLOSER_NEXT = re.compile(r"\r?\n[\]}]")
+_COMMA_NEXT = re.compile(r"\r?\n[ \t]*,")
+# A HAR value field up to a fixed distance ahead with no brace before it. It only ever
+# extends a pair's mask, over a value field that the lines do not place inside the
+# entry: {"name": ..., "c": "x"\n"value": ...} or after a list opened inside a line.
 _PAIR_VALUE_FIELD = re.compile(r"""[^{}]{0,512}?(?<![\w-])value\\{0,7}["']\s*:\s*""", re.IGNORECASE)
 # A container whose scan failed (a string in it holds an escaped quote) and whose opening
 # bracket ends its line, as json.dumps(..., indent=0) writes it, reaches the line where
@@ -118,6 +129,7 @@ _PAIR_VALUE_FIELD = re.compile(r"""[^{}]{0,512}?(?<![\w-])value\\{0,7}["']\s*:\s
 _OPENS_LINE = re.compile(r"[\[{(][ \t]*\r?\n")
 _CLOSING_LINE = re.compile(r"\n([ \t]*)([\]})])")
 _CLOSERS = {"[": "]", "{": "}", "(": ")"}
+_INDENT = re.compile(r"[ \t]*")
 # A line break ends a header value unless the next line starts with a space or tab
 # (a folded continuation line, RFC 9112 obs-fold); a lone "\r" does not end it.
 _VALUE_LINE_END = re.compile(r"\r?\n(?![ \t])")
@@ -214,6 +226,13 @@ def _unsure(text: str, match: re.Match[str], end: int) -> bool:
     return not (trusted and _CLOSES_CONTAINER.match(text, end))
 
 
+def _indentation(text: str, position: int) -> int:
+    """The width of the spaces and tabs that start the line holding position."""
+    line_start = text.rfind("\n", 0, position) + 1
+    indent = _INDENT.match(text, line_start, position)
+    return indent.end() - line_start if indent else 0
+
+
 def _container_end(text: str, match: re.Match[str]) -> int:
     """How far a value whose container scan failed reaches when its opening bracket
     ends its line: to the line where its closer starts at the key's indentation or
@@ -223,21 +242,66 @@ def _container_end(text: str, match: re.Match[str]) -> int:
     if match.group("br") is not None or not _OPENS_LINE.match(text, value_start):
         return value_start
     closer = _CLOSERS[text[value_start]]
-    before_key = text[text.rfind("\n", 0, match.start()) + 1 : match.start()]
-    indent = len(before_key) - len(before_key.lstrip(" \t"))
+    indent = _indentation(text, match.start())
     for line in _CLOSING_LINE.finditer(text, value_start):
         if line.group(2) == closer and len(line.group(1)) <= indent:
             return line.end()
     return len(text)
 
 
+def _structure_stop(text: str, position: int, indent: int) -> int:
+    """Where the first line from position that starts with } or ] at indent or less
+    begins, past the closers of containers opened at the end of a line on the way;
+    the end of the text if there is none."""
+    depth = 0
+    for line in _STRUCTURE_LINE.finditer(text, position):
+        if line.group("indent") is None:
+            depth += 1
+        elif depth:
+            depth -= 1
+        elif len(line.group("indent")) <= indent:
+            return line.start()
+    return len(text)
+
+
+def _entry_stop(text: str, position: int, indent: int) -> int:
+    """The line break before the first line that starts with an unindented } or ],
+    once a line where a } or ] starts at indent or less has been passed with the
+    indented lines after it; the end of the text if there is none."""
+    while (stop := _structure_stop(text, position, indent)) < len(text):
+        position = _line_end(text, stop)
+        if _CLOSER_NEXT.match(text, position):
+            return position
+    return len(text)
+
+
 def _reach(text: str, match: re.Match[str]) -> int:
-    """How far an uncertain value reaches past its match: to a HAR entry's value field
-    when other fields come between it and the name, or over a container's lines."""
+    """How far an uncertain value reaches past its match: over a container's lines, or
+    over the lines of a HAR entry that goes on below its name's line."""
     if match.group("pair") is None:
         return _container_end(text, match)
-    field = _PAIR_VALUE_FIELD.match(text, match.end("sep"))
-    return match.end() if field is None else field.end()
+    name_end = match.end("key")
+    if "\n" in match.group("pair") or _PAIR_GOES_ON.match(text, name_end):
+        return _entry_stop(text, name_end, _indentation(text, match.start()))
+    return match.end()
+
+
+def _pair_end(text: str, match: re.Match[str], assignments: _Matches, end: int) -> int:
+    """Where the mask of a name/value pair ends, from where its reach ends: on over a
+    value field found ahead, and on to a line that starts with an unindented } or ]
+    while a second pass would read the pair as going on below its name's line. That
+    pass keeps the name, its separator and the text from the returned position, so it
+    stops there too. The positions only move forward."""
+    below = "\n" in match.group("pair")
+    indent = _indentation(text, match.start())
+    while end < len(text):
+        if (below or _COMMA_NEXT.match(text, end)) and not _CLOSER_NEXT.match(text, end):
+            end = _masked_line_end(text, assignments, end, _entry_stop(text, end, indent))
+        elif (field := _PAIR_VALUE_FIELD.match(text, end)) is not None:
+            end = _masked_line_end(text, assignments, end, field.end())
+        else:
+            break
+    return end
 
 
 def _masked_value(match: re.Match[str]) -> str:
@@ -264,6 +328,8 @@ def _redact_assignment(text: str, match: re.Match[str], assignments: _Matches) -
     if not _unsure(text, match, end):
         return head + _masked_value(match), end
     end = _masked_line_end(text, assignments, value_start, max(end, _reach(text, match)))
+    if match.group("pair") is not None:
+        end = _pair_end(text, match, assignments, end)
     return head + (_REDACTED if end > value_start else ""), end
 
 
@@ -327,9 +393,12 @@ def redact(obj: Any) -> Any:
     The rest of the line is masked too after an escaped key quote, a header
     tuple or HAR name/value pair, an unbalanced bracket, or a value that runs
     into an Authorization name, and a secret value that crosses that line end
-    is masked to the end of its own line. A HAR value field after other fields
-    is masked to the end of its line, and an unbalanced bracket that ends its
-    line masks the lines up to its closing bracket at the key's indentation.
+    is masked to the end of its own line. A HAR entry written one field per line
+    is masked from its name, its other fields included, up to an unindented line
+    that starts with } or ] once the entry has closed at the name's indentation,
+    or to the end of the text; a HAR value field found shortly after the masked
+    text is masked with it. An unbalanced bracket that ends its line masks the
+    lines up to its closing bracket at the key's indentation.
     """
     return _redact(obj, frozenset())
 
