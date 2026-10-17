@@ -81,6 +81,12 @@ def launch(tmp_path):
             child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
             with open(__file__ + '.pids', 'w') as pids: json.dump([os.getpid(), child.pid], pids)
             time.sleep(30)
+        if prompt.startswith('descendant-exit:'):
+            child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with open(__file__ + '.pids', 'w') as pids: json.dump([os.getpid(), child.pid, os.getpgid(child.pid)], pids)
+            if prompt.endswith(':fail'):
+                print('connection reset', file=sys.stderr); sys.exit(1)
         if prompt == 'leak':
             print(json.dumps({'type': 'result', 'result': token, 'modelUsage': {'fixture-model': {}}})); sys.exit(0)
         if prompt == 'encoded-leak':
@@ -638,6 +644,41 @@ def _running(pid):
     return bool(state.stdout.strip()) and not state.stdout.lstrip().startswith("Z")
 
 
+def _wait_gone(pid, seconds=2):
+    end = time.monotonic() + seconds
+    while _running(pid) and time.monotonic() < end:
+        time.sleep(0.01)
+    return not _running(pid)
+
+
+def test_same_group_descendant_is_cleaned_after_leader_exits_ok(launch):
+    _check_same_group_descendant_cleanup(launch, "ok")
+
+
+def test_same_group_descendant_is_cleaned_after_leader_exits_fail(launch):
+    _check_same_group_descendant_cleanup(launch, "fail")
+
+
+def _check_same_group_descendant_cleanup(launch, outcome):
+    run, *_, fake = launch
+    owned = []
+    try:
+        result = run(prompt="descendant-exit:" + outcome, extra=("--output-format", "text"))
+        owned = json.loads(Path(str(fake) + ".pids").read_text())
+        assert owned[2] == owned[0], "descendant must share the leader's process group"
+        if outcome == "ok":
+            assert result.returncode == 0 and result.stdout == "OK\n", result.stderr
+        else:
+            assert_blocked(result)
+            assert "transport" in result.stderr.lower()
+        assert _wait_gone(owned[1])
+    finally:
+        if len(owned) > 1:
+            with contextlib.suppress(ProcessLookupError):
+                if _running(owned[1]) and os.getpgid(owned[1]) == owned[0]:
+                    os.kill(owned[1], signal.SIGKILL)
+
+
 def test_preflight_cannot_extend_overall_deadline(launch):
     run, _, _, _, _, fake = launch
     fake.write_text(fake.read_text().replace("print('2.1.268", "time.sleep(1); print('2.1.268"))
@@ -742,3 +783,99 @@ def test_system_temporary_alias_is_safe(native, tmp_path):
     put(physical, {"synthetic": True})
     alias = Path(str(physical).replace("/private/var/", "/var/", 1))
     assert native.read_private_json(alias) == {"synthetic": True}
+
+
+GROUP_LEADER = textwrap.dedent("""\
+    import os, subprocess, sys, time
+    mode, spawn, record = sys.argv[1:]
+    ids = [os.getpid()]
+    if spawn == '1':
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ids += [child.pid, os.getpgid(child.pid)]
+    with open(record, 'w') as handle:
+        handle.write(' '.join(map(str, ids)))
+    if mode == 'linger':
+        os.close(1)
+        os.close(2)
+    if mode in ('stuck', 'linger'):
+        time.sleep(30)
+    sys.exit(int(mode))
+""")
+
+
+def test_group_is_signalled_before_leader_is_reaped_exit_0_with_descendant(
+    native, tmp_path, monkeypatch
+):
+    _check_group_signalled_before_reap(native, tmp_path, monkeypatch, "0", True)
+
+
+def test_group_is_signalled_before_leader_is_reaped_exit_3_with_descendant(
+    native, tmp_path, monkeypatch
+):
+    _check_group_signalled_before_reap(native, tmp_path, monkeypatch, "3", True)
+
+
+def test_group_is_signalled_before_leader_is_reaped_exit_0_alone(native, tmp_path, monkeypatch):
+    _check_group_signalled_before_reap(native, tmp_path, monkeypatch, "0", False)
+
+
+def test_group_is_signalled_before_leader_is_reaped_exit_3_alone(native, tmp_path, monkeypatch):
+    _check_group_signalled_before_reap(native, tmp_path, monkeypatch, "3", False)
+
+
+def test_group_is_signalled_before_leader_is_reaped_on_stuck_timeout(native, tmp_path, monkeypatch):
+    _check_group_signalled_before_reap(native, tmp_path, monkeypatch, "stuck", True)
+
+
+def test_group_is_signalled_before_leader_is_reaped_on_linger_timeout(
+    native, tmp_path, monkeypatch
+):
+    _check_group_signalled_before_reap(native, tmp_path, monkeypatch, "linger", True)
+
+
+def _check_group_signalled_before_reap(native, tmp_path, monkeypatch, mode, spawn):
+    events = []
+    real_killpg, real_waitpid = os.killpg, os.waitpid
+
+    def killpg(pgid, sig):
+        events.append(("signal", pgid, sig))
+        real_killpg(pgid, sig)
+
+    def waitpid(pid, options):
+        reaped = real_waitpid(pid, options)
+        if reaped[0]:
+            events.append(("reaped", reaped[0]))
+        return reaped
+
+    monkeypatch.setattr(native.os, "killpg", killpg)
+    monkeypatch.setattr(native.os, "waitpid", waitpid)
+    record = tmp_path / "group.ids"
+    argv = [sys.executable, "-c", GROUP_LEADER, mode, "1" if spawn else "0", str(record)]
+    ids = []
+    try:
+        if mode.isdigit():
+            result = native.run_child(argv, {"PATH": "/usr/bin:/bin"}, b"", 5)
+        else:
+            with pytest.raises(native.LaunchError, match="^timeout$"):
+                native.run_child(argv, {"PATH": "/usr/bin:/bin"}, b"", 0.5)
+        observed = list(events)
+        monkeypatch.undo()
+        ids = [int(value) for value in record.read_text().split()]
+        leader = ids[0]
+        assert observed == [
+            ("signal", leader, signal.SIGTERM),
+            ("signal", leader, signal.SIGKILL),
+            ("reaped", leader),
+        ]
+        if mode.isdigit():
+            assert result == (int(mode), b"", b"")
+        if spawn:
+            assert ids[2] == leader, "descendant must share the leader's process group"
+            assert _wait_gone(ids[1])
+    finally:
+        monkeypatch.undo()
+        if len(ids) > 1:
+            with contextlib.suppress(ProcessLookupError):
+                if _running(ids[1]) and os.getpgid(ids[1]) == ids[0]:
+                    os.kill(ids[1], signal.SIGKILL)

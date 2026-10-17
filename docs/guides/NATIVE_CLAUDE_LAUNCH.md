@@ -85,6 +85,10 @@ that admission question must be resolved before activating a real account.
 The deadline includes result delivery. A blocked output pipe terminates with
 timeout, possibly after partial output; only exit zero indicates complete delivery.
 Diagnostics are best-effort and cannot extend termination by blocking on stderr.
+The Claude child runs in its own process group. However the launch ends, the
+launcher sends SIGTERM and then SIGKILL to that group before it collects the
+child's exit status, so processes the child started in its group do not outlive
+the launch, and the signal cannot reach another group that reused the child's ID.
 
 The launcher does not persist tokens or forward unrelated credential variables.
 An environment secret remains visible to sufficiently privileged local software.

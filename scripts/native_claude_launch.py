@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
+import contextlib
 from datetime import datetime, timezone
 import json
 import math
@@ -429,25 +430,49 @@ def run_child(
                         buffers[key.data].extend(chunk)
                         if sum(map(len, buffers.values())) > MAX_OUTPUT:
                             raise LaunchError("output_limit")
-            try:
-                code = proc.wait(timeout=max(0, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                raise LaunchError("timeout") from None
-        return code, bytes(buffers["out"]), bytes(buffers["err"])
+            if not _exited_unreaped(proc.pid, max(0.0, deadline - time.monotonic())):
+                raise LaunchError("timeout")
     finally:
         for sig in previous:
             signal.signal(sig, signal.SIG_IGN)
         if proc is not None:
+            # Nothing reaps the leader before this point, so its PID, which is also the
+            # group ID, cannot have been reused and the group signal reaches only this
+            # launch's processes.
             for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
+                # macOS answers EPERM when every remaining group member is a zombie.
+                with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(proc.pid, sig)
-                except ProcessLookupError:
-                    pass
-            proc.wait()
+            code = proc.wait()
             for pipe in (proc.stdin, proc.stdout, proc.stderr):
                 cast(BinaryIO, pipe).close()
         for sig, handler in previous.items():
             signal.signal(sig, handler)
+    return code, bytes(buffers["out"]), bytes(buffers["err"])
+
+
+def _exited_unreaped(pid: int, timeout: float) -> bool:
+    """Wait up to timeout for a child to exit without reaping it, keeping its PID reserved."""
+    if sys.platform == "darwin":
+        kq = select.kqueue()
+        try:
+            event = select.kevent(
+                pid,
+                filter=select.KQ_FILTER_PROC,
+                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                fflags=select.KQ_NOTE_EXIT,
+            )
+            return bool(kq.control([event], 1, timeout))
+        finally:
+            kq.close()
+    else:
+        deadline = time.monotonic() + timeout
+        while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(remaining, 0.01))
+        return True
 
 
 def _remaining(deadline: float) -> float:
