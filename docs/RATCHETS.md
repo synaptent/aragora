@@ -238,9 +238,23 @@ lands in a later feature, which replaces the marked comment in place.
 ## Dependency release age
 
 Three controls keep freshly published dependency versions out of the tree for
-a few days (supply-chain cooldown). None of them changes what CI installs:
-install steps always run against the committed lockfiles (`uv sync --frozen`
-/ `--locked`, `npm ci`).
+a few days (supply-chain cooldown). Primary CI install steps run against the
+committed lockfiles (`uv sync --frozen` / `--locked`, `npm ci`). Some existing
+workflows on `main` fall back from `npm ci` to `npm install --ignore-scripts`
+when `npm ci` fails:
+
+- `security-gate.yml` and `security.yml`: in `aragora/live` and `sdk/typescript`;
+- `release.yml`: in `sdk/typescript`;
+- `sbom.yml`: in `aragora/live` and `sdk/typescript`;
+- `docs-build.yml`: in `docs-site`.
+
+Each of those directories carries `min-release-age=3` in its `.npmrc`, so a
+fallback that fires inherits the cooldown, and the tree it installs, audits or
+records in the SBOM can differ from the lockfile. That skew is accepted
+explicitly, and the fallbacks themselves are left as they are. Whether npm
+re-resolves under the release-age cutoff when a `package-lock.json` is present
+has not been verified; this note claims neither that it does nor that it does
+not.
 
 ### npm: `min-release-age=3`
 

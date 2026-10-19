@@ -19,6 +19,21 @@ LOCK_CHECK_WORKFLOWS = {
     ".github/workflows/security-gate.yml": "pull_request",
     ".github/workflows/dependabot-uv-lock.yml": "pull_request_target",
 }
+NPM_FALLBACK = "npm install --ignore-scripts"
+# Workflows on main that fall back from `npm ci` to a plain install in
+# directories whose .npmrc carries min-release-age=3.
+NPM_FALLBACK_WORKFLOWS = ("security-gate.yml", "security.yml", "release.yml", "sbom.yml")
+
+
+def _release_age_intro() -> str:
+    text = (REPO_ROOT / "docs" / "RATCHETS.md").read_text(encoding="utf-8")
+    section = re.search(r"(?ms)^## Dependency release age\n(.*?)^### ", text)
+    assert section is not None, "docs/RATCHETS.md lost its Dependency release age section"
+    return section.group(1)
+
+
+def _names(text: str, workflow: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(workflow)}", text) is not None
 
 
 def _workspace_members() -> list[str]:
@@ -85,6 +100,27 @@ def test_dependabot_cooldown_respects_ecosystem_support() -> None:
     for entry in config["updates"]:
         if entry["package-ecosystem"] != "github-actions":
             assert entry["cooldown"] == {"default-days": 7, "semver-major-days": 14}
+
+
+def test_release_age_note_discloses_npm_install_fallbacks() -> None:
+    intro = _release_age_intro()
+    assert "None of them changes what CI installs" not in intro
+    assert NPM_FALLBACK in intro
+    assert "min-release-age=3" in intro
+    assert "not been verified" in intro
+    for workflow in NPM_FALLBACK_WORKFLOWS:
+        assert _names(intro, workflow), f"the release-age note must name {workflow}"
+
+
+def test_release_age_note_names_every_npm_install_fallback_workflow() -> None:
+    workflows = sorted(
+        path.name
+        for path in (REPO_ROOT / ".github" / "workflows").glob("*.y*ml")
+        if NPM_FALLBACK in path.read_text(encoding="utf-8")
+    )
+    assert set(NPM_FALLBACK_WORKFLOWS) <= set(workflows)
+    intro = _release_age_intro()
+    assert [workflow for workflow in workflows if not _names(intro, workflow)] == []
 
 
 @pytest.mark.parametrize(("flag", "package"), PYTEST_PLUGINS)

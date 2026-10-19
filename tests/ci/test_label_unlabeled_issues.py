@@ -168,6 +168,19 @@ def test_unknown_target_label_exits_2_before_any_mutation(tmp_path, monkeypatch)
     assert gh.posts == []
 
 
+def test_control_label_map_exits_2_before_any_gh_launch(tmp_path, monkeypatch, capsys):
+    bad = tmp_path / "control.json"
+    bad.write_text(
+        json.dumps({"version": 1, "keywords": {"salvage": "triage:defer-salvage"}}),
+        encoding="utf-8",
+    )
+    gh = _Gh()
+    monkeypatch.setattr(mod, "run_gh", gh)
+    assert mod.main(["--map", str(bad), "--apply"]) == 2
+    assert gh.launches == []
+    assert "control label" in capsys.readouterr().err
+
+
 # --- apply ------------------------------------------------------------------------
 
 

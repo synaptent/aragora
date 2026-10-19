@@ -1,9 +1,9 @@
 """Unit tests for scripts/issue_autolabel.py.
 
 Covers the pure ``labels_for`` mapping (keyword -> label, no match -> no
-label, the ``triage:protected`` short-circuit, strict additivity) and the CLI
-wiring around a GitHub ``issues`` event payload with ``gh`` stubbed out, so
-the suite never touches the network.
+label, the ``triage:protected`` short-circuit, strict additivity), the
+control-label denylist, and the CLI wiring around a GitHub ``issues`` event
+payload with ``gh`` stubbed out, so the suite never touches the network.
 """
 
 from __future__ import annotations
@@ -14,11 +14,14 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT_PATH = REPO_ROOT / "scripts" / "issue_autolabel.py"
 _MAP_PATH = REPO_ROOT / ".github" / "issue-labeler.json"
 _WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "issue-autolabel.yml"
+_STALE_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "stale.yml"
+_MONITOR_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "monitor.yml"
 
 _spec = importlib.util.spec_from_file_location("issue_autolabel", _SCRIPT_PATH)
 assert _spec is not None and _spec.loader is not None
@@ -30,7 +33,7 @@ MAPPING = {
     "decision receipt": "receipts",
     "receipt": "receipts",
     "traceback": "bug",
-    "vulnerab": "security",
+    "vulnerab": "bug",
 }
 
 
@@ -48,7 +51,7 @@ def test_keyword_in_body_maps_to_label():
 def test_matching_is_case_insensitive_and_prefix_based():
     # "receipt" must match "Receipts"; "vulnerab" must match "vulnerabilities".
     got = mod.labels_for("Decision Receipts leak", "VULNERABILITIES found", [], MAPPING)
-    assert got == ["receipts", "security"]
+    assert got == ["bug", "receipts"]
 
 
 def test_keyword_needs_a_leading_word_boundary():
@@ -128,6 +131,85 @@ def test_repo_map_file_is_valid_and_sorted():
 
 def test_script_default_map_path_is_the_literal_repo_path():
     assert mod.DEFAULT_MAP_PATH == ".github/issue-labeler.json"
+
+
+# --- control labels -------------------------------------------------------------
+# A control label is one a workflow or script reads to change behaviour. The
+# expected set is derived here from the consumers themselves, independently of
+# the script, so a consumer that starts reading a new label fails these tests.
+
+
+def _stale_exempt_labels() -> set[str]:
+    data = yaml.safe_load(_STALE_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    labels: set[str] = set()
+    for job in data["jobs"].values():
+        for step in job.get("steps", []):
+            if str(step.get("uses", "")).startswith("actions/stale@"):
+                raw = str((step.get("with") or {}).get("exempt-issue-labels", ""))
+                labels.update(label.strip() for label in raw.split(",") if label.strip())
+    assert labels, "stale.yml no longer sets exempt-issue-labels"
+    return labels
+
+
+def _expected_control_labels() -> set[str]:
+    return _stale_exempt_labels() | {"outage"}
+
+
+def _is_control(label: str) -> bool:
+    return label in _expected_control_labels() or label.startswith("triage:")
+
+
+def test_repo_map_assigns_no_control_label():
+    keywords = json.loads(_MAP_PATH.read_text(encoding="utf-8"))["keywords"]
+    assert {key: label for key, label in keywords.items() if _is_control(label)} == {}
+
+
+_CONTROL_WORDS = [
+    "outage",
+    "Outages",
+    "security",
+    "vulnerability",
+    "pentest",
+    "cryptography",
+    "salvage",
+]
+
+
+@pytest.mark.parametrize("text", [*_CONTROL_WORDS, " ".join(_CONTROL_WORDS)])
+def test_repo_map_never_keyword_assigns_a_control_label(text):
+    mapping = mod.load_mapping(_MAP_PATH)
+    got = mod.labels_for(f"{text} report", f"Seen in production: {text}.", [], mapping)
+    assert [label for label in got if _is_control(label)] == []
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "outage",
+        "security",
+        "pinned",
+        "roadmap",
+        "triage:protected",
+        "triage:defer-salvage",
+        "triage:unverified",
+        "triage:not-yet-defined",
+    ],
+)
+def test_load_mapping_rejects_control_label_values(tmp_path, label):
+    p = tmp_path / "map.json"
+    p.write_text(
+        json.dumps({"version": 1, "keywords": {"dockerfile": "deployment", "foo": label}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="control label"):
+        mod.load_mapping(p)
+
+
+def test_control_label_denylist_covers_every_consumer():
+    monitor = _MONITOR_WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert re.search(r"labels:\s*'outage'", monitor), "monitor.yml no longer reads `outage`"
+    denylist = set(getattr(mod, "CONTROL_LABELS", ()))
+    assert sorted(_expected_control_labels() - denylist) == []
 
 
 # --- guard rails visible in the source -------------------------------------------
@@ -237,6 +319,17 @@ def test_main_gh_failure_exits_1(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "run_gh", _GhRecorder(returncode=1))
     ev = _event(tmp_path, title="Dockerfile")
     assert mod.main(["--event-path", str(ev), "--map", str(_map(tmp_path))]) == 1
+
+
+def test_main_rejects_control_label_map_before_any_gh_call(tmp_path, monkeypatch, capsys):
+    rec = _GhRecorder()
+    monkeypatch.setattr(mod, "run_gh", rec)
+    p = tmp_path / "control.json"
+    p.write_text(json.dumps({"version": 1, "keywords": {"outage": "outage"}}), encoding="utf-8")
+    ev = _event(tmp_path, title="Production outage")
+    assert mod.main(["--event-path", str(ev), "--map", str(p)]) == 2
+    assert rec.calls == []
+    assert "control label" in capsys.readouterr().err
 
 
 def test_main_non_issue_event_exits_2(tmp_path, monkeypatch):

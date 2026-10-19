@@ -4,12 +4,14 @@
     "(issue-autolabel.yml) and scripts/label_unlabeled_issues.py.",
     "Keys are matched case-insensitively as word-prefixes against the issue",
     "title and body (so 'docker' also hits 'Dockerfile'). Every value MUST be",
-    "an existing repo label (`gh label list --limit 300`). Keep keys sorted."
+    "an existing repo label (`gh label list --limit 300`). Keep keys sorted.",
+    "Control labels are never keyword-assigned: `outage` (read by monitor.yml's",
+    "open-issue check), every label in stale.yml's `exempt-issue-labels` and",
+    "every `triage:` label are rejected by scripts/issue_autolabel.py."
   ],
   "version": 1,
   "keywords": {
     "connector": "connectors",
-    "cryptograph": "security",
     "decisionreceipt": "receipts",
     "deploy": "deployment",
     "docker": "deployment",
@@ -24,17 +26,12 @@
     "mypy": "tech-debt",
     "nomic": "self-improvement",
     "oauth": "auth",
-    "outage": "outage",
-    "pentest": "security",
     "receipt": "receipts",
     "regression": "regression",
     "research-intake": "research-intake",
-    "salvage": "triage:defer-salvage",
     "sdk": "sdk",
-    "security": "security",
     "self-improvement": "self-improvement",
     "traceback": "bug",
-    "typecheck": "tech-debt",
-    "vulnerab": "security"
+    "typecheck": "tech-debt"
   }
 }

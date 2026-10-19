@@ -7,7 +7,9 @@ Runs from ``.github/workflows/issue-autolabel.yml`` on ``issues: [opened,
 edited]``. Reads the event payload, matches keywords from
 ``.github/issue-labeler.json`` against the issue title and body, and adds the
 resulting labels through ``gh api``. It never removes a label and it never
-touches an issue that carries ``triage:protected``.
+touches an issue that carries ``triage:protected``. It never assigns a control
+label (``CONTROL_LABELS`` or any ``triage:`` label): a map that targets one is
+rejected before any API call.
 
 The mapping is a pure function so it can be unit-tested
 (``tests/ci/test_issue_autolabel.py``) and reused by
@@ -24,7 +26,8 @@ Exit codes
 ----------
     0 -- labels added, nothing to add, or the issue is protected.
     1 -- ``gh api`` failed.
-    2 -- usage error, unreadable event payload, or invalid map file.
+    2 -- usage error, unreadable event payload, or invalid map file
+         (including a map that targets a control label).
 """
 
 from __future__ import annotations
@@ -39,6 +42,13 @@ from pathlib import Path
 
 DEFAULT_MAP_PATH = ".github/issue-labeler.json"
 PROTECTED_LABEL = "triage:protected"
+# Labels that a workflow reads to change behaviour, so a keyword in an issue
+# must never set them: monitor.yml opens no new outage issue while an open
+# issue carries `outage`, and stale.yml's exempt-issue-labels keep an issue
+# from going stale. Every `triage:` label is a human disposition
+# (docs/guides/ISSUE_TRIAGE.md) and counts as a control label too.
+CONTROL_LABELS = frozenset({"outage", PROTECTED_LABEL, "pinned", "security", "roadmap"})
+CONTROL_LABEL_PREFIX = "triage:"
 
 EXIT_OK = 0
 EXIT_GH_FAILED = 1
@@ -51,6 +61,11 @@ EXIT_USAGE = 2
 def is_protected(existing_labels: Iterable[str]) -> bool:
     """True when the issue carries the exact ``triage:protected`` label."""
     return PROTECTED_LABEL in set(existing_labels)
+
+
+def is_control_label(label: str) -> bool:
+    """True for a label that a workflow or script reads to change behaviour."""
+    return label in CONTROL_LABELS or label.startswith(CONTROL_LABEL_PREFIX)
 
 
 def _keyword_pattern(keyword: str) -> re.Pattern[str]:
@@ -86,7 +101,10 @@ def labels_for(
 
 
 def load_mapping(path: Path) -> dict[str, str]:
-    """Load ``{"keywords": {keyword: label}}`` from ``path``; ValueError on bad shape."""
+    """Load ``{"keywords": {keyword: label}}`` from ``path``.
+
+    ValueError on a bad shape or on a label that ``is_control_label``.
+    """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -99,6 +117,11 @@ def load_mapping(path: Path) -> dict[str, str]:
             raise ValueError(f"map file {path}: empty keyword")
         if not isinstance(value, str) or not value:
             raise ValueError(f"map file {path}: label for {key!r} must be a non-empty string")
+        if is_control_label(value):
+            raise ValueError(
+                f"map file {path}: {key!r} targets control label {value!r}; "
+                "control labels are never keyword-assigned"
+            )
         keywords[key] = value
     return keywords
 
