@@ -176,11 +176,10 @@ def test_publishes_refresh_via_branch_and_verifies_draft_pr() -> None:
     )
     assert "--freshness-map docs/benchmarks/benchmark_corpus_freshness.json \\" in publish_run
     assert "--ensure-issues \\" in publish_run
-    assert 'branch="benchmark-truth-publication/${GITHUB_RUN_ID}"' in run
+    assert 'branch="benchmark-truth-publication/refresh"' in run
     assert 'body_file="$RUNNER_TEMP/benchmark-truth-publication-pr.md"' in run
-    assert 'git checkout -b "$branch"' in run
-    assert 'git push origin "$branch"' in run
-    assert 'git commit -m "${title}"' in run
+    assert 'git push origin "$commit:refs/heads/$branch"' in run
+    assert "--force" not in run
     assert "gh pr list \\" in run
     assert "--json url,isDraft \\" in run
     assert "select(.isDraft == true)" in run
