@@ -1201,6 +1201,60 @@ class TestApplyCalibrationToVotes:
 
 
 # =============================================================================
+# Majority Consensus With Failed Voters
+# =============================================================================
+
+
+class TestMajorityConsensusWithFailedVoters:
+    """An agent that fails to vote must not raise the reported agreement."""
+
+    @staticmethod
+    async def _run(ballots: dict[str, str | None], threshold: float = 0.6) -> DebateResult:
+        """Run a majority round; a ballot of None means the agent errors."""
+        ctx, protocol = make_context(
+            proposals={"a1": "Proposal A", "a2": "Proposal B"},
+            agents=[MockAgent(name=name) for name in ballots],
+            consensus_mode="majority",
+        )
+        protocol.consensus_threshold = threshold
+
+        async def vote_with_agent(agent, proposals, task):
+            choice = ballots[agent.name]
+            if choice is None:
+                raise RuntimeError("model unavailable")
+            return make_vote(agent=agent.name, choice=choice)
+
+        phase = ConsensusPhase(
+            deps=ConsensusDependencies(protocol=protocol),
+            callbacks=ConsensusCallbacks(vote_with_agent=vote_with_agent),
+        )
+        await phase._handle_majority_consensus(ctx)
+        return ctx.result
+
+    @pytest.mark.asyncio
+    async def test_two_votes_of_four_agents_is_half_not_full_agreement(self):
+        result = await self._run({"a1": "a1", "a2": "a1", "a3": None, "a4": None})
+
+        assert result.confidence == pytest.approx(0.5)
+        assert result.consensus_reached is False
+        assert result.winner == "a1"
+
+    @pytest.mark.asyncio
+    async def test_consensus_still_reached_when_enough_of_the_whole_panel_agrees(self):
+        result = await self._run({"a1": "a1", "a2": "a1", "a3": "a1", "a4": None})
+
+        assert result.confidence == pytest.approx(0.75)
+        assert result.consensus_reached is True
+
+    @pytest.mark.asyncio
+    async def test_full_participation_is_unchanged(self):
+        result = await self._run({"a1": "a1", "a2": "a1", "a3": "a1", "a4": "a2"})
+
+        assert result.confidence == pytest.approx(0.75)
+        assert result.consensus_reached is True
+
+
+# =============================================================================
 # Integration-style Tests
 # =============================================================================
 

@@ -481,7 +481,9 @@ class VoteCollector:
 
         return averaged_votes
 
-    async def collect_votes(self, ctx: DebateContext) -> list[Vote]:
+    async def collect_votes(
+        self, ctx: DebateContext, *, failed_agents: list[str] | None = None
+    ) -> list[Vote]:
         """Collect votes from all agents with outer timeout protection.
 
         Uses VOTE_COLLECTION_TIMEOUT to prevent total vote collection time from
@@ -493,6 +495,10 @@ class VoteCollector:
 
         Args:
             ctx: The debate context with agents and proposals
+            failed_agents: Optional list that receives the name of every agent
+                that was asked and returned no usable vote (error, empty reply
+                or timeout). Agents left unasked by early termination are not
+                failures and are not listed.
 
         Returns:
             List of Vote objects from agents that successfully voted
@@ -505,19 +511,28 @@ class VoteCollector:
         if self.config.enable_position_shuffling:
             logger.info("position_shuffling_enabled - using multi-permutation voting")
             try:
-                return await asyncio.wait_for(
+                shuffled_votes = await asyncio.wait_for(
                     self._collect_votes_with_shuffling(ctx),
                     timeout=self.VOTE_COLLECTION_TIMEOUT
                     * self.config.position_shuffling_permutations,
                 )
+                if failed_agents is not None:
+                    voted = {vote.agent for vote in shuffled_votes}
+                    failed_agents.extend(a.name for a in ctx.agents if a.name not in voted)
+                return shuffled_votes
             except asyncio.TimeoutError:
                 logger.warning(
                     "position_shuffling_timeout timeout=%ss",
                     self.VOTE_COLLECTION_TIMEOUT * self.config.position_shuffling_permutations,
                 )
+                if failed_agents is not None:
+                    failed_agents.extend(a.name for a in ctx.agents)
                 return []
 
         votes: list[Vote] = []
+        voted_names: set[str] = set()
+        failed_names: set[str] = set()
+        stopped_early = False
         task = ctx.env.task if ctx.env else ""
         vote_with_agent = self._vote_with_agent
         if vote_with_agent is None:
@@ -548,8 +563,10 @@ class VoteCollector:
 
         async def collect_all_votes() -> None:
             """Collect votes from all agents concurrently with RLM early termination."""
+            nonlocal stopped_early
             total_agents = len(ctx.agents)
             vote_tasks = [asyncio.create_task(cast_vote(agent)) for agent in ctx.agents]
+            task_agents = dict(zip(vote_tasks, ctx.agents))
             owner = _VoteTaskOwner(vote_tasks)
             early_leader: str | None = None
 
@@ -560,6 +577,7 @@ class VoteCollector:
                     raise
                 except Exception as e:  # noqa: BLE001 - phase isolation
                     logger.error("task_exception phase=vote error=%s", e)
+                    failed_names.add(task_agents[completed_task].name)
                     return
 
                 if isinstance(vote_result, BaseException) and not isinstance(
@@ -568,6 +586,7 @@ class VoteCollector:
                     raise vote_result
 
                 if vote_result is None or isinstance(vote_result, Exception):
+                    failed_names.add(agent.name)
                     if isinstance(vote_result, Exception):
                         logger.error("vote_error agent=%s error=%s", agent.name, vote_result)
                     else:
@@ -581,6 +600,7 @@ class VoteCollector:
                         )
                 else:
                     votes.append(vote_result)
+                    voted_names.add(agent.name)
                     self._handle_vote_success(ctx, agent, vote_result)
 
             def should_stop() -> bool:
@@ -591,6 +611,7 @@ class VoteCollector:
                 return has_majority
 
             early_terminated = await owner.run(consume_vote, should_stop)
+            stopped_early = early_terminated
 
             if early_terminated:
                 if self._notify_spectator:
@@ -628,6 +649,14 @@ class VoteCollector:
                 self.VOTE_COLLECTION_TIMEOUT,
             )
             # Return partial votes - better than nothing
+
+        if failed_agents is not None:
+            failed_agents.extend(
+                agent.name
+                for agent in ctx.agents
+                if agent.name in failed_names
+                or (not stopped_early and agent.name not in voted_names)
+            )
 
         return votes
 

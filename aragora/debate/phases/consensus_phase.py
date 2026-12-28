@@ -647,7 +647,8 @@ class ConsensusPhase:
                 threshold_override = None
 
         # Cast votes from all agents
-        votes = await self._collect_votes(ctx)
+        failed_agents: list[str] = []
+        votes = await self._collect_votes(ctx, failed_agents=failed_agents)
         if not self._ensure_quorum(ctx, len(votes)):
             return
 
@@ -666,6 +667,11 @@ class ConsensusPhase:
         vote_counts, total_weighted = self._count_weighted_votes(
             votes, choice_mapping, vote_weight_cache
         )
+
+        # An agent that was asked and failed to vote did not agree with anyone.
+        # Keep its weight in the total, as unanimous mode does, so two votes
+        # out of four agents read as 50% agreement and not as 100%.
+        total_weighted += sum(vote_weight_cache.get(name, 1.0) for name in failed_agents)
 
         # Include user votes
         vote_counts, total_weighted = self._add_user_votes(
@@ -1576,9 +1582,11 @@ class ConsensusPhase:
             return 0.5
         return max(0.05, min(0.95, confidence))
 
-    async def _collect_votes(self, ctx: "DebateContext") -> list["Vote"]:
+    async def _collect_votes(
+        self, ctx: "DebateContext", *, failed_agents: list[str] | None = None
+    ) -> list["Vote"]:
         """Collect votes from all agents with outer timeout protection."""
-        return await self._vote_collector.collect_votes(ctx)
+        return await self._vote_collector.collect_votes(ctx, failed_agents=failed_agents)
 
     async def _collect_votes_with_errors(self, ctx: "DebateContext") -> tuple[list["Vote"], int]:
         """Collect votes with error tracking and outer timeout protection."""
