@@ -147,7 +147,7 @@ here is a demonstration key generated only for this walkthrough — see
 
 | Code | Meaning |
 |---|---|
-| `0` | VERIFIED — no check failed and every present signature was cryptographically checked. |
+| `0` | No check failed and every present signature was cryptographically checked: VERIFIED. An unsigned receipt checked without `--pubkey` also exits `0`; verifiers after 0.2.0 label it WELL-FORMED, NOT SIGNED. |
 | `1` | FAILED — at least one check failed (e.g. tampered content, invalid signature). |
 | `2` | Usage/input error (unreadable file, malformed JSON or key). |
 | `3` | UNVERIFIED — structurally sound, but authenticity was not established: the receipt carries signatures you did not check (no `--pubkey`), or you supplied a key and the receipt carries no signatures at all. Deliberately not `0`: **authenticity has not been established.** |

@@ -3,10 +3,12 @@
     aragora-verify receipt.json [--pubkey key.pem] [--acta receipt.acta.json]
                                [--chain chain.jsonl] [--json]
 
-Exit status: ``0`` when the receipt verifies (no failed checks and any present
-signatures were checked), ``1`` when any check fails, ``2`` for usage/input
+Exit status: ``0`` when no check fails and any present signatures were checked
+(this includes an unsigned receipt, whose headline then reads "WELL-FORMED, NOT
+SIGNED" rather than "VERIFIED"), ``1`` when any check fails, ``2`` for usage/input
 errors, ``3`` when the receipt is structurally OK but carries signatures that
-were never checked (no ``--pubkey`` supplied). With ``--json`` the structured
+were never checked (no ``--pubkey`` supplied), or when ``--pubkey`` was given for
+a receipt without signatures. With ``--json`` the structured
 :class:`~aragora_verify.verifier.VerifyResult` is printed instead of the report.
 """
 
@@ -21,6 +23,10 @@ from typing import Sequence
 from . import __version__
 from .verifier import VerificationError, VerifyResult, verify_path
 
+#: Headline for a receipt whose checks pass but which nobody signed. Anyone can
+#: edit such a file and it still passes, so it must not read "VERIFIED".
+UNSIGNED_VERDICT = "WELL-FORMED, NOT SIGNED"
+
 _GLYPH = {"pass": "PASS", "fail": "FAIL", "warn": "WARN", "skip": "----"}
 
 
@@ -30,13 +36,25 @@ def _render(result: VerifyResult) -> str:
         verdict = "FAILED"
     elif result.authenticity_unverified:
         verdict = "UNVERIFIED"
+    elif result.unsigned:
+        verdict = UNSIGNED_VERDICT
     else:
         verdict = "VERIFIED"
     lines.append(f"Open Decision Receipt — {verdict}")
     lines.append(f"  receipt_id: {result.receipt_id or '<missing>'}")
     if result.odr_digest:
         lines.append(f"  odr_digest: sha-256:{result.odr_digest}")
-    if verdict == "UNVERIFIED":
+    # With --pubkey, an unsigned receipt is UNVERIFIED because its own signature
+    # check was skipped; an unchecked --acta envelope is the other way to get there.
+    receipt_unsigned = result.unsigned and any(
+        c.name == "signature" and c.status == "skip" for c in result.checks
+    )
+    if verdict == UNSIGNED_VERDICT or (verdict == "UNVERIFIED" and receipt_unsigned):
+        lines.append(
+            "  note: this receipt carries no signature, so nothing shows who issued it "
+            "or whether it was changed; authenticity is NOT established"
+        )
+    elif verdict == "UNVERIFIED":
         lines.append(
             "  note: signatures are present but were NOT checked (no --pubkey); "
             "authenticity is NOT established"
