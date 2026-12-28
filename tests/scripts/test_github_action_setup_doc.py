@@ -32,7 +32,7 @@ EXAMPLE_WORKFLOW_PATHS = (
     Path("examples/github-action/basic.yml"),
 )
 INIT_SCAFFOLD_PATH = Path("aragora/cli/init.py")
-PINNED_ROOT_ACTION_REF = "synaptent/aragora@486a10d835be5da00df488b5bef6c1e708da8f10"
+PINNED_ROOT_ACTION_REF = "synaptent/aragora@7bf2c9bab6f254cf978fa345e2f65730a413a65f"
 
 _BACKTICK_TABLE_FIELD_RE = re.compile(r"^\|\s*`([a-zA-Z0-9_-]+)`\s*\|", re.MULTILINE)
 _PINNED_ACTION_REF_RE = re.compile(r"synaptent/aragora@[0-9a-f]{40}(?![0-9a-f])")

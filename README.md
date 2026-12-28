@@ -63,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: synaptent/aragora@486a10d835be5da00df488b5bef6c1e708da8f10
+      - uses: synaptent/aragora@7bf2c9bab6f254cf978fa345e2f65730a413a65f
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
