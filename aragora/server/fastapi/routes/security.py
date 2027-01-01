@@ -16,6 +16,7 @@ import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.routing import iter_route_contexts
 
 from aragora.rbac.models import AuthorizationContext
 from aragora.server.fastapi.dependencies.auth import require_authenticated
@@ -71,30 +72,20 @@ def _openapi_operation_paths(app: Any) -> list[str]:
 def _schema_hidden_operations(app: Any) -> set[tuple[str, str]]:
     """Return operations registered outside the canonical OpenAPI schema."""
     operations: set[tuple[str, str]] = set()
-    pending = list(getattr(app, "routes", ()) or ())
-    seen: set[int] = set()
+    pending = list(iter_route_contexts(getattr(app, "routes", ()) or ()))
 
     while pending:
         route = pending.pop()
-        route_id = id(route)
-        if route_id in seen:
-            continue
-        seen.add(route_id)
-
-        effective_candidates = getattr(route, "effective_candidates", None)
-        if callable(effective_candidates):
-            pending.extend(effective_candidates())
-            continue
 
         child_routes = getattr(route, "routes", None)
         if child_routes:
-            pending.extend(child_routes)
+            pending.extend(iter_route_contexts(child_routes))
 
         if getattr(route, "include_in_schema", True) is not False:
             continue
 
-        path = getattr(route, "path", None)
-        methods = getattr(route, "methods", None)
+        path = route.path
+        methods = route.methods
         if not isinstance(path, str) or not methods:
             continue
         if isinstance(methods, str):
