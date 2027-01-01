@@ -3,7 +3,9 @@
 import asyncio
 import json
 import pytest
+import websockets
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from websockets.protocol import State
 
 from aragora.client.websocket import (
     DebateEventType,
@@ -401,7 +403,7 @@ class TestDebateStreamAsyncIterator:
         stream = DebateStream("ws://localhost", "d1")
         stream.options = WebSocketOptions(heartbeat_interval=0.01)  # Short timeout
         stream._ws = Mock()
-        stream._ws.open = True
+        stream._ws.state = State.OPEN
 
         result = await stream.__anext__()
         assert result.type == DebateEventType.PING
@@ -434,7 +436,7 @@ class TestDebateStreamConnection:
     async def test_connect_success(self):
         """Successful connection."""
         mock_ws = AsyncMock()
-        mock_ws.open = True
+        mock_ws.state = State.OPEN
 
         async def mock_connect(*args, **kwargs):
             return mock_ws
@@ -551,7 +553,7 @@ class TestDebateStreamConnection:
         """is_connected property when connected."""
         stream = DebateStream("ws://localhost", "d1")
         mock_ws = Mock()
-        mock_ws.open = True
+        mock_ws.state = State.OPEN
         stream._ws = mock_ws
 
         assert stream.is_connected is True
@@ -562,6 +564,57 @@ class TestDebateStreamConnection:
         stream._ws = None
 
         assert stream.is_connected is False
+
+    @pytest.mark.asyncio
+    async def test_is_connected_follows_a_real_connection(self):
+        """is_connected tracks a real socket, including when the server closes it."""
+        accepted: asyncio.Queue = asyncio.Queue()
+
+        async def handler(ws):
+            accepted.put_nowait(ws)
+            await ws.wait_closed()
+
+        async with websockets.serve(handler, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            stream = DebateStream(
+                f"ws://127.0.0.1:{port}", "d1", options=WebSocketOptions(reconnect=False)
+            )
+            await stream.connect()
+            assert stream.is_connected is True
+
+            connection = stream._ws
+            await (await accepted.get()).close()
+            await connection.wait_closed()
+            assert stream.is_connected is False
+
+    @pytest.mark.asyncio
+    async def test_quiet_real_connection_yields_keepalive_then_events(self):
+        """A quiet period on a real socket yields a keepalive, not an error."""
+        accepted: asyncio.Queue = asyncio.Queue()
+
+        async def handler(ws):
+            accepted.put_nowait(ws)
+            await ws.wait_closed()
+
+        async with websockets.serve(handler, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            stream = DebateStream(
+                f"ws://127.0.0.1:{port}",
+                "d1",
+                options=WebSocketOptions(reconnect=False, heartbeat_interval=0.2),
+            )
+            await stream.connect()
+            try:
+                assert (await stream.__anext__()).type == DebateEventType.PING
+
+                vote = {"type": "vote", "debate_id": "d1", "data": {}}
+                await (await accepted.get()).send(json.dumps(vote))
+                event = await stream.__anext__()
+                while event.type == DebateEventType.PING:
+                    event = await stream.__anext__()
+                assert event.type == DebateEventType.VOTE
+            finally:
+                await stream.disconnect()
 
 
 class TestDebateStreamReconnection:
@@ -627,7 +680,7 @@ class TestDebateStreamReconnection:
         stream._reconnect_attempts = 2
 
         mock_ws = AsyncMock()
-        mock_ws.open = True
+        mock_ws.state = State.OPEN
         mock_ws.__aiter__ = lambda self: self
         mock_ws.__anext__ = AsyncMock(side_effect=StopAsyncIteration)
 
