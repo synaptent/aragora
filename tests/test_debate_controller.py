@@ -480,8 +480,8 @@ class TestDebateControllerStartDebate:
             assert settlement["resolver_type"] == "human"
             assert settlement["review_horizon_days"] == 14
 
-    def test_start_debate_sets_emitter_loop_id(self):
-        """Should set loop_id on emitter."""
+    def test_start_debate_labels_its_events_without_relabelling_the_shared_emitter(self):
+        """Starting a debate must not change the label of other running debates' events."""
         controller = DebateController(
             factory=self.factory, emitter=self.emitter, storage=self.storage
         )
@@ -489,7 +489,10 @@ class TestDebateControllerStartDebate:
         request = DebateRequest(question="Test?")
         response = controller.start_debate(request)
 
-        self.emitter.set_loop_id.assert_called_once_with(response.debate_id)
+        self.emitter.set_loop_id.assert_not_called()
+        events = [call.args[0] for call in self.emitter.emit.call_args_list]
+        assert events
+        assert {event.loop_id for event in events} == {response.debate_id}
 
     def test_start_debate_with_auto_select(self):
         """Should call auto_select_fn when enabled."""

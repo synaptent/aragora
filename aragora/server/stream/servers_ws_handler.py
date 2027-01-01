@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import aiohttp.web
 
+from .broadcaster import is_event_for_subscriber
 from .emitter import TokenBucket
 from .events import (
     AudienceMessage,
@@ -922,32 +923,16 @@ class WebSocketHandlerMixin:
                 }
                 message = json.dumps(event_dict)
 
-                # SECURITY: Broadcast only to clients subscribed to this debate
-                # This prevents data leakage between concurrent debates
-                event_loop_id = event.loop_id
-
                 # Take snapshot of subscriptions to avoid holding lock during I/O
                 with self._client_subscriptions_lock:
                     subscriptions_snapshot = dict(self._client_subscriptions)
 
-                # Filter clients to send to based on subscription
-                clients_to_send = []
-                for client in list(self.clients):
-                    client_ws_id = id(client)
-                    subscribed_id = subscriptions_snapshot.get(client_ws_id)
-
-                    # Send if:
-                    # 1. Event has no loop_id (system-wide events like heartbeat)
-                    # 2. Client is subscribed to this specific debate
-                    # SECURITY: Unsubscribed clients (subscribed_id is None) do NOT
-                    # receive debate-scoped events to prevent data leakage.
-                    should_send = (
-                        not event_loop_id  # System events go to all
-                        or subscribed_id == event_loop_id  # Subscribed to this debate
-                    )
-
-                    if should_send:
-                        clients_to_send.append(client)
+                # SECURITY: send only to clients subscribed to this event's debate
+                clients_to_send = [
+                    client
+                    for client in list(self.clients)
+                    if is_event_for_subscriber(event, subscriptions_snapshot.get(id(client)))
+                ]
 
                 # Use timeout sender to broadcast with per-client timeouts
                 # This prevents slow clients from blocking the entire drain loop

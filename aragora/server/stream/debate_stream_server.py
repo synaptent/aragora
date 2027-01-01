@@ -6,8 +6,8 @@ For combined HTTP+WebSocket, use AiohttpUnifiedServer instead.
 
 Usage:
     server = DebateStreamServer(port=8765)
-    hooks = create_arena_hooks(server.emitter)
-    arena = Arena(env, agents, event_hooks=hooks)
+    hooks = create_arena_hooks(server.emitter, loop_id=debate_id)
+    arena = Arena(env, agents, event_hooks=hooks, loop_id=debate_id)
 
     # In async context:
     asyncio.create_task(server.start())
@@ -25,6 +25,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import Any
 
+from .broadcaster import BatchMessages, is_event_for_subscriber
 from .emitter import TokenBucket
 from .events import AudienceMessage, StreamEvent, StreamEventType
 from .replay_buffer import ConnectionQualityTracker, EventReplayBuffer
@@ -147,8 +148,8 @@ class DebateStreamServer(ServerBase):
 
     Usage:
         server = DebateStreamServer(port=8765)
-        hooks = create_arena_hooks(server.emitter)
-        arena = Arena(env, agents, event_hooks=hooks)
+        hooks = create_arena_hooks(server.emitter, loop_id=debate_id)
+        arena = Arena(env, agents, event_hooks=hooks, loop_id=debate_id)
 
         # In async context:
         asyncio.create_task(server.start())
@@ -496,7 +497,6 @@ class DebateStreamServer(ServerBase):
             return
 
         message = event.to_json()
-        event_loop_id = event.loop_id
         disconnected = set()
 
         # Take snapshot under lock to prevent race conditions
@@ -504,20 +504,7 @@ class DebateStreamServer(ServerBase):
             clients_snapshot = list(self.clients)
 
         for client in clients_snapshot:
-            client_ws_id = id(client)
-            subscribed_id = self._client_subscriptions.get(client_ws_id)
-
-            # Send if:
-            # 1. Event has no loop_id (system-wide events like heartbeat)
-            # 2. Client is subscribed to this specific debate
-            # SECURITY: Unsubscribed clients (subscribed_id is None) do NOT
-            # receive debate-scoped events to prevent data leakage.
-            should_send = (
-                not event_loop_id  # System events go to all
-                or subscribed_id == event_loop_id  # Subscribed to this debate
-            )
-
-            if should_send:
+            if is_event_for_subscriber(event, self._client_subscriptions.get(id(client))):
                 try:
                     # Timeout prevents hanging if client disconnects mid-send
                     try:
@@ -542,8 +529,8 @@ class DebateStreamServer(ServerBase):
     async def broadcast_batch(self, events: list[StreamEvent]) -> None:
         """Send multiple events only to subscribed clients.
 
-        SECURITY: Filters events by subscription to prevent data leakage
-        between concurrent debates.
+        SECURITY: A batch can mix events from concurrent debates, so each
+        client gets only the events for the debate it subscribed to.
 
         Batching reduces WebSocket overhead by sending events as a JSON array
         instead of individual messages. Frontends should handle both single
@@ -555,11 +542,7 @@ class DebateStreamServer(ServerBase):
         if not self.clients or not events:
             return
 
-        # Determine loop_id from first event (batches are typically same-debate)
-        batch_loop_id = events[0].loop_id if events else None
-
-        # Send as JSON array for batching efficiency
-        message = json.dumps([e.to_dict() for e in events])
+        messages = BatchMessages(events)
         disconnected = set()
 
         # Take snapshot under lock to prevent race conditions
@@ -567,17 +550,9 @@ class DebateStreamServer(ServerBase):
             clients_snapshot = list(self.clients)
 
         for client in clients_snapshot:
-            client_ws_id = id(client)
-            subscribed_id = self._client_subscriptions.get(client_ws_id)
+            message = messages.for_subscriber(self._client_subscriptions.get(id(client)))
 
-            # Send if subscribed to this debate
-            # SECURITY: Unsubscribed clients do NOT receive debate-scoped events
-            should_send = (
-                not batch_loop_id  # System events go to all
-                or subscribed_id == batch_loop_id  # Subscribed to this debate
-            )
-
-            if should_send:
+            if message is not None:
                 try:
                     # Timeout prevents hanging if client disconnects mid-send
                     try:
@@ -595,6 +570,8 @@ class DebateStreamServer(ServerBase):
         if disconnected:
             async with self._clients_lock:
                 self.clients -= disconnected
+            for client in disconnected:
+                self._client_subscriptions.pop(id(client), None)
 
     def _group_events_by_agent(self, events: list[StreamEvent]) -> list[StreamEvent]:
         """Reorder events to group TOKEN_DELTA by (agent, task_id) for smooth frontend rendering.

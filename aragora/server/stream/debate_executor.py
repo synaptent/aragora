@@ -624,6 +624,7 @@ def execute_debate_thread(
             StreamEvent(
                 type=StreamEventType.ERROR,
                 data={"error": safe_msg, "debate_id": debate_id},
+                loop_id=debate_id,
             )
         )
 

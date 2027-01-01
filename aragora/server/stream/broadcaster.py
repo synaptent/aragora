@@ -23,6 +23,40 @@ from .state_manager import LoopInstance
 
 logger = logging.getLogger(__name__)
 
+# The only events sent to every client when they name no debate.
+SERVER_NOTICE_TYPES = frozenset({StreamEventType.LOOP_REGISTER, StreamEventType.LOOP_UNREGISTER})
+
+
+def is_event_for_subscriber(event: StreamEvent, subscribed_id: str | None) -> bool:
+    """Return whether a client watching ``subscribed_id`` may receive ``event``.
+
+    SECURITY: an event goes only to clients watching its debate. An event that
+    names no debate is withheld unless it is a server notice, because its
+    content may belong to any debate.
+    """
+    if event.loop_id:
+        return subscribed_id == event.loop_id
+    return event.type in SERVER_NOTICE_TYPES
+
+
+class BatchMessages:
+    """Serialized batch per watched debate, so viewers of one debate share it."""
+
+    def __init__(self, events: list[StreamEvent]) -> None:
+        self._events = events
+        self._messages: dict[str | None, str | None] = {}
+
+    def for_subscriber(self, subscribed_id: str | None) -> str | None:
+        """Return the JSON array for this subscriber, or None if nothing is for them."""
+        if not isinstance(subscribed_id, str):  # clients choose this value
+            subscribed_id = None
+        if subscribed_id not in self._messages:
+            allowed = [
+                e.to_dict() for e in self._events if is_event_for_subscriber(e, subscribed_id)
+            ]
+            self._messages[subscribed_id] = json.dumps(allowed) if allowed else None
+        return self._messages[subscribed_id]
+
 
 @dataclass
 class BroadcasterConfig:
@@ -599,7 +633,7 @@ class WebSocketBroadcaster:
 
         SECURITY: Debate-scoped events are only sent to clients that have
         subscribed to the specific debate_id. Unsubscribed clients only
-        receive system-level events (no loop_id).
+        receive server notices.
 
         Args:
             event: Event to broadcast
@@ -609,16 +643,11 @@ class WebSocketBroadcaster:
             return
 
         message = event.to_json()
-        event_loop_id = event.loop_id
         disconnected = set()
 
         for client in clients:
-            # Filter by subscription: only send debate-scoped events to
-            # clients subscribed to that debate
-            if event_loop_id:
-                bound_id = getattr(client, "_bound_loop_id", None)
-                if bound_id != event_loop_id:
-                    continue
+            if not is_event_for_subscriber(event, getattr(client, "_bound_loop_id", None)):
+                continue
 
             try:
                 await client.send(message)
@@ -633,9 +662,9 @@ class WebSocketBroadcaster:
     async def broadcast_batch(self, events: list[StreamEvent]) -> None:
         """Send multiple events in a single message to subscribed clients only.
 
-        SECURITY: Debate-scoped events are only sent to clients that have
-        subscribed to the specific debate_id. Batching reduces WebSocket
-        overhead by sending events as a JSON array.
+        SECURITY: A batch can mix events from concurrent debates, so each
+        client gets only the events for the debate it subscribed to. Batching
+        reduces WebSocket overhead by sending events as a JSON array.
 
         Args:
             events: List of events to broadcast
@@ -644,18 +673,13 @@ class WebSocketBroadcaster:
         if not clients or not events:
             return
 
-        # Determine loop_id from first event (batches are typically same-debate)
-        batch_loop_id = events[0].loop_id if events else None
-        message = json.dumps([e.to_dict() for e in events])
+        messages = BatchMessages(events)
         disconnected = set()
 
         for client in clients:
-            # Filter by subscription: only send debate-scoped events to
-            # clients subscribed to that debate
-            if batch_loop_id:
-                bound_id = getattr(client, "_bound_loop_id", None)
-                if bound_id != batch_loop_id:
-                    continue
+            message = messages.for_subscriber(getattr(client, "_bound_loop_id", None))
+            if message is None:
+                continue
 
             try:
                 await client.send(message)

@@ -24,6 +24,13 @@ from aragora.server.stream import (
 )
 
 
+def _watch(server, clients, debate_id="resilience-test"):
+    """Connect clients that are all watching the same debate."""
+    server.clients = set(clients)
+    for client in clients:
+        server._client_subscriptions[id(client)] = debate_id
+
+
 # =============================================================================
 # Connection Drop Tests
 # =============================================================================
@@ -41,11 +48,12 @@ class TestConnectionDropHandling:
         bad_client = AsyncMock()
         bad_client.send.side_effect = ConnectionError("Connection reset")
 
-        server.clients = {good_client, bad_client}
+        _watch(server, [good_client, bad_client])
 
         event = StreamEvent(
             type=StreamEventType.ROUND_START,
             data={"round": 1},
+            loop_id="resilience-test",
         )
 
         await server.broadcast(event)
@@ -61,11 +69,12 @@ class TestConnectionDropHandling:
         slow_client = AsyncMock()
         slow_client.send.side_effect = asyncio.TimeoutError()
 
-        server.clients = {slow_client}
+        _watch(server, [slow_client])
 
         event = StreamEvent(
             type=StreamEventType.AGENT_MESSAGE,
             data={"agent": "test", "content": "response"},
+            loop_id="resilience-test",
         )
 
         # Should not raise
@@ -83,11 +92,12 @@ class TestConnectionDropHandling:
         for client in bad_clients:
             client.send.side_effect = ConnectionError("Disconnected")
 
-        server.clients = set(good_clients + bad_clients)
+        _watch(server, good_clients + bad_clients)
 
         event = StreamEvent(
             type=StreamEventType.TASK_COMPLETE,
             data={"result": "success"},
+            loop_id="resilience-test",
         )
 
         await server.broadcast(event)
@@ -112,11 +122,12 @@ class TestConcurrentConnections:
 
         # Create 100 mock clients
         clients = [AsyncMock() for _ in range(100)]
-        server.clients = set(clients)
+        _watch(server, clients)
 
         event = StreamEvent(
             type=StreamEventType.CONSENSUS,
             data={"consensus": 0.75},
+            loop_id="resilience-test",
         )
 
         start = time.time()
@@ -143,11 +154,12 @@ class TestConcurrentConnections:
                 client.send.side_effect = Exception("Failed")
             clients.append(client)
 
-        server.clients = set(clients)
+        _watch(server, clients)
 
         event = StreamEvent(
             type=StreamEventType.DEBATE_END,
             data={"winner": "agent_a"},
+            loop_id="resilience-test",
         )
 
         # Should not raise
@@ -355,11 +367,13 @@ class TestStreamingIntegration:
             None,  # Third call succeeds (if reached)
         ]
 
-        server.clients = {good_client, error_client}
+        _watch(server, [good_client, error_client])
 
         # Send multiple events
         for i in range(3):
-            event = StreamEvent(StreamEventType.ROUND_START, {"round": i})
+            event = StreamEvent(
+                StreamEventType.ROUND_START, {"round": i}, loop_id="resilience-test"
+            )
             await server.broadcast(event)
 
         # Good client should receive all 3

@@ -70,10 +70,11 @@ class TestBroadcastWithAuthOff:
         bad_client.send.side_effect = Exception("Connection closed")
 
         server.clients = {good_client, bad_client}
+        server._client_subscriptions[id(good_client)] = "test_loop"
+        server._client_subscriptions[id(bad_client)] = "test_loop"
 
         event = StreamEvent(
-            type=StreamEventType.TASK_START,
-            data={"task": "test"},
+            type=StreamEventType.TASK_START, data={"task": "test"}, loop_id="test_loop"
         )
 
         await server.broadcast(event)

@@ -19,8 +19,10 @@ wss://api.aragora.ai/ws  # Production
 ```
 
 The WebSocket server accepts `/` or `/ws`. The live UI uses `/ws`.
-The server broadcasts all events to all connected clients, so clients should
-filter by `loop_id` (or `data.debate_id`) when they only care about one debate.
+The server sends debate events only to clients that subscribed to that debate,
+so send a `subscribe` message with the `debate_id` after connecting. Clients
+that have not subscribed receive connection messages and loop notices
+(`loop_register`, `loop_unregister`), not debate events.
 
 ### Authentication
 
@@ -124,7 +126,10 @@ Stream events (emitted by `SyncEventEmitter`) share a common envelope:
 
 Notes:
 - `timestamp` is epoch seconds (float).
-- `loop_id` is present when the emitter is scoped to a debate/loop.
+- `loop_id` names the debate or loop the event belongs to. An event without it
+  is not delivered, except `loop_register` and `loop_unregister`. If you emit
+  your own events, set `loop_id`, pass it to `create_arena_hooks()`, or emit
+  inside `aragora.events.context.streaming_debate_context()`.
 - `round`, `agent`, and `agent_seq` are populated when relevant.
 
 ## Common Event Payloads
