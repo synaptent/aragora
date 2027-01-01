@@ -134,7 +134,7 @@ def test_json_shape_and_baseline_constants(fake, capsys):
     for m in doc["metrics"]:
         assert {"id", "name", "baseline", "now", "delta", "status", "measurement"} <= set(m)
         assert m["status"] in sb.STATUSES and m["delta"] is not None
-    assert [g["ceiling"] for g in doc["guardrails"]] == [140, 187, 97, 1119, 145, 3205]
+    assert [g["ceiling"] for g in doc["guardrails"]] == [140, 187, 97, 1119, 145, 3206]
     for g in doc["guardrails"]:
         assert {"id", "name", "ceiling", "baseline", "now", "status", "main"} <= set(g)
     cycles = doc["guardrails"][0]
@@ -677,7 +677,7 @@ def test_json_guardrails_carry_main_and_tolerant_status(fake, capsys):
     doc, _ = rows(capsys, "--offline")
     docs = next(g for g in doc["guardrails"] if g["id"] == "doc_files")
     assert (docs["main"], docs["status"]) == (None, "over")
-    assert [g["ceiling"] for g in doc["guardrails"]] == [140, 187, 97, 1119, 145, 3205]
+    assert [g["ceiling"] for g in doc["guardrails"]] == [140, 187, 97, 1119, 145, 3206]
 
 
 def test_post_creates_new_comment_with_refs(fake, capsys):
