@@ -70,8 +70,12 @@ dependencies = [
     # gateway and the other optional stacks stay in their extras ([gateway],
     # [enterprise], ...). The aiohttp floor matches the [blockchain]/[all]
     # extras for one consistent pin.
-    "aiohttp>=3.14.3,<4.0",
-    "websockets>=13.0,<16.2",
+    "aiohttp>=3.14.4,<4.0",
+    # 17.4 fixes a memory-exhaustion flaw (SFTY-20261030-22035), but the floor
+    # cannot require it: 17.x needs Python 3.11, and supabase (through realtime)
+    # and web3 7.x both require websockets<16. uv.lock covers every extra at
+    # once, so it stays on 15.0.1. Plain installs on Python 3.11+ get 17.4.
+    "websockets>=13.0,<18.0",
     # XXE-safe XML parsing, imported at module level by aragora.pulse.ingestor
     # (via aragora/pulse/__init__.py), aragora.auth.saml, and
     # aragora.connectors.{arxiv,feeds.ingestor}. Server readiness feature
@@ -111,7 +115,7 @@ gateway = [
     "uvicorn>=0.50.0,<1.0",
 ]
 blockchain = [
-    "aiohttp>=3.14.3,<4.0",
+    "aiohttp>=3.14.4,<4.0",
     "web3>=7.16.0,<8.0",
 ]
 enterprise = [
@@ -146,7 +150,7 @@ dev = [
 all = [
     "fastapi>=0.139.0,<1.0",
     "uvicorn>=0.50.0,<1.0",
-    "aiohttp>=3.14.3,<4.0",
+    "aiohttp>=3.14.4,<4.0",
     "web3>=7.16.0,<8.0",
     "asyncpg>=0.31.0,<1.0",
     "python3-saml>=1.16.0,<2.0",

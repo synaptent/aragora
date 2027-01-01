@@ -269,12 +269,19 @@ All security-relevant events are logged:
 ### Known Secure Versions
 ```toml
 # pyproject.toml - security-aware versions
-aiohttp>=3.13.3        # CVE fixes
+aiohttp>=3.14.4        # 17 CVE fixes, including CVE-2026-128127
 jinja2>=3.1.6          # CVE-2024-56326 fix
 urllib3>=2.6.3         # CVE fixes
 bcrypt>=4.0            # Secure password hashing
 markupsafe>=2.1.0      # XSS prevention
 ```
+
+`websockets` 17.4 fixes a memory-exhaustion flaw (SFTY-20261030-22035), but
+`pyproject.toml` cannot require it yet. These installs stay on an affected version:
+
+- **Python 3.10:** `websockets` 17 needs Python 3.11.
+- **Installs that include `supabase` or `web3`, and `uv.lock`:** both libraries
+  require `websockets<16`.
 
 ---
 

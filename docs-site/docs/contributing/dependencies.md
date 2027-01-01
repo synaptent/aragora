@@ -118,8 +118,8 @@ pip install sentence-transformers scikit-learn numpy scipy
 
 | Package | Purpose | Security |
 |---------|---------|----------|
-| aiohttp>=3.13.3 | Async HTTP client | CVE fixes in 3.13.3 |
-| websockets>=12.0 | WebSocket support | - |
+| aiohttp>=3.14.4 | Async HTTP client | 17 CVE fixes in 3.14.4, including CVE-2026-128127 |
+| websockets>=13.0 | WebSocket support | Denial-of-service fix (SFTY-20261030-22035) in 17.4, which needs Python 3.11+. Installs that include `supabase` or `web3` stay on 15.0.1, because both require a version below 16 |
 | pyyaml>=6.0.3 | Config parsing | Security floor aligned with dependency lock |
 | pydantic>=2.0 | Data validation | - |
 | bcrypt>=4.0 | Password hashing | - |
