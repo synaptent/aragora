@@ -122,6 +122,33 @@ def test_rbac_coverage_counts_schema_hidden_registered_operations():
     assert data["coverage_percent"] == 66.7
 
 
+def test_schema_hidden_operations_cover_nested_and_mounted_routes():
+    async def endpoint() -> dict[str, bool]:
+        return {"ok": True}
+
+    inner = APIRouter(prefix="/inner")
+    inner.add_api_route("/hidden", endpoint, methods=["POST"], include_in_schema=False)
+    inner.add_api_route("/documented", endpoint)
+    outer = APIRouter(prefix="/outer")
+    outer.include_router(inner)
+    excluded = APIRouter(prefix="/excluded")
+    excluded.add_api_route("/route", endpoint)
+
+    mounted = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    mounted.add_api_route("/mounted", endpoint, include_in_schema=False)
+
+    app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    app.include_router(outer, prefix="/api/v2")
+    app.include_router(excluded, prefix="/api/v2", include_in_schema=False)
+    app.mount("/sub", mounted)
+
+    assert security._schema_hidden_operations(app) == {
+        ("post", "/api/v2/outer/inner/hidden"),
+        ("get", "/api/v2/excluded/route"),
+        ("get", "/mounted"),
+    }
+
+
 def test_schema_hidden_operations_omit_implicit_head_for_get_route():
     async def hidden_get(request):
         return None
