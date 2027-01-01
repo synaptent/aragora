@@ -411,7 +411,9 @@ jobs:
             exit 0
           fi
 
-          branch="benchmark-truth-publication/${GITHUB_RUN_ID}"
+          # One fixed branch, so there is one pull request that each run brings up
+          # to date. A branch per run left a new draft open every day.
+          branch="benchmark-truth-publication/refresh"
           title="docs(status): refresh recurring trust-loop surfaces"
           body_file="$RUNNER_TEMP/benchmark-truth-publication-pr.md"
           compare_url="https://github.com/${GITHUB_REPOSITORY}/compare/main...${branch}?expand=1"
@@ -428,6 +430,23 @@ jobs:
               --jq '.[] | select(.isDraft == true) | .url' | head -n 1
           }
 
+          # A person marked the pull request ready: a push now would change the
+          # commit under review. Leave it alone; the next run after it is merged
+          # or closed publishes again.
+          ready_pr_url="$(
+            gh pr list \
+              --repo "$GITHUB_REPOSITORY" \
+              --state open \
+              --head "$branch" \
+              --json url,isDraft \
+              --jq '.[] | select(.isDraft == false) | .url' | head -n 1 || true
+          )"
+          if [[ -n "$ready_pr_url" ]]; then
+            echo "::notice::$ready_pr_url is ready for review; not refreshing it."
+            echo "Not refreshed, because it is ready for review: $ready_pr_url" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           cat > "$body_file" <<EOF
           ## Summary
 
@@ -440,9 +459,18 @@ jobs:
           Source workflow run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           EOF
 
-          git checkout -b "$branch"
-          git commit -m "${title}"
-          git push origin "$branch"
+          # Commit today's files on top of the branch's last commit and of main.
+          # The push is then always a fast-forward: no force push, and nothing
+          # already on the branch is lost. The files are exactly main plus today's
+          # refresh. No local branch is made, because this runner keeps its
+          # checkout between runs and the name would already exist tomorrow.
+          parents=(-p "$(git rev-parse HEAD)")
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null; then
+            git fetch --no-tags origin "refs/heads/$branch"
+            parents=(-p "$(git rev-parse FETCH_HEAD)" "${parents[@]}")
+          fi
+          commit="$(git commit-tree "$(git write-tree)" "${parents[@]}" -m "${title}")"
+          git push origin "$commit:refs/heads/$branch"
 
           pr_url=""
           for _ in 1 2 3; do
@@ -527,6 +555,11 @@ jobs:
             echo "::error::Benchmark publication branch was pushed but no draft PR exists for $branch"
             exit 1
           fi
+
+          # Point an already open pull request at this run. Cosmetic, so a failure
+          # here must not fail the publication.
+          gh pr edit "$pr_url" --body-file "$body_file" >/dev/null \
+            || echo "::warning::Could not update the description of $pr_url"
 
           {
             echo "Published automation branch: \`$branch\`"
