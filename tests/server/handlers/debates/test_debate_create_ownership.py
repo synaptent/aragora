@@ -615,6 +615,17 @@ class TestPublicViewerRouteDispatch:
 NOT_FOUND = {"error": "Debate not found", "code": "not_found"}
 ANON = SimpleNamespace(user_id=None, org_id=None, role=None, is_authenticated=False)
 USER_B = _user(ORG_B, "user-b")
+STATIC_TOKEN = "static-token-for-tests"  # noqa: S105 - not a credential
+
+
+def _bearer(user: Any) -> dict[str, str]:
+    """The header a signed-in caller sends: a real access token for ``user``."""
+    from aragora.billing.jwt_auth import create_access_token
+
+    if not user.is_authenticated:
+        return {}
+    token = create_access_token(user.user_id, "user@example.test", user.org_id, user.role)
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _lookup_errors() -> list[Exception]:
@@ -632,7 +643,23 @@ def _lookup_errors() -> list[Exception]:
 
 
 class TestReadUsesStoredOrg:
-    """Create paths record the org only in the ``org_id`` column, so reads must use it."""
+    """Create paths record the org only in the ``org_id`` column, so reads must use it.
+
+    Callers send real access tokens, and every test runs with the server's
+    static API token unset and set.
+    """
+
+    @pytest.fixture(autouse=True, params=[None, STATIC_TOKEN], ids=["no-api-token", "api-token"])
+    def api_token(self, request, monkeypatch) -> str | None:
+        from aragora.billing.auth.context import extract_user_from_request
+        from aragora.server.auth import auth_config
+
+        monkeypatch.setattr(auth_config, "api_token", request.param)
+        monkeypatch.setattr(auth_config, "enabled", request.param is not None)
+        monkeypatch.setattr(
+            "aragora.billing.jwt_auth.extract_user_from_request", extract_user_from_request
+        )
+        return request.param
 
     @pytest.fixture(autouse=True)
     def _forget_started_debates(self):
@@ -645,17 +672,14 @@ class TestReadUsesStoredOrg:
             _active_debates.pop(debate_id, None)
 
     @pytest.fixture
-    def read(self, monkeypatch, storage, tmp_path):
+    def read(self, storage, tmp_path):
         from aragora.server.handlers.debates import DebatesHandler
 
         debates = DebatesHandler(ctx={"storage": storage, "nomic_dir": tmp_path})
-        request = MagicMock(command="GET", headers={"Host": "x"}, client_address=("10.0.0.12", 1))
 
         def _read(user: Any, path: str):
-            monkeypatch.setattr(
-                "aragora.billing.jwt_auth.extract_user_from_request",
-                lambda request, user_store=None: user,
-            )
+            headers = {"Host": "x", **_bearer(user)}
+            request = MagicMock(command="GET", headers=headers, client_address=("10.0.0.12", 1))
             return debates.handle(path, {}, request)
 
         return _read
@@ -714,7 +738,7 @@ class TestReadUsesStoredOrg:
     SUFFIXES = ("/messages", "/convergence", "/summary", "/meta-critique", "/graph/stats")
 
     @pytest.fixture
-    def call(self, monkeypatch, storage, tmp_path):
+    def call(self, storage, tmp_path):
         """Send GET, PATCH or DELETE to the legacy handler as ``user``."""
         from aragora.server.handlers.debates import DebatesHandler
 
@@ -723,14 +747,10 @@ class TestReadUsesStoredOrg:
         send["DELETE"] = debates.handle_delete
 
         def _call(user: Any, path: str, method: str = "GET", body: Any = None):
-            monkeypatch.setattr(
-                "aragora.billing.jwt_auth.extract_user_from_request",
-                lambda request, user_store=None: user,
-            )
             raw = json.dumps(body).encode() if body is not None else b""
             request = MagicMock(
                 command=method,
-                headers={"Host": "x", "Content-Length": str(len(raw))},
+                headers={"Host": "x", "Content-Length": str(len(raw)), **_bearer(user)},
                 client_address=("10.0.0.12", 1),
                 body=raw,
             )
@@ -738,7 +758,7 @@ class TestReadUsesStoredOrg:
 
         return _call
 
-    def test_suffix_routes_hide_a_private_org_debate(self, call, storage):
+    def test_suffix_routes_hide_a_private_org_debate(self, call, storage, api_token):
         self._save(storage, "deb-a", ORG_A)
 
         for suffix in self.SUFFIXES:
@@ -746,7 +766,9 @@ class TestReadUsesStoredOrg:
             anon, no_org = call(ANON, path), call(_user(None, "user-x"), path)
             other, missing = call(USER_B, path), call(USER_B, f"/api/v1/debates/deb-gone{suffix}")
 
-            assert (anon.status_code, _body(anon)["code"]) == (401, "auth_required"), suffix
+            assert anon.status_code == 401, suffix
+            if not (api_token and suffix == "/messages"):  # refused before the ownership check
+                assert _body(anon)["code"] == "auth_required", suffix
             assert (no_org.status_code, _body(no_org)["code"]) == (403, "org_required"), suffix
             assert (other.status_code, _body(other)) == (404, NOT_FOUND), suffix
             assert (missing.status_code, _body(missing)) == (404, NOT_FOUND), suffix
@@ -754,13 +776,16 @@ class TestReadUsesStoredOrg:
         for suffix in ("/messages", "/convergence"):
             assert call(_user(ORG_A), f"/api/v1/debates/deb-a{suffix}").status_code == 200
 
-    def test_suffix_routes_keep_public_and_org_less_debates_open(self, call, storage):
+    def test_suffix_routes_keep_public_and_org_less_debates_open(self, call, storage, api_token):
         assert storage.set_public(self._save(storage, "deb-public", ORG_A), True)
         self._save(storage, "deb-legacy", None)
 
         for debate_id in ("deb-public", "deb-legacy"):
             for user in (ANON, USER_B):
-                assert call(user, f"/api/v1/debates/{debate_id}/messages").status_code == 200
+                # With the static token set, only a public debate's messages need no sign-in.
+                sign_in = api_token and user is ANON and debate_id == "deb-legacy"
+                result = call(user, f"/api/v1/debates/{debate_id}/messages")
+                assert result.status_code == (401 if sign_in else 200), (debate_id, user)
 
     def test_export_needs_the_stored_owner_unless_public(self, call, storage):
         self._save(storage, "deb-a", ORG_A)
@@ -789,7 +814,7 @@ class TestReadUsesStoredOrg:
         ids=lambda f: str(f) if isinstance(f, str) else type(f).__name__,
     )
     def test_unreadable_owner_answers_like_a_missing_debate(
-        self, call, storage, monkeypatch, failure
+        self, call, storage, monkeypatch, failure, api_token
     ):
         self._save(storage, "deb-a", ORG_A)
         if failure == "no_method":
@@ -806,6 +831,9 @@ class TestReadUsesStoredOrg:
         for path in ("/api/v1/debates/deb-a", "/api/v1/debates/deb-a/messages"):
             for user in (ANON, _user(ORG_A)):
                 result = call(user, path)
+                if api_token and user is ANON and path.endswith("/messages"):
+                    assert result.status_code == 401, path
+                    continue
                 assert (result.status_code, _body(result)) == (404, NOT_FOUND), (path, user)
         export = call(_user(ORG_A), "/api/v1/debates/deb-a/export/json")
         assert (export.status_code, _body(export)) == (404, NOT_FOUND)
