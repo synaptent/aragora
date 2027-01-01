@@ -661,6 +661,14 @@ def test_check_guardrails_falls_back_to_ceiling_when_main_unmeasurable(fake, cap
     assert "doc_files: 1120 (limit 1119) OVER" in out and "mypy_errors: 1744 (limit 1744) ok" in out
 
 
+@pytest.mark.parametrize("now, rc, status", [(3206, 0, "ok"), (3207, 1, "OVER")])
+def test_check_guardrails_openapi_ceiling_is_3206(fake, capsys, now, rc, status):
+    fake.on("regenerate_metrics.py", out=regen(openapi_operations=now))
+    fake.on("regenerate_metrics.py", out=regen(openapi_operations=3205), cwd=MAIN_TREE)
+    assert sb.main(GUARD) == rc
+    assert f"openapi_operations: {now} (limit 3206) {status}" in capsys.readouterr().out
+
+
 def test_json_guardrails_carry_main_and_tolerant_status(fake, capsys):
     fake.on("regenerate_metrics.py", out=regen(doc_files=1120))
     fake.on("regenerate_metrics.py", out=regen(doc_files=1120), cwd=MAIN_TREE)
