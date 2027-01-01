@@ -85,6 +85,7 @@ def mock_storage():
 
     storage.get_debate = MagicMock(return_value=sample_debate)
     storage.list_recent = MagicMock(return_value=[sample_debate])
+    storage.list_readable = MagicMock(return_value=[sample_debate])
     storage.is_public = MagicMock(return_value=True)
 
     return storage
@@ -125,7 +126,7 @@ class TestListDebates:
         assert "debates" in body
         assert "count" in body
         assert len(body["debates"]) == 1
-        mock_storage.list_recent.assert_called_once()
+        mock_storage.list_readable.assert_called_once()
 
     def test_list_debates_with_org_id(self, debates_handler, mock_storage):
         """Test listing debates filtered by org_id."""
@@ -136,7 +137,7 @@ class TestListDebates:
 
     def test_list_debates_empty(self, debates_handler, mock_storage):
         """Test listing debates when none exist."""
-        mock_storage.list_recent.return_value = []
+        mock_storage.list_readable.return_value = []
 
         result = debates_handler._list_debates(limit=20)
 
@@ -149,7 +150,7 @@ class TestListDebates:
         """Test that limit parameter is passed to storage."""
         debates_handler._list_debates(limit=5)
 
-        mock_storage.list_recent.assert_called_with(limit=5, org_id=None, offset=0)
+        mock_storage.list_readable.assert_called_with(limit=5, offset=0)
 
 
 # ===========================================================================

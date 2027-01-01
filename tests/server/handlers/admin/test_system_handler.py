@@ -60,7 +60,10 @@ class MockStorage:
     def __init__(self, debates: list | None = None):
         self._debates = debates or []
 
-    def list_recent(self, limit: int = 100):
+    def list_recent(self, limit: int = 100, org_id: str | None = None):
+        return self._debates[:limit]
+
+    def list_readable(self, limit: int = 100):
         return self._debates[:limit]
 
 

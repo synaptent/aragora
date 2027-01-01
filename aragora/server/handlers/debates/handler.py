@@ -197,7 +197,8 @@ class DebatesHandler(
 
         # Active (in-progress) debates
         if normalized == "/api/debates/active":
-            return self._get_active_debates()
+            user = self.get_current_user(handler)
+            return self._get_active_debates(user.org_id if user else None)
 
         # Exact path matches - list debates
         if normalized in ("/api/debates", "/api/debates/"):

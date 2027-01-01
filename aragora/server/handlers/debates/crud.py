@@ -71,8 +71,8 @@ class _DebatesHandlerProtocol(Protocol):
 
     ctx: dict[str, Any]
 
-    def get_storage(self) -> Any | None:
-        """Get debate storage instance."""
+    def get_storage(self) -> Any:
+        """Get debate storage instance (``@require_storage`` routes never see None)."""
         ...
 
     def read_json_body(self, handler: Any, max_size: int | None = None) -> dict[str, Any] | None:
@@ -91,7 +91,10 @@ class CrudOperationsMixin:
         method="GET",
         path="/api/v1/debates",
         summary="List all debates",
-        description="List recent debates with optional organization filtering and pagination.",
+        description=(
+            "List the caller's organization's recent debates, with pagination. A caller without "
+            "an organization gets public debates and debates recorded without an organization."
+        ),
         tags=["Debates"],
         parameters=[
             {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 20}},
@@ -127,18 +130,22 @@ class CrudOperationsMixin:
     def _list_debates(
         self: _DebatesHandlerProtocol, limit: int, org_id: str | None = None, offset: int = 0
     ) -> HandlerResult:
-        """List recent debates, optionally filtered by organization.
+        """List recent debates the caller may see.
 
         Args:
             limit: Maximum number of debates to return
-            org_id: If provided, only return debates for this organization.
-                    If None, returns all debates (backwards compatible).
+            org_id: The caller's organization; only its debates are returned.
+                    If None, returns public debates and debates recorded
+                    without an organization.
             offset: Number of debates to skip (for pagination).
 
         Cached for 30 seconds. Cache key includes org_id for per-org isolation.
         """
         storage = self.get_storage()
-        debates = storage.list_recent(limit=limit, org_id=org_id, offset=offset)
+        if org_id:
+            debates = storage.list_recent(limit=limit, org_id=org_id, offset=offset)
+        else:
+            debates = storage.list_readable(limit=limit, offset=offset)
         # Convert DebateMetadata objects to dicts and normalize for SDK compatibility
         debates_list = [
             normalize_debate_response(
@@ -150,7 +157,7 @@ class CrudOperationsMixin:
         # Get total count for pagination metadata
         total = -1
         try:
-            count_fn = getattr(storage, "count_debates", None)
+            count_fn = getattr(storage, "count_debates" if org_id else "count_readable", None)
             if callable(count_fn):
                 raw_total = count_fn(org_id=org_id)
                 if isinstance(raw_total, int):
@@ -180,7 +187,10 @@ class CrudOperationsMixin:
         method="GET",
         path="/api/v1/debates/active",
         summary="List currently running debates",
-        description="Returns debates that are currently in-progress (running or paused).",
+        description=(
+            "Returns the caller's organization's in-progress debates (running or paused). A caller "
+            "without an organization gets those recorded without one."
+        ),
         tags=["Debates"],
         responses={
             "200": {
@@ -217,11 +227,15 @@ class CrudOperationsMixin:
         },
     )
     @handle_errors("list active debates")
-    def _get_active_debates(self: _DebatesHandlerProtocol) -> HandlerResult:
-        """List currently running debates from the server state manager.
+    def _get_active_debates(
+        self: _DebatesHandlerProtocol, org_id: str | None = None
+    ) -> HandlerResult:
+        """List the caller's currently running debates from the server state manager.
 
         Returns debates tracked in StateManager that have status 'running' or 'paused'.
         These are debates actively being processed, not yet completed/persisted.
+        A running debate belongs to the org recorded in its metadata; without an
+        ``org_id`` only debates recorded without an org are listed.
         """
         from aragora.server.state import get_state_manager
 
@@ -230,6 +244,10 @@ class CrudOperationsMixin:
 
         debates_list = []
         for debate_id, debate_state in active.items():
+            metadata = getattr(debate_state, "metadata", None)
+            owner = metadata.get("org_id") if isinstance(metadata, dict) else None
+            if (owner or None) != (org_id or None):
+                continue
             info = debate_state.to_dict()
             debates_list.append(
                 {

@@ -82,6 +82,13 @@ class DebateMetadata:
     is_public: bool = False  # If True, artifacts accessible without auth
 
 
+def _parse_created_at(value: str | None) -> datetime:
+    try:
+        return datetime.fromisoformat(value) if value else datetime.now()
+    except (ValueError, TypeError):
+        return datetime.now()
+
+
 class DebateStorage(SQLiteStore):
     """
     Debate persistence with shareable permalinks.
@@ -536,12 +543,57 @@ class DebateStorage(SQLiteStore):
             row = cursor.fetchone()
         return row[0] if row else 0
 
+    def list_readable(
+        self, limit: int = 20, offset: int = 0, org_id: str | None = None
+    ) -> list[DebateMetadata]:
+        """List, newest first, the debates a caller acting for ``org_id`` may read.
+
+        Readable means public, recorded without an org, or owned by ``org_id``;
+        ``org_id = NULL`` never matches, so a None org sees only the first two.
+        """
+        with self.connection() as conn:
+            cursor = conn.execute(
+                """
+                SELECT slug, id, task, agents, consensus_reached,
+                       confidence, created_at, view_count, is_public
+                FROM debates
+                WHERE is_public = 1 OR org_id IS NULL OR org_id = '' OR org_id = ?
+                ORDER BY created_at DESC LIMIT ? OFFSET ?
+                """,
+                (org_id, limit, offset),
+            )
+            return [
+                DebateMetadata(
+                    slug=row[0],
+                    debate_id=row[1],
+                    task=row[2],
+                    agents=json.loads(row[3]) if row[3] else [],
+                    consensus_reached=bool(row[4]),
+                    confidence=row[5] or 0,
+                    created_at=_parse_created_at(row[6]),
+                    view_count=row[7] or 0,
+                    is_public=bool(row[8]),
+                )
+                for row in cursor.fetchall()
+            ]
+
+    def count_readable(self, org_id: str | None = None) -> int:
+        """Count the debates :meth:`list_readable` would return across all pages."""
+        with self.connection() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM debates"
+                " WHERE is_public = 1 OR org_id IS NULL OR org_id = '' OR org_id = ?",
+                (org_id,),
+            ).fetchone()
+        return row[0] if row else 0
+
     def search(
         self,
         query: str,
         limit: int = 20,
         offset: int = 0,
         org_id: str | None = None,
+        readable_only: bool = False,
     ) -> tuple[list[DebateMetadata], int]:
         """
         Search debates by task/slug using efficient SQL LIKE queries.
@@ -551,6 +603,8 @@ class DebateStorage(SQLiteStore):
             limit: Maximum number of results to return
             offset: Number of results to skip (for pagination)
             org_id: If provided, only search within this organization's debates
+            readable_only: Without an org_id, search only public debates and
+                debates recorded without an org instead of every debate
 
         Returns:
             Tuple of (matching debates, total count)
@@ -576,10 +630,10 @@ class DebateStorage(SQLiteStore):
                     """
                     SELECT COUNT(*)
                     FROM debates
-                    WHERE task LIKE ? ESCAPE '\\'
-                       OR slug LIKE ? ESCAPE '\\'
+                    WHERE (task LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\')
+                      AND (? OR is_public = 1 OR org_id IS NULL OR org_id = '')
                 """,
-                    (like_pattern, like_pattern),
+                    (like_pattern, like_pattern, not readable_only),
                 )
 
             total = count_cursor.fetchone()[0]
@@ -604,12 +658,12 @@ class DebateStorage(SQLiteStore):
                     SELECT slug, id, task, agents, consensus_reached,
                            confidence, created_at, view_count, is_public
                     FROM debates
-                    WHERE task LIKE ? ESCAPE '\\'
-                       OR slug LIKE ? ESCAPE '\\'
+                    WHERE (task LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\')
+                      AND (? OR is_public = 1 OR org_id IS NULL OR org_id = '')
                     ORDER BY created_at DESC
                     LIMIT ? OFFSET ?
                 """,
-                    (like_pattern, like_pattern, limit, offset),
+                    (like_pattern, like_pattern, not readable_only, limit, offset),
                 )
 
             results = []

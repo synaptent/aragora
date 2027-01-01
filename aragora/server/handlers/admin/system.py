@@ -310,18 +310,34 @@ class SystemHandler(BaseHandler):
 
         return json_response({"events": []})
 
+    def _caller_org_id(self, handler: Any) -> str | None:
+        user = self.get_current_user(handler)
+        return (user.org_id if user else None) or None
+
+    @staticmethod
+    def _recent_debates(storage: Any, org_id: str | None, limit: int) -> list[Any]:
+        """The org's debates or, without an org, public debates and those recorded without one."""
+        if org_id:
+            return storage.list_recent(limit=limit, org_id=org_id)
+        return storage.list_readable(limit=limit)
+
     @rate_limit(requests_per_minute=20, limiter_name="history_debates")
+    def _get_history_debates(self, handler: Any, loop_id: str | None, limit: int) -> HandlerResult:
+        """Get the caller's debate history."""
+        return self._history_debates_for(self._caller_org_id(handler), loop_id, limit)
+
     @ttl_cache(ttl_seconds=CACHE_TTL_HISTORY, key_prefix="history_debates", skip_first=True)
     @handle_errors("get debates")
-    def _get_history_debates(self, handler: Any, loop_id: str | None, limit: int) -> HandlerResult:
-        """Get debate history."""
+    def _history_debates_for(
+        self, org_id: str | None, loop_id: str | None, limit: int
+    ) -> HandlerResult:
         storage = self.get_storage()
         if not storage:
             return json_response({"debates": []})
 
         # When filtering, fetch more to account for non-matching items
         fetch_limit = limit * 3 if loop_id else limit
-        debate_metadata = storage.list_recent(limit=fetch_limit)
+        debate_metadata = self._recent_debates(storage, org_id, fetch_limit)
 
         if loop_id:
             # Filter with early termination
@@ -338,9 +354,12 @@ class SystemHandler(BaseHandler):
         return json_response({"debates": debates})
 
     @rate_limit(requests_per_minute=30, limiter_name="history_summary")
-    @ttl_cache(ttl_seconds=CACHE_TTL_HISTORY, key_prefix="history_summary", skip_first=True)
     def _get_history_summary(self, handler: Any, loop_id: str | None) -> HandlerResult:
-        """Get history summary statistics."""
+        """Get history summary statistics for the caller's debates."""
+        return self._history_summary_for(self._caller_org_id(handler))
+
+    @ttl_cache(ttl_seconds=CACHE_TTL_HISTORY, key_prefix="history_summary", skip_first=True)
+    def _history_summary_for(self, org_id: str | None) -> HandlerResult:
         storage = self.get_storage()
         elo = self.get_elo_system()
 
@@ -352,7 +371,7 @@ class SystemHandler(BaseHandler):
 
         try:
             if storage:
-                debates = storage.list_recent(limit=1000)
+                debates = self._recent_debates(storage, org_id, 1000)
                 summary["total_debates"] = len(debates)
 
             if elo:

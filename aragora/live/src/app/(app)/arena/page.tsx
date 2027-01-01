@@ -8,6 +8,7 @@ import { useRightSidebar } from '@/context/RightSidebarContext';
 import { useToast } from '@/context/ToastContext';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { API_BASE_URL } from '@/config';
+import { withAuthHeaders } from '@/utils/retry';
 import Link from 'next/link';
 
 // Template configurations for SME/Quickstart templates
@@ -153,7 +154,8 @@ function ArenaContent() {
   useEffect(() => {
     async function fetchRecent() {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/debates?limit=5`);
+        const url = `${API_BASE_URL}/api/debates?limit=5`;
+        const response = await fetch(url, withAuthHeaders(url));
         if (response.ok) {
           const data = await response.json();
           if (data.debates) {

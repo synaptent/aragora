@@ -138,7 +138,7 @@ class TestListDebates:
 
     def test_returns_debates_list(self) -> None:
         """Test successful debate listing."""
-        self.mock_storage.list_recent.return_value = [
+        self.mock_storage.list_readable.return_value = [
             {"id": "debate-1", "title": "Test 1"},
             {"id": "debate-2", "title": "Test 2"},
         ]
@@ -152,7 +152,7 @@ class TestListDebates:
 
     def test_returns_empty_list(self) -> None:
         """Test empty debate list."""
-        self.mock_storage.list_recent.return_value = []
+        self.mock_storage.list_readable.return_value = []
 
         result = self.handler._list_debates(limit=20)
 
@@ -163,7 +163,7 @@ class TestListDebates:
 
     def test_handles_storage_error(self) -> None:
         """Test storage error handling."""
-        self.mock_storage.list_recent.side_effect = Exception("Database error")
+        self.mock_storage.list_readable.side_effect = Exception("Database error")
 
         result = self.handler._list_debates(limit=20)
 

@@ -46,8 +46,8 @@ class _DebatesHandlerProtocol(Protocol):
 
     ctx: dict[str, Any]
 
-    def get_storage(self) -> Any | None:
-        """Get debate storage instance."""
+    def get_storage(self) -> Any:
+        """Get debate storage instance (``@require_storage`` routes never see None)."""
         ...
 
 
@@ -58,7 +58,10 @@ class SearchOperationsMixin:
         method="GET",
         path="/api/v1/search",
         summary="Search debates",
-        description="Search debates by query string with efficient SQL queries and organization filtering.",
+        description=(
+            "Search the caller's organization's debates by query string. A caller without an "
+            "organization searches public debates and debates recorded without an organization."
+        ),
         tags=["Debates", "Search"],
         parameters=[
             {
@@ -113,7 +116,9 @@ class SearchOperationsMixin:
             query: Search query string
             limit: Maximum results to return
             offset: Offset for pagination
-            org_id: If provided, only search within this organization's debates
+            org_id: The caller's organization; only its debates are searched.
+                    If None, searches public debates and debates recorded
+                    without an organization.
 
         Returns:
             HandlerResult with matching debates and pagination metadata
@@ -141,10 +146,14 @@ class SearchOperationsMixin:
                     limit=limit,
                     offset=offset,
                     org_id=org_id,
+                    readable_only=True,
                 )
             else:
                 # No query - just list recent debates
-                matching = storage.list_recent(limit=limit, org_id=org_id)
+                if org_id:
+                    matching = storage.list_recent(limit=limit, org_id=org_id)
+                else:
+                    matching = storage.list_readable(limit=limit)
                 total = len(matching)  # Approximate for no-query case
 
             # Convert to dicts and normalize for SDK compatibility

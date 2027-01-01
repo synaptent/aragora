@@ -8,6 +8,7 @@ import { BackendSelector, useBackend } from '@/components/BackendSelector';
 import { ErrorWithRetry } from '@/components/ErrorWithRetry';
 import { HistoryEmptyState } from '@/components/ui/EmptyState';
 import { logger } from '@/utils/logger';
+import { withAuthHeaders } from '@/utils/retry';
 
 interface ConnectorStatus {
   name: string;
@@ -110,7 +111,8 @@ export default function SocialPage() {
 
   const fetchRecentDebates = useCallback(async () => {
     try {
-      const response = await fetch(`${backendUrl}/api/debates?limit=20`);
+      const url = `${backendUrl}/api/debates?limit=20`;
+      const response = await fetch(url, withAuthHeaders(url));
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       setRecentDebates(data.debates?.map((d: {
