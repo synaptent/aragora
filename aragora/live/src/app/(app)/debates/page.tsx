@@ -12,6 +12,7 @@ import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { useRightSidebar } from '@/context/RightSidebarContext';
 import { useBackend } from '@/components/BackendSelector';
 import { DebateInput } from '@/components/DebateInput';
+import { withAuthHeaders } from '@/utils/retry';
 
 const PAGE_SIZE = 20;
 
@@ -154,12 +155,13 @@ export default function DebatesPage() {
   // Fetch debates from backend API, falling back to Supabase
   const fetchDebatesFromBackend = useCallback(async (limit: number, offset: number): Promise<{ debates: DebateArtifact[]; hasMore: boolean; source: 'backend' | 'supabase' } | null> => {
     try {
+      const url = `${backendConfig.api}/api/v1/debates?limit=${limit}&offset=${offset}&sort=created_at:desc`;
       const response = await fetch(
-        `${backendConfig.api}/api/v1/debates?limit=${limit}&offset=${offset}&sort=created_at:desc`,
-        {
+        url,
+        withAuthHeaders(url, {
           headers: { 'Content-Type': 'application/json' },
           signal: AbortSignal.timeout(10000),
-        }
+        })
       );
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data: BackendDebatesResponse = await response.json();

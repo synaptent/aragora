@@ -539,6 +539,25 @@ class TestListAndSearch:
         call_args = mock_connection.fetch.call_args
         assert 20 in call_args[0]  # offset should be in args
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("org_id", "readable_only", "open_only"),
+        [(None, True, True), (None, False, False), ("org-123", True, False)],
+    )
+    async def test_search_readable_only(
+        self, storage, mock_connection, org_id, readable_only, open_only
+    ):
+        """Without an org, readable_only keeps other orgs' debates out of rows and total."""
+        mock_connection.fetchrow = AsyncMock(return_value=(0,))
+        mock_connection.fetch = AsyncMock(return_value=[])
+
+        await storage.search_async("test", org_id=org_id, readable_only=readable_only)
+
+        open_clause = "(is_public OR org_id IS NULL OR org_id = '')"
+        for query in (mock_connection.fetchrow.call_args[0], mock_connection.fetch.call_args[0]):
+            assert (open_clause in query[0]) is open_only
+            assert (org_id in query) is (org_id is not None)
+
 
 # =============================================================================
 # Delete Operations Tests

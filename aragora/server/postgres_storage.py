@@ -178,9 +178,10 @@ class PostgresDebateStorage(PostgresStore):
         limit: int = 20,
         offset: int = 0,
         org_id: str | None = None,
+        readable_only: bool = False,
     ) -> tuple[list[DebateMetadata], int]:
         """Search debates (sync wrapper)."""
-        return run_async(self.search_async(query, limit, offset, org_id))
+        return run_async(self.search_async(query, limit, offset, org_id, readable_only))
 
     def delete(
         self,
@@ -211,6 +212,16 @@ class PostgresDebateStorage(PostgresStore):
     def set_public(self, debate_id: str, is_public: bool, org_id: str | None = None) -> bool:
         """Set debate public status (sync wrapper)."""
         return run_async(self.set_public_async(debate_id, is_public, org_id))
+
+    def list_readable(
+        self, limit: int = 20, offset: int = 0, org_id: str | None = None
+    ) -> list[DebateMetadata]:
+        """List the debates a caller acting for ``org_id`` may read (sync wrapper)."""
+        return run_async(self.list_readable_async(limit, offset, org_id))
+
+    def count_readable(self, org_id: str | None = None) -> int:
+        """Count the debates a caller acting for ``org_id`` may read (sync wrapper)."""
+        return run_async(self.count_readable_async(org_id))
 
     # Alias methods for interface compatibility
     def get(self, debate_id: str) -> dict | None:
@@ -442,8 +453,13 @@ class PostgresDebateStorage(PostgresStore):
         limit: int = 20,
         offset: int = 0,
         org_id: str | None = None,
+        readable_only: bool = False,
     ) -> tuple[list[DebateMetadata], int]:
-        """Search debates by task/slug using full-text search."""
+        """Search debates by task/slug using full-text search.
+
+        ``readable_only`` narrows a search without an ``org_id`` to public
+        debates and debates recorded without an org.
+        """
         async with self.connection() as conn:
             params: list[Any] = []
             param_num = 1
@@ -454,6 +470,8 @@ class PostgresDebateStorage(PostgresStore):
                 count_sql += f" AND org_id = ${param_num}"
                 params.append(org_id)
                 param_num += 1
+            elif readable_only:
+                count_sql += " AND (is_public OR org_id IS NULL OR org_id = '')"
 
             if query:
                 count_sql += f" AND search_vector @@ plainto_tsquery('english', ${param_num})"
@@ -476,6 +494,8 @@ class PostgresDebateStorage(PostgresStore):
                 search_sql += f" AND org_id = ${param_num}"
                 search_params.append(org_id)
                 param_num += 1
+            elif readable_only:
+                search_sql += " AND (is_public OR org_id IS NULL OR org_id = '')"
 
             if query:
                 search_sql += f" AND search_vector @@ plainto_tsquery('english', ${param_num})"
@@ -559,6 +579,36 @@ class PostgresDebateStorage(PostgresStore):
         async with self.connection() as conn:
             row = await conn.fetchrow("SELECT is_public FROM debates WHERE id = $1", debate_id)
             return bool(row and row["is_public"])
+
+    async def list_readable_async(
+        self, limit: int = 20, offset: int = 0, org_id: str | None = None
+    ) -> list[DebateMetadata]:
+        """List, newest first, public debates, debates without an org and ``org_id``'s."""
+        async with self.connection() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT slug, id, task, agents, consensus_reached,
+                       confidence, created_at, view_count, is_public
+                FROM debates
+                WHERE is_public OR org_id IS NULL OR org_id = '' OR org_id = $1
+                ORDER BY created_at DESC
+                LIMIT $2 OFFSET $3
+                """,
+                org_id,
+                limit,
+                offset,
+            )
+            return [self._row_to_metadata(row) for row in rows]
+
+    async def count_readable_async(self, org_id: str | None = None) -> int:
+        """Count the debates :meth:`list_readable_async` would return across all pages."""
+        async with self.connection() as conn:
+            row = await conn.fetchrow(
+                "SELECT COUNT(*) FROM debates"
+                " WHERE is_public OR org_id IS NULL OR org_id = '' OR org_id = $1",
+                org_id,
+            )
+            return row[0] if row else 0
 
     async def set_public_async(
         self, debate_id: str, is_public: bool, org_id: str | None = None

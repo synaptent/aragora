@@ -61,7 +61,7 @@ class TestSearchDebates:
     def test_search_empty_query(self):
         """Should list recent debates when query is empty."""
         mock_storage = MagicMock()
-        mock_storage.list_recent.return_value = [
+        mock_storage.list_readable.return_value = [
             {"id": "debate-1", "task": "Test 1", "status": "active"},
             {"id": "debate-2", "task": "Test 2", "status": "concluded"},
         ]
@@ -90,7 +90,7 @@ class TestSearchDebates:
         body = json.loads(result.body)
         assert "results" in body
         assert len(body["results"]) == 2
-        mock_storage.list_recent.assert_called_once()
+        mock_storage.list_readable.assert_called_once()
 
     def test_search_with_query(self):
         """Should search debates when query provided."""
@@ -125,7 +125,7 @@ class TestSearchDebates:
         assert body["query"] == "microservices"
         assert body["total"] == 1
         mock_storage.search.assert_called_once_with(
-            query="microservices", limit=10, offset=0, org_id=None
+            query="microservices", limit=10, offset=0, org_id=None, readable_only=True
         )
 
     def test_search_with_pagination(self):
@@ -193,7 +193,7 @@ class TestSearchDebates:
 
         assert result.status_code == 200
         mock_storage.search.assert_called_once_with(
-            query="test", limit=10, offset=0, org_id="org-123"
+            query="test", limit=10, offset=0, org_id="org-123", readable_only=True
         )
 
     def test_search_database_error(self):

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { API_BASE_URL } from '@/config';
+import { withAuthHeaders } from '@/utils/retry';
 
 interface BatchJobStatus {
   batch_id: string;
@@ -92,7 +93,8 @@ export function BatchExplainabilityPanel({ apiBase = API_BASE_URL }: BatchExplai
   const fetchDebates = useCallback(async () => {
     setDebatesLoading(true);
     try {
-      const response = await fetch(`${apiBase}/api/debates?limit=50&status=completed`);
+      const url = `${apiBase}/api/debates?limit=50&status=completed`;
+      const response = await fetch(url, withAuthHeaders(url));
       if (!response.ok) throw new Error('Failed to fetch debates');
       const data = await response.json();
       setDebates(data.debates || []);

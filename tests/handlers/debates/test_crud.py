@@ -162,7 +162,7 @@ class TestListDebates:
 
     def test_list_debates_success(self):
         storage = MagicMock()
-        storage.list_recent.return_value = [
+        storage.list_readable.return_value = [
             {"id": "d1", "task": "Test debate", "status": "active"},
             {"id": "d2", "task": "Another debate", "status": "concluded"},
         ]
@@ -175,7 +175,7 @@ class TestListDebates:
 
     def test_list_debates_empty(self):
         storage = MagicMock()
-        storage.list_recent.return_value = []
+        storage.list_readable.return_value = []
         h = _make_handler(storage=storage)
         result = h._list_debates(limit=10)
         assert _status(result) == 200
@@ -198,7 +198,7 @@ class TestListDebates:
 
     def test_list_debates_normalizes_status(self):
         storage = MagicMock()
-        storage.list_recent.return_value = [
+        storage.list_readable.return_value = [
             {"id": "d1", "task": "Test", "status": "active"},
         ]
         h = _make_handler(storage=storage)
@@ -210,7 +210,7 @@ class TestListDebates:
     def test_list_debates_with_debate_metadata_objects(self):
         storage = MagicMock()
         meta = _MockDebateMetadata(id="d1", task="Task", status="concluded")
-        storage.list_recent.return_value = [meta]
+        storage.list_readable.return_value = [meta]
         h = _make_handler(storage=storage)
         result = h._list_debates(limit=10)
         assert _status(result) == 200
@@ -221,17 +221,17 @@ class TestListDebates:
 
     def test_list_debates_respects_limit(self):
         storage = MagicMock()
-        storage.list_recent.return_value = []
+        storage.list_readable.return_value = []
         h = _make_handler(storage=storage)
         h._list_debates(limit=25)
-        storage.list_recent.assert_called_once_with(limit=25, org_id=None, offset=0)
+        storage.list_readable.assert_called_once_with(limit=25, offset=0)
 
     def test_list_debates_no_org_id_default(self):
         storage = MagicMock()
-        storage.list_recent.return_value = []
+        storage.list_readable.return_value = []
         h = _make_handler(storage=storage)
         h._list_debates(limit=10)
-        storage.list_recent.assert_called_once_with(limit=10, org_id=None, offset=0)
+        storage.list_readable.assert_called_once_with(limit=10, offset=0)
 
 
 # ---------------------------------------------------------------------------
@@ -1656,7 +1656,7 @@ class TestCrudEdgeCases:
             def __getitem__(self, key):
                 return self._data[key]
 
-        storage.list_recent.return_value = [DictLike()]
+        storage.list_readable.return_value = [DictLike()]
         h = _make_handler(storage=storage)
         result = h._list_debates(limit=10)
         assert _status(result) == 200
@@ -1676,7 +1676,7 @@ class TestCrudEdgeCases:
     def test_list_debates_concluded_status_normalized(self):
         """Concluded status is normalized to completed in list."""
         storage = MagicMock()
-        storage.list_recent.return_value = [{"id": "d1", "status": "concluded", "task": "T"}]
+        storage.list_readable.return_value = [{"id": "d1", "status": "concluded", "task": "T"}]
         h = _make_handler(storage=storage)
         result = h._list_debates(limit=10)
         body = _body(result)
@@ -1685,7 +1685,7 @@ class TestCrudEdgeCases:
     def test_list_debates_archived_status_normalized(self):
         """Archived status is normalized to completed in list."""
         storage = MagicMock()
-        storage.list_recent.return_value = [{"id": "d1", "status": "archived", "task": "T"}]
+        storage.list_readable.return_value = [{"id": "d1", "status": "archived", "task": "T"}]
         h = _make_handler(storage=storage)
         result = h._list_debates(limit=10)
         body = _body(result)
@@ -1800,7 +1800,7 @@ class TestCrudEdgeCases:
     def test_list_debates_single_debate(self):
         """List with a single debate returns correct count."""
         storage = MagicMock()
-        storage.list_recent.return_value = [{"id": "d1", "status": "active"}]
+        storage.list_readable.return_value = [{"id": "d1", "status": "active"}]
         h = _make_handler(storage=storage)
         result = h._list_debates(limit=1)
         body = _body(result)

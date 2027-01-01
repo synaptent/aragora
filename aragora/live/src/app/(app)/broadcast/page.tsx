@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { useBackend } from '@/components/BackendSelector';
 import { logger } from '@/utils/logger';
+import { withAuthHeaders } from '@/utils/retry';
 
 interface Episode {
   id: string;
@@ -144,7 +145,8 @@ export default function BroadcastPage() {
 
   const fetchDebates = useCallback(async () => {
     try {
-      const res = await fetch(`${backendUrl}/api/debates?status=completed&limit=100`);
+      const url = `${backendUrl}/api/debates?status=completed&limit=100`;
+      const res = await fetch(url, withAuthHeaders(url));
       if (res.ok) {
         const data = await res.json();
         setDebates(data.debates || []);

@@ -6,6 +6,7 @@ import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { AsciiBannerCompact } from '@/components/AsciiBanner';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { useBackend } from '@/components/BackendSelector';
+import { withAuthHeaders } from '@/utils/retry';
 
 interface ForkNode {
   id: string;
@@ -41,7 +42,8 @@ export default function ForksPage() {
     setLoading(true);
     try {
       // Fetch debates that have forks
-      const res = await fetch(`${backendConfig.api}/api/debates?has_forks=true&limit=50`);
+      const url = `${backendConfig.api}/api/debates?has_forks=true&limit=50`;
+      const res = await fetch(url, withAuthHeaders(url));
       if (!res.ok) {
         if (res.status === 503) {
           setError('Backend not available');

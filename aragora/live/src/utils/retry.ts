@@ -45,7 +45,8 @@ function isInternalApiRequest(url: string): boolean {
   }
 }
 
-function withAuthHeaders(url: string, init?: RequestInit): RequestInit {
+/** Add the signed-in user's token to requests for the Aragora API. */
+export function withAuthHeaders(url: string, init?: RequestInit): RequestInit {
   const token = getAccessToken();
   if (!token || !isInternalApiRequest(url)) {
     return init || {};

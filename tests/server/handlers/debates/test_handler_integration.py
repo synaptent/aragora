@@ -50,6 +50,7 @@ class TestListDebates:
 
         mock_storage = MagicMock()
         mock_storage.list_recent = MagicMock(return_value=[mock_debate_1, mock_debate_2])
+        mock_storage.list_readable = MagicMock(return_value=[mock_debate_1, mock_debate_2])
         return DebatesHandler(server_context={"storage": mock_storage})
 
     def test_list_debates_returns_debates(self, handler_with_storage):
@@ -64,8 +65,8 @@ class TestListDebates:
         handler_with_storage._list_debates(limit=5)
 
         storage = handler_with_storage.get_storage()
-        storage.list_recent.assert_called_once()
-        call_kwargs = storage.list_recent.call_args[1]
+        storage.list_readable.assert_called_once()
+        call_kwargs = storage.list_readable.call_args[1]
         assert call_kwargs["limit"] == 5
 
     def test_list_debates_with_org_id(self, handler_with_storage):

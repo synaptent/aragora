@@ -6,6 +6,7 @@ import { useBackend } from '@/components/BackendSelector';
 import { useCommandPaletteStore } from '@/store/commandPaletteStore';
 import type { SearchResult, SearchCategory, QuickAction } from '@/components/command-palette/types';
 import { QUICK_ACTIONS } from '@/components/command-palette/types';
+import { withAuthHeaders } from '@/utils/retry';
 
 // ---------------------------------------------------------------------------
 // Complete navigation page index for client-side search
@@ -292,10 +293,8 @@ export function useCommandPaletteSearch(): UseCommandPaletteSearchResult {
   const searchDebates = useCallback(
     async (q: string, signal: AbortSignal): Promise<SearchResult[]> => {
       try {
-        const response = await fetch(
-          `${config.api}/api/debates?limit=5&q=${encodeURIComponent(q)}`,
-          { signal }
-        );
+        const url = `${config.api}/api/debates?limit=5&q=${encodeURIComponent(q)}`;
+        const response = await fetch(url, withAuthHeaders(url, { signal }));
         if (!response.ok) return [];
         const data = await response.json();
         return (data.debates || []).map((d: { id: string; task?: string; question?: string; consensus?: string }) => ({
