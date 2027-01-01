@@ -415,10 +415,12 @@ def safe_add_column(
         default: Optional default value (numeric, quoted string, or SQL function)
 
     Returns:
-        True if column was added, False if it already existed
+        True if column was added, False if it already existed (including when
+        another connection added it between the existence check and the ALTER)
 
     Raises:
         ValueError: If any parameter fails validation
+        sqlite3.OperationalError: If the ALTER fails for any other reason
     """
     # Validate all parameters to prevent SQL injection
     if not _validate_sql_identifier(table):
@@ -442,7 +444,15 @@ def safe_add_column(
     if default is not None:
         sql += f" DEFAULT {default}"
 
-    conn.execute(sql)
+    try:
+        conn.execute(sql)
+    except sqlite3.OperationalError as exc:
+        # The PRAGMA probe and the ALTER are not atomic, so a concurrent migration
+        # on another connection can add the column in between.
+        if "duplicate column name" not in str(exc).lower():
+            raise
+        logger.debug("Column %s was already added to %s by another connection", column, table)
+        return False
     conn.commit()
     logger.debug("Added column %s to %s", column, table)
     return True
