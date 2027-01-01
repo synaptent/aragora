@@ -24,6 +24,7 @@ from aragora.debate.hierarchy import HierarchyConfig
 from aragora.debate.knowledge_manager import ArenaKnowledgeManager
 from aragora.debate.lifecycle_manager import LifecycleManager
 from aragora.debate.state_cache import DebateStateCache
+from aragora.debate.workflow_backends import WorkflowBackendNotRegisteredError, workflow_backend
 from aragora.logging_config import get_logger as get_structured_logger
 from aragora.utils.cache_registry import register_lru_cache
 
@@ -136,11 +137,9 @@ def init_post_debate_workflow(
     """
     if enable_post_debate_workflow and post_debate_workflow is None:
         try:
-            from aragora.workflow.patterns.post_debate import get_default_post_debate_workflow
-
-            post_debate_workflow = get_default_post_debate_workflow()
+            post_debate_workflow = workflow_backend().default_post_debate_workflow()
             logger.debug("[arena] Auto-created default post-debate workflow")
-        except ImportError:
+        except (ImportError, WorkflowBackendNotRegisteredError):
             logger.warning("[arena] Post-debate workflow enabled but pattern not available")
 
     arena.post_debate_workflow = post_debate_workflow
@@ -352,7 +351,7 @@ def init_cost_tracking(arena: Arena) -> None:
                 from aragora.billing.cost_tracker import Budget
 
                 tracker.set_budget(Budget(per_debate_limit_usd=_Decimal(str(budget_limit))))
-                logger.info(f"[cost_tracking] Budget limit set: ${budget_limit:.2f}")
+                logger.info("[cost_tracking] Budget limit set: $%.2f", budget_limit)
             except (AttributeError, TypeError, ImportError):
                 pass  # Budget/set_budget may not exist yet
 
@@ -627,8 +626,9 @@ async def translate_conclusions(
                 if translation_result.confidence > 0.5:
                     result.translations[target_code] = translation_result.translated_text
                     logger.debug(
-                        f"Translated conclusion to {target_lang.name_english} "
-                        f"(confidence: {translation_result.confidence:.2f})"
+                        "Translated conclusion to %s (confidence: %.2f)",
+                        target_lang.name_english,
+                        translation_result.confidence,
                     )
             except (ConnectionError, OSError, ValueError, TypeError) as e:
                 logger.warning("Translation to %s failed: %s", target_code, e)

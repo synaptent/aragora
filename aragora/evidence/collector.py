@@ -35,8 +35,12 @@ from typing import (
 from collections.abc import Callable
 from urllib.parse import urlparse
 
+from aragora.reasoning.provenance import ProvenanceManager
+from aragora.runtime.connector_factory import ConnectorFactoryNotRegisteredError, create_connector
+
 if TYPE_CHECKING:
     from aragora.knowledge.mound.adapters.evidence_adapter import EvidenceAdapter
+    from aragora.connectors.base import Connector
     from aragora.connectors.documents.parser import ParsedDocument
 
 logger = logging.getLogger(__name__)
@@ -81,9 +85,6 @@ DEFAULT_ALLOWED_DOMAINS: frozenset[str] = frozenset(
         "azure.microsoft.com",
     }
 )
-
-from aragora.connectors.base import Connector
-from aragora.reasoning.provenance import ProvenanceManager
 
 
 @dataclass
@@ -372,10 +373,8 @@ class EvidenceCollector:
         """Get or create the document connector (lazy initialization)."""
         if self._document_connector is None:
             try:
-                from aragora.connectors.documents import DocumentConnector
-
-                self._document_connector = DocumentConnector()
-            except ImportError:
+                self._document_connector = create_connector("documents")
+            except (ImportError, ConnectorFactoryNotRegisteredError):
                 logger.debug("DocumentConnector not available - document parsing disabled")
                 return None
         return self._document_connector
@@ -733,7 +732,8 @@ class EvidenceCollector:
                 return False
 
             # Block localhost variants
-            if hostname in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):  # noqa: S104 - SSRF blocklist, not a bind address
+            # SSRF blocklist, not a bind address
+            if hostname in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
                 logger.debug("SSRF: Blocked localhost: %s", hostname)
                 return False
 
@@ -802,7 +802,7 @@ class EvidenceCollector:
     async def collect_evidence(
         self,
         task: str,
-        enabled_connectors: list[str] = None,
+        enabled_connectors: list[str] | None = None,
         fetch_urls: bool | None = None,
         document_files: list[str | Path] | None = None,
     ) -> EvidencePack:
@@ -1362,7 +1362,7 @@ class EvidenceCollector:
     async def collect_for_claims(
         self,
         claims: list[str],
-        enabled_connectors: list[str] = None,
+        enabled_connectors: list[str] | None = None,
         max_per_claim: int = 2,
     ) -> EvidencePack:
         """Collect evidence specifically for a list of claims.

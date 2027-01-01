@@ -17,6 +17,7 @@ import logging
 from typing import Any, TYPE_CHECKING
 
 from aragora.debate.context_budgeter import ContextBudgeter, ContextSection
+from aragora.debate.mode_prompts import ModePromptProviderNotRegisteredError, mode_system_prompt
 from .prompt_assemblers import PromptAssemblyMixin
 from .prompt_context_providers import PromptContextMixin
 
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
     from aragora.agents.calibration import CalibrationTracker
     from aragora.agents.personas import PersonaManager
     from aragora.core import Agent, Environment
-    from aragora.debate.protocol import DebateProtocol
+    from aragora.protocols.debate import DebateProtocol
     from aragora.debate.roles import RoleAssignment, RoleRotator
     from aragora.evidence.collector import EvidencePack
     from aragora.insights.flip_detector import FlipDetector
@@ -42,8 +43,12 @@ AbstractionLevel: Any
 RLMContextAdapter: Any
 
 try:
-    from aragora.rlm import AbstractionLevel, RLMContextAdapter, HAS_OFFICIAL_RLM
+    from aragora.rlm import AbstractionLevel as _AbstractionLevel
+    from aragora.rlm import RLMContextAdapter as _RLMContextAdapter
+    from aragora.rlm import HAS_OFFICIAL_RLM
 
+    AbstractionLevel = _AbstractionLevel
+    RLMContextAdapter = _RLMContextAdapter
     HAS_RLM = True
 except ImportError:
     HAS_RLM = False
@@ -441,14 +446,11 @@ class PromptBuilder(PromptContextMixin, PromptAssemblyMixin):
         if not self._active_mode_name:
             return ""
         try:
-            from aragora.modes.base import ModeRegistry
-
-            mode = ModeRegistry.get(self._active_mode_name)
-            if mode is not None:
-                return mode.get_system_prompt()
-        except ImportError:
+            prompt = mode_system_prompt(self._active_mode_name)
+        except ModePromptProviderNotRegisteredError:
             logger.debug("Modes module not available for phase prompts")
-        return ""
+            return ""
+        return prompt if prompt is not None else ""
 
     def set_memory_fabric(self, fabric: Any) -> None:
         """Set the MemoryFabric for unified cross-system context retrieval."""

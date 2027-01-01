@@ -4,7 +4,7 @@ A queued execution records the org and user that scheduled it, and the plan it
 runs must belong to that org. Before a queued execution runs (possibly much
 later, in a background task), the plan is reloaded and the execution is refused
 when the plan's org no longer equals the execution's org or when the scheduling
-user is no longer a member of that org. A refused execution is marked
+user is no longer an active member of that org. A refused execution is marked
 ``failed`` with the reason and the executor is never invoked.
 
 Executions and plans created without any org (internal callers that have no
@@ -14,6 +14,7 @@ authenticated user) keep running as before: there is no owner to compare.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from typing import Any, NoReturn, TypedDict
 
 logger = logging.getLogger(__name__)
@@ -102,6 +103,12 @@ def claim_plan_for_scheduler(
             raise ExecutionNotAuthorizedError(
                 EXECUTION_ORG_MISMATCH, "Plan has no known owning organization"
             )
+    else:
+        plan_org = _clean(getattr(plan, "org_id", None))
+        if plan_org is not None and plan_org != org_id:
+            raise ExecutionNotAuthorizedError(
+                EXECUTION_ORG_MISMATCH, "Plan belongs to a different organization"
+            )
     if org_id is not None and _clean(getattr(plan, "org_id", None)) is None:
         if stored_plan is None or getattr(stored_plan, "ownership_source", None) is None:
             plan.org_id = org_id
@@ -147,7 +154,7 @@ def ensure_execution_still_authorized(
     from aragora.tenancy.membership import MembershipLookupError, user_org_ids
 
     try:
-        orgs = user_org_ids(scheduler, user_store)
+        orgs = user_org_ids(scheduler, user_store, require_active=True)
     except MembershipLookupError as exc:
         logger.warning(
             "Refusing execution %s: membership of its scheduler could not be checked (%s)",
@@ -165,7 +172,7 @@ def ensure_execution_still_authorized(
             store,
             record,
             EXECUTION_SCHEDULER_NOT_MEMBER,
-            "The user who scheduled this execution is no longer a member of the organization",
+            "The scheduling user is no longer an active member of the organization",
         )
 
 
@@ -179,7 +186,7 @@ def _refuse(store: Any, record: dict[str, Any] | None, code: str, message: str) 
                 status="failed",
                 error={"code": code, "message": message},
             )
-        except Exception as exc:  # noqa: BLE001 - the refusal itself must still stand
+        except (sqlite3.Error, OSError, ValueError) as exc:  # the refusal itself must still stand
             logger.warning("Failed to record refusal for execution %s: %s", execution_id, exc)
         run_id = str((record.get("metadata") or {}).get("backbone_run_id") or "")
         if run_id:
@@ -193,7 +200,8 @@ def _refuse(store: Any, record: dict[str, Any] | None, code: str, message: str) 
                     run_status="execution_failed",
                     details={"code": code},
                 )
-            except Exception as exc:  # noqa: BLE001 - best-effort ledger update
+            except (ImportError, sqlite3.Error, OSError, ValueError, TypeError) as exc:
+                # best-effort ledger update; TypeError/ValueError come from a malformed stored run
                 logger.debug("Failed to record refusal on backbone run %s: %s", run_id, exc)
     raise ExecutionNotAuthorizedError(code, message)
 

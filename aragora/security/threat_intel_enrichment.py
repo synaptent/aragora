@@ -39,7 +39,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from aragora.services.threat_intelligence import ThreatIntelligenceService
+    from aragora.security.threat_intelligence import ThreatIntelligenceService
     from aragora.analysis.codebase.cve_client import CVEClient
 
 logger = logging.getLogger(__name__)
@@ -240,7 +240,7 @@ class ThreatIntelEnrichment:
     def _create_threat_intel_client(self) -> ThreatIntelligenceService | None:
         """Create a ThreatIntelligenceService if dependencies available."""
         try:
-            from aragora.services.threat_intelligence import ThreatIntelligenceService
+            from aragora.security.threat_intelligence import ThreatIntelligenceService
 
             client = ThreatIntelligenceService()
             logger.debug("[threat_intel] Created ThreatIntelligenceService")
@@ -253,14 +253,14 @@ class ThreatIntelEnrichment:
             return None
 
     def _create_cve_client(self) -> CVEClient | None:
-        """Create a CVEClient if dependencies available."""
-        try:
-            from aragora.analysis.codebase.cve_client import CVEClient
+        """Create a CVEClient through the registered factory if one is available."""
+        from aragora.security.cve_clients import CVEClientNotRegisteredError, create_cve_client
 
-            client = CVEClient()
+        try:
+            client = create_cve_client()
             logger.debug("[threat_intel] Created CVEClient")
             return client
-        except ImportError:
+        except (ImportError, CVEClientNotRegisteredError):
             logger.debug("[threat_intel] CVEClient not available")
             return None
         except (ValueError, TypeError, OSError) as e:
