@@ -16,6 +16,7 @@ import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from websockets.protocol import State
 
 from aragora.client.websocket import (
     MAX_EVENT_QUEUE_SIZE,
@@ -392,7 +393,7 @@ class TestDebateStream:
         """disconnect() should set _is_closing and clear ws."""
         stream = DebateStream("ws://localhost", "d-1")
         mock_ws = AsyncMock()
-        mock_ws.open = True
+        mock_ws.state = State.OPEN
         stream._ws = mock_ws
 
         await stream.disconnect()
@@ -440,7 +441,7 @@ class TestDebateStream:
             "ws://localhost", "d-1", options=WebSocketOptions(heartbeat_interval=0.01)
         )
         mock_ws = MagicMock()
-        mock_ws.open = True
+        mock_ws.state = State.OPEN
         stream._ws = mock_ws
 
         event = await stream.__anext__()
