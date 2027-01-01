@@ -84,8 +84,8 @@ def _schema_hidden_operations(app: Any) -> set[tuple[str, str]]:
         if getattr(route, "include_in_schema", True) is not False:
             continue
 
-        path = route.path
-        methods = route.methods
+        path = getattr(route, "path", None)
+        methods = getattr(route, "methods", None)
         if not isinstance(path, str) or not methods:
             continue
         if isinstance(methods, str):
