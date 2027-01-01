@@ -13,6 +13,7 @@ Tests cover:
 - API request handling (_request with auth, circuit breaker, errors)
 - Employee listing and data transformation
 - Payroll listing, detail retrieval, and parsing
+- Paging through employees, payrolls and employee compensations
 - Journal entry generation from payroll data
 - Account mapping customization
 - Error handling (rate limit, server error, timeout, network)
@@ -27,6 +28,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -1239,6 +1241,237 @@ class TestPayrollOperations:
         item = payroll.payroll_items[0]
         expected_gross = Decimal("80") * Decimal("25") + Decimal("10") * Decimal("37.5")
         assert item.gross_pay == expected_gross
+
+
+# =============================================================================
+# Paging Tests
+# =============================================================================
+
+
+class _FakeGustoAPI:
+    """Serves one collection in pages through ``aiohttp.ClientSession``."""
+
+    def __init__(
+        self,
+        records,
+        *,
+        envelope=None,
+        max_page_size=100,
+        send_headers=True,
+        ignores_paging=False,
+        fail_page=None,
+        headers=None,
+    ):
+        self.records = records
+        self.envelope = envelope
+        self.max_page_size = max_page_size
+        self.send_headers = send_headers
+        self.ignores_paging = ignores_paging
+        self.fail_page = fail_page
+        self.headers = headers or {}
+        self.queries = []
+
+    def _respond(self, url):
+        query = {name: values[0] for name, values in parse_qs(urlsplit(url).query).items()}
+        self.queries.append(query)
+        page = int(query.get("page", 1))
+        size = min(int(query.get("per", 25)), self.max_page_size)
+
+        response = MagicMock(status=200, headers={})
+        if page == self.fail_page:
+            response.status = 500
+            response.json = AsyncMock(return_value={"error": "Internal server error"})
+            return response
+
+        batch = self.records
+        if not self.ignores_paging:
+            batch = self.records[(page - 1) * size : page * size]
+        if self.send_headers:
+            response.headers = {
+                "X-Page": str(page),
+                "X-Total-Count": str(len(self.records)),
+                "X-Total-Pages": str(-(-len(self.records) // size)),
+                "X-Per-Page": str(size),
+                **self.headers,
+            }
+        body = batch
+        if self.envelope is not None:
+            body = {**self.envelope, "employee_compensations": batch}
+        response.json = AsyncMock(return_value=body)
+        return response
+
+    def patch(self):
+        @asynccontextmanager
+        async def request(method, url, **kwargs):
+            yield self._respond(url)
+
+        @asynccontextmanager
+        async def client_session(*args, **kwargs):
+            yield MagicMock(request=request)
+
+        return patch("aiohttp.ClientSession", client_session)
+
+
+def _api_employees(count):
+    return [{"id": n, "first_name": f"E{n}", "terminated": False} for n in range(count)]
+
+
+def _api_payrolls(count):
+    return [
+        {
+            "id": n,
+            "processed": True,
+            "pay_period": {"start_date": "2024-01-01", "end_date": "2024-01-14"},
+            "check_date": "2024-01-19",
+        }
+        for n in range(count)
+    ]
+
+
+def _api_compensations(count):
+    return [
+        {
+            "employee": {"id": n, "first_name": "E", "last_name": str(n)},
+            "fixed_compensations": [{"amount": "1000.00"}],
+            "taxes": [
+                {"name": "Federal Income Tax", "amount": "100.00", "employer": False},
+                {"name": "Social Security", "amount": "62.00", "employer": False},
+                {"name": "Social Security", "amount": "62.00", "employer": True},
+            ],
+            "benefits": [
+                {
+                    "name": "Health Insurance",
+                    "employee_deduction": "38.00",
+                    "company_contribution": "50.00",
+                }
+            ],
+        }
+        for n in range(count)
+    ]
+
+
+def _payroll_envelope(count):
+    return {
+        "id": 1,
+        "processed": True,
+        "pay_period": {"start_date": "2024-01-01", "end_date": "2024-01-14"},
+        "check_date": "2024-01-19",
+        "totals": {"gross_pay": str(1000 * count), "net_pay": str(800 * count)},
+    }
+
+
+class TestPaging:
+    """Results that span several pages must be complete or raise."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("send_headers", [True, False])
+    @pytest.mark.parametrize("max_page_size", [25, 100])
+    @pytest.mark.parametrize("count", [0, 1, 25, 26, 100, 101, 250])
+    async def test_get_payroll_returns_every_employee(
+        self, authenticated_connector, count, max_page_size, send_headers
+    ):
+        api = _FakeGustoAPI(
+            _api_compensations(count),
+            envelope=_payroll_envelope(count),
+            max_page_size=max_page_size,
+            send_headers=send_headers,
+        )
+        with api.patch():
+            payroll = await authenticated_connector.get_payroll("1")
+
+        assert [item.employee_id for item in payroll.payroll_items] == [
+            str(n) for n in range(count)
+        ]
+
+    @pytest.mark.asyncio
+    async def test_journal_entry_includes_employees_from_every_page(self, authenticated_connector):
+        count = 130
+        api = _FakeGustoAPI(_api_compensations(count), envelope=_payroll_envelope(count))
+        with api.patch():
+            payroll = await authenticated_connector.get_payroll("1")
+        entry = authenticated_connector.generate_journal_entry(payroll)
+
+        amounts = {line["description"]: line["debit"] or line["credit"] for line in entry.lines}
+        assert amounts == {
+            "Gross wages": 130_000,
+            "Employer payroll taxes": 8_060,
+            "Employer benefits": 6_500,
+            "Net pay - direct deposit": 104_000,
+            "Federal tax withholding": 13_000,
+            "FICA withholding": 8_060,
+            "Health insurance deductions": 4_940,
+            "Employer payroll taxes payable": 8_060,
+            "Employer benefits payable": 6_500,
+        }
+        assert entry.is_balanced
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("send_headers", [True, False])
+    async def test_list_employees_returns_every_page(self, authenticated_connector, send_headers):
+        api = _FakeGustoAPI(_api_employees(130), max_page_size=25, send_headers=send_headers)
+        with api.patch():
+            employees = await authenticated_connector.list_employees()
+
+        assert [employee.id for employee in employees] == [str(n) for n in range(130)]
+
+    @pytest.mark.asyncio
+    async def test_list_payrolls_keeps_filters_on_every_page(self, authenticated_connector):
+        api = _FakeGustoAPI(_api_payrolls(130))
+        with api.patch():
+            payrolls = await authenticated_connector.list_payrolls(start_date=date(2024, 1, 1))
+
+        assert [payroll.id for payroll in payrolls] == [str(n) for n in range(130)]
+        assert api.queries == [
+            {"start_date": "2024-01-01", "processed": "true", "page": page, "per": "100"}
+            for page in ("1", "2")
+        ]
+
+    @pytest.mark.asyncio
+    async def test_endpoint_that_ignores_paging_is_not_duplicated(self, authenticated_connector):
+        api = _FakeGustoAPI(_api_payrolls(130), send_headers=False, ignores_paging=True)
+        with api.patch():
+            payrolls = await authenticated_connector.list_payrolls()
+
+        assert len(payrolls) == 130
+
+    @pytest.mark.asyncio
+    async def test_later_page_failure_raises(self, authenticated_connector):
+        api = _FakeGustoAPI(_api_compensations(130), envelope=_payroll_envelope(130), fail_page=2)
+        with api.patch(), pytest.raises(ConnectorAPIError, match="server error"):
+            await authenticated_connector.get_payroll("1")
+
+        assert len(api.queries) == 2
+
+    @pytest.mark.asyncio
+    async def test_uncalculated_payroll_has_no_items(self, authenticated_connector):
+        authenticated_connector._request = AsyncMock(return_value=_payroll_envelope(0))
+
+        payroll = await authenticated_connector.get_payroll("1")
+
+        assert payroll.payroll_items == []
+        authenticated_connector._request.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_later_page_without_records_raises(self, authenticated_connector):
+        envelope = _payroll_envelope(130)
+        first_page = {**envelope, "employee_compensations": _api_compensations(100)}
+        authenticated_connector._request = AsyncMock(side_effect=[first_page, envelope])
+
+        with pytest.raises(ConnectorAPIError, match="no records for page 2"):
+            await authenticated_connector.get_payroll("1")
+
+    @pytest.mark.asyncio
+    async def test_missing_records_raise(self, authenticated_connector):
+        api = _FakeGustoAPI(_api_employees(130), headers={"X-Total-Count": "131"})
+        with api.patch(), pytest.raises(ConnectorAPIError, match="131 records but returned 130"):
+            await authenticated_connector.list_employees()
+
+    @pytest.mark.asyncio
+    async def test_overlapping_pages_raise(self, authenticated_connector):
+        employees = _api_employees(130)
+        api = _FakeGustoAPI(employees[:100] + employees[99:])
+        with api.patch(), pytest.raises(ConnectorAPIError, match="more than one page"):
+            await authenticated_connector.list_employees()
 
 
 # =============================================================================
