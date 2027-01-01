@@ -307,6 +307,7 @@ def api_payroll_detail():
             "owners_draw": "0.00",
             "imputed_pay": "0.00",
             "other_deductions": "0.00",
+            "employee_cash_tips": "0.00",
         },
         "company_taxes": [_tax("Company Payroll Tax", "10.00", employer=True)],
         "employee_compensations": [
@@ -1673,10 +1674,11 @@ class TestJournalEntryGeneration:
             ("reimbursement", "reimbursements"),
             ("owners_draw", "owner's draw"),
             ("imputed_pay", "imputed pay"),
-            ("garnishment", "garnishments, tips or other deductions"),
-            ("local_tax", "local or unrecognized employee taxes"),
-            ("unlisted_benefit", "garnishments, tips or other deductions"),
-            ("hidden_benefits", "employer benefits that do not add up"),
+            ("garnishment", "it has garnishments or other employee deductions"),
+            ("cash_tips", "it has cash tips"),
+            ("local_tax", "it has New York City Resident Tax"),
+            ("unlisted_benefit", "it has Kaiser Permanente"),
+            ("hidden_benefits", "it has deductions that Gusto did not identify"),
             ("missing_company_tax", "employer taxes that do not add up"),
             ("company_level_employee_tax", "employee taxes that do not add up"),
             ("missing_employee", "net pay amounts that do not add up"),
@@ -1704,13 +1706,16 @@ class TestJournalEntryGeneration:
         elif change == "garnishment":
             totals.update(net_pay="4952.02", other_deductions="100.00")
             alice["net_pay"] = "3553.25"
+        elif change == "cash_tips":
+            totals.update(gross_pay="7400.00", employee_cash_tips="50.00")
+            alice["gross_pay"] = "5550.00"
         elif change == "local_tax":
             totals.update(net_pay="5032.02", employee_taxes="1810.48")
             alice["taxes"].append(_tax("New York City Resident Tax", "20.00"))
             alice["net_pay"] = "3633.25"
         elif change == "unlisted_benefit":
             totals.update(net_pay="5022.02", employee_benefits_deductions="537.50")
-            alice["benefits"].append(_benefit("Health Savings Account", "30.00", "0.00"))
+            alice["benefits"].append(_benefit("Kaiser Permanente", "30.00", "0.00"))
             alice["net_pay"] = "3623.25"
         elif change == "hidden_benefits":
             del alice["benefits"], bob["benefits"]
@@ -1726,8 +1731,10 @@ class TestJournalEntryGeneration:
         with pytest.raises(ValueError, match="payroll payroll-1") as error:
             authenticated_connector.generate_journal_entry(payroll)
 
-        assert reason in str(error.value)
-        assert "Alice" not in str(error.value)
+        message = str(error.value)
+        assert reason in message
+        assert "Alice" not in message and "Smith" not in message
+        assert ".00" not in message
 
     def test_generate_journal_entry_rejects_negative_amounts(self, gusto_connector):
         payroll = get_mock_payroll_run()

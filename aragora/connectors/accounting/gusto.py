@@ -137,6 +137,7 @@ class PayrollItem(ConnectorDataclass):
         "employer_suta",
         "employer_401k_match",
         "employer_health",
+        "unrecognized",
     }
 
     employee_id: str
@@ -167,6 +168,9 @@ class PayrollItem(ConnectorDataclass):
     employer_suta: Decimal = Decimal("0")
     employer_401k_match: Decimal = Decimal("0")
     employer_health: Decimal = Decimal("0")
+
+    # Parts of local_tax and other_deductions, by the name Gusto gives the tax or benefit
+    unrecognized: dict[str, Decimal] = field(default_factory=dict)
 
     @property
     def net_pay(self) -> Decimal:
@@ -213,6 +217,8 @@ class PayrollRun(ConnectorDataclass):
         "total_reimbursements",
         "total_owners_draw",
         "total_imputed_pay",
+        "total_cash_tips",
+        "total_garnishments",
         "total_employer_benefits",
         "company_taxes",
         "payroll_items",
@@ -235,6 +241,8 @@ class PayrollRun(ConnectorDataclass):
     total_reimbursements: Decimal = Decimal("0")
     total_owners_draw: Decimal = Decimal("0")
     total_imputed_pay: Decimal = Decimal("0")
+    total_cash_tips: Decimal = Decimal("0")
+    total_garnishments: Decimal = Decimal("0")
     total_employer_benefits: Decimal = Decimal("0")
 
     # Part of total_employer_taxes that Gusto does not attribute to an employee
@@ -808,6 +816,8 @@ class GustoConnector:
             total_reimbursements=_decimal(totals.get("reimbursements")),
             total_owners_draw=_decimal(totals.get("owners_draw")),
             total_imputed_pay=_decimal(totals.get("imputed_pay")),
+            total_cash_tips=_decimal(totals.get("employee_cash_tips")),
+            total_garnishments=_decimal(totals.get("other_deductions")),
             total_employer_benefits=_decimal(totals.get("benefits")),
             company_taxes=sum(
                 (
@@ -852,9 +862,17 @@ class GustoConnector:
             gross_pay=_decimal(record.get("gross_pay")),
         )
 
+        def add_unrecognized(name: str, amount: Decimal) -> None:
+            if amount:
+                item.unrecognized[name] = item.unrecognized.get(name, Decimal("0")) + amount
+
         for tax in record.get("taxes") or []:
-            tax_field = cls._tax_field(tax.get("name") or "", bool(tax.get("employer")))
-            setattr(item, tax_field, getattr(item, tax_field) + _decimal(tax.get("amount")))
+            tax_name = tax.get("name") or "unnamed tax"
+            tax_field = cls._tax_field(tax_name, bool(tax.get("employer")))
+            amount = _decimal(tax.get("amount"))
+            setattr(item, tax_field, getattr(item, tax_field) + amount)
+            if tax_field == "local_tax":
+                add_unrecognized(tax_name, amount)
 
         for benefit in record.get("benefits") or []:
             name = re.sub(r"[()]", "", benefit.get("name") or "").lower()
@@ -870,6 +888,8 @@ class GustoConnector:
                 is_account = re.search(r"\b(hsa|fsa|savings|spending)\b", name)
                 if re.search(r"\b(health|medical|dental|vision)\b", name) and not is_account:
                     item.health_insurance += deduction
+                else:
+                    add_unrecognized(benefit.get("name") or "unnamed benefit", deduction)
 
         if record.get("net_pay") is not None:
             # Gusto's net pay also excludes garnishments, cash tips and any benefit
@@ -947,6 +967,7 @@ class GustoConnector:
         total_other_deductions = Decimal("0")
         total_item_reimbursements = Decimal("0")
         total_net = Decimal("0")
+        unrecognized: dict[str, Decimal] = {}
         total_employer_taxes = payroll.company_taxes
         total_employer_benefits = Decimal("0")
 
@@ -962,6 +983,8 @@ class GustoConnector:
             total_other_deductions += item.other_deductions
             total_item_reimbursements += item.reimbursements
             total_net += item.net_pay
+            for name, amount in item.unrecognized.items():
+                unrecognized[name] = unrecognized.get(name, Decimal("0")) + amount
 
             total_employer_taxes += (
                 item.employer_ss + item.employer_medicare + item.employer_futa + item.employer_suta
@@ -971,14 +994,23 @@ class GustoConnector:
         total_fica = total_ss + total_medicare
         total_employee_taxes = total_federal + total_state + total_local + total_fica
 
+        unidentified_deductions = (
+            total_local
+            + total_other_deductions
+            - sum(unrecognized.values())
+            - payroll.total_cash_tips
+            - payroll.total_garnishments
+        )
         unsupported = [
             label
             for label, amount in (
                 ("reimbursements", payroll.total_reimbursements or total_item_reimbursements),
                 ("owner's draw", payroll.total_owners_draw),
                 ("imputed pay", payroll.total_imputed_pay),
-                ("local or unrecognized employee taxes", total_local),
-                ("garnishments, tips or other deductions", total_other_deductions),
+                ("cash tips", payroll.total_cash_tips),
+                ("garnishments or other employee deductions", payroll.total_garnishments),
+                *unrecognized.items(),
+                ("deductions that Gusto did not identify", unidentified_deductions),
             )
             if amount
         ]
