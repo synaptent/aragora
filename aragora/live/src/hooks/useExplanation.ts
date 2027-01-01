@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { API_BASE_URL } from '@/config';
 import { logger } from '@/utils/logger';
+import { withAuthHeaders } from '@/utils/retry';
 
 // ---------------------------------------------------------------------------
 // Types mirroring the Decision.to_dict() shape from
@@ -119,9 +120,8 @@ export function useExplanation(debateId: string) {
     setState((s) => ({ ...s, loading: true, error: null }));
 
     try {
-      const response = await fetch(
-        `${API_BASE_URL}/api/v1/debates/${encodeURIComponent(debateId)}/explanation`
-      );
+      const url = `${API_BASE_URL}/api/v1/debates/${encodeURIComponent(debateId)}/explanation`;
+      const response = await fetch(url, withAuthHeaders(url));
 
       if (response.status === 404) {
         setState({ explanation: null, loading: false, error: 'Explanation not found' });
