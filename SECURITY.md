@@ -269,7 +269,7 @@ All security-relevant events are logged:
 ### Known Secure Versions
 ```toml
 # pyproject.toml - security-aware versions
-aiohttp>=3.13.3        # CVE fixes
+aiohttp>=3.14.4        # CVE fixes
 jinja2>=3.1.6          # CVE-2024-56326 fix
 urllib3>=2.6.3         # CVE fixes
 bcrypt>=4.0            # Secure password hashing

@@ -62,8 +62,8 @@ Dockerfiles boot from).
 |---|---:|---|---|---|
 | `pydantic` | 33 | config, core, server, cli | yes (`>=2.13.4,<3.0`) | floor ✓ |
 | `PyYAML` (`yaml`) | 49 | config, hooks, templates | yes (`>=6.0.3,<7.0`) | floor ✓ |
-| `aiohttp` | 98 | server handlers, agents, connectors | yes (`>=3.14.1,<4.0`, #8554) | floor ✓ |
-| `websockets` | 7 | `aragora/server/stream/*` | yes (`>=13.0,<15.1`, #8554) | floor ✓ |
+| `aiohttp` | 98 | server handlers, agents, connectors | yes (`>=3.14.4,<4.0`, #8554) | floor ✓ |
+| `websockets` | 7 | `aragora/server/stream/*` | yes (`>=13.0,<18.0`, #8554) | floor ✓ |
 | `pydantic-settings` | 1 | config | yes (`>=2.14.2,<3.0`) | floor ✓ + CVE floor |
 | `click` / `typer` / `httpx` / `python-dateutil` | n/a | cli entry surface | yes | CLI floor ✓ |
 
@@ -72,7 +72,7 @@ essentials (click, typer, httpx, python-dateutil) and `pydantic-settings`.
 
 ### Finding (coordination, not fixed here)
 
-`#8554` folded `aiohttp` (`>=3.14.1,<4.0`) and `websockets` (`>=13.0,<15.1`) into
+`#8554` folded `aiohttp` (now `>=3.14.4,<4.0`) and `websockets` (now `>=13.0,<18.0`) into
 the base `[project.dependencies]` floor, so the four audited deps (aiohttp +
 websockets + pyyaml + pydantic) now satisfy the VAL-P3-003 expectation that they
 appear in the declared dependencies. A wider gap remains: the declared base floor

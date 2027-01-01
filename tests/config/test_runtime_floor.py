@@ -28,7 +28,7 @@ _PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 
 # name -> declared base lower bound, mirroring pyproject [project.dependencies].
 _BASE_FLOORS: dict[str, tuple[int, ...]] = {
-    "aiohttp": (3, 14, 1),
+    "aiohttp": (3, 14, 4),
     "websockets": (13, 0),
     "pyyaml": (6, 0, 3),
     "pydantic": (2, 13, 4),

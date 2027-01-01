@@ -15,8 +15,8 @@ readonly LEGACY_CONTROL_PLANE_MARKER_PATH="aragora/server"
 # two files disagree creates noise and confusion. If pyproject.toml raises
 # any floor, mirror it here.
 LEGACY_CONTROL_PLANE_BASE_DEPS=(
-  "aiohttp>=3.14.1,<4.0"             # aligned to pyproject base/[blockchain]/[all]
-  "websockets>=13.0,<15.1"
+  "aiohttp>=3.14.4,<4.0"             # aligned to pyproject base/[blockchain]/[all]
+  "websockets>=13.0,<18.0"           # aligned to pyproject base
   "pyyaml>=6.0.3,<7.0"
   "pydantic>=2.13.2,<3.0"            # aligned to pyproject [test]
   "pydantic-settings>=2.14.2,<3.0"   # security floor: GHSA-4xgf-cpjx-pc3j
