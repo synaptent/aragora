@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -44,8 +45,17 @@ from aragora.server.handlers.decisions.explainability_store import (
     BatchJob as StoreBatchJob,
     get_batch_job_store,
 )
+from aragora.tenancy.record_scope import record_not_found, record_visible, require_org_scope
 
 logger = logging.getLogger(__name__)
+
+# Per-debate endpoints under /api/v1/debates/{id}/
+_DEBATE_ENDPOINTS = frozenset(
+    {"explanation", "evidence", "votes/pivots", "counterfactuals", "explainability/export"}
+)
+
+# Batch job option the server sets to the creating caller's org (None without one).
+_OWNER_ORG_OPTION = "_owner_org_id"
 
 # LRU TTL Cache for Decision objects with bounded size and proper eviction
 CACHE_TTL_SECONDS = 300  # 5 minutes
@@ -357,19 +367,20 @@ class ExplainabilityHandler(BaseHandler):
         self, path: str, query_params: dict[str, Any], handler: Any
     ) -> HandlerResult | None:
         """Route explainability requests."""
-        # Handle batch endpoints first
         if path == "/api/v1/explainability/batch":
             return self._handle_batch_create(handler)
-        if path.startswith("/api/v1/explainability/batch/") and path.endswith("/status"):
-            batch_id = path.split("/")[-2]
-            return self._handle_batch_status(batch_id)
-        if path.startswith("/api/v1/explainability/batch/") and path.endswith("/results"):
-            batch_id = path.split("/")[-2]
-            return self._handle_batch_results(batch_id, query_params)
-
-        # Handle compare endpoint
         if path == "/api/v1/explainability/compare":
             return await self._handle_compare(handler)
+        if path.startswith("/api/v1/explainability/batch/") and path.endswith(
+            ("/status", "/results")
+        ):
+            batch_id = path.split("/")[-2]
+            denial = self._batch_denial(handler, batch_id)
+            if denial is not None:
+                return denial
+            if path.endswith("/status"):
+                return self._handle_batch_status(batch_id)
+            return self._handle_batch_results(batch_id, query_params)
 
         # Add deprecation headers for legacy routes
         is_legacy = self._is_legacy_route(path)
@@ -380,32 +391,88 @@ class ExplainabilityHandler(BaseHandler):
         else:
             normalized = path[5:]  # Remove /api/
 
-        # Extract debate_id
+        # /explain/{id} is a shortcut for /debates/{id}/explanation
         parts = normalized.split("/")
-
-        # Handle /explain/{id} shortcut
         if parts[0] == "explain" and len(parts) >= 2:
-            debate_id = parts[1]
+            debate_id, endpoint = parts[1], "explanation"
+        elif parts[0] == "debates" and len(parts) >= 3:
+            debate_id, endpoint = parts[1], "/".join(parts[2:])
+        else:
+            return error_response("Invalid explainability endpoint", 400)
+        # "summary" is owned by DebatesHandler — not dispatched here.
+        if endpoint not in _DEBATE_ENDPOINTS:
+            return error_response("Invalid explainability endpoint", 400)
+
+        denial = self._read_denial(handler, debate_id)
+        if denial is not None:
+            return denial
+
+        if endpoint == "explanation":
             return await self._handle_full_explanation(debate_id, query_params, is_legacy)
+        if endpoint == "evidence":
+            return await self._handle_evidence(debate_id, query_params, is_legacy)
+        if endpoint == "votes/pivots":
+            return await self._handle_vote_pivots(debate_id, query_params, is_legacy)
+        if endpoint == "counterfactuals":
+            return await self._handle_counterfactuals(debate_id, query_params, is_legacy)
+        return await self._handle_export(debate_id, query_params)
 
-        # Handle /debates/{id}/...
-        if parts[0] == "debates" and len(parts) >= 3:
-            debate_id = parts[1]
-            endpoint = "/".join(parts[2:])
+    def _stored_access(self, debate_id: str) -> tuple[str | None, bool] | None:
+        """``(org_id, is_public)`` from the debate's stored row; None when it cannot be read.
 
-            if endpoint == "explanation":
-                return await self._handle_full_explanation(debate_id, query_params, is_legacy)
-            elif endpoint == "evidence":
-                return await self._handle_evidence(debate_id, query_params, is_legacy)
-            elif endpoint == "votes/pivots":
-                return await self._handle_vote_pivots(debate_id, query_params, is_legacy)
-            elif endpoint == "counterfactuals":
-                return await self._handle_counterfactuals(debate_id, query_params, is_legacy)
-            # "summary" is owned by DebatesHandler — not dispatched here.
-            elif endpoint == "explainability/export":
-                return await self._handle_export(debate_id, query_params)
+        Reads the store :meth:`_get_or_build_decision` builds from, so a debate is
+        never explained from a store other than the one its owner was checked in.
+        """
+        try:
+            from aragora.server.storage import get_debates_db
 
-        return error_response("Invalid explainability endpoint", 400)
+            db = get_debates_db()
+            access = db.get_read_access(debate_id) if db else None
+        except (ImportError, sqlite3.Error, OSError, RuntimeError, ValueError, TypeError) as e:
+            logger.warning("Debate access lookup failed: %s", type(e).__name__)
+            return None
+        if not isinstance(access, tuple) or len(access) != 3 or access[0] != debate_id:
+            return None
+        return access[1], access[2] is True
+
+    def _read_denial(self, handler: Any, debate_id: str) -> HandlerResult | None:
+        """None when the caller may read the debate, else the 401/403/404 to return.
+
+        Public debates and debates recorded without an org stay open.
+        """
+        access = self._stored_access(debate_id)
+        if access is None:
+            return record_not_found("Debate")
+        org_id, is_public = access
+        return None if is_public else self._org_denial(handler, org_id, "Debate")
+
+    def _org_denial(self, handler: Any, org_id: str | None, resource: str) -> HandlerResult | None:
+        """401/403/404 unless the caller acts for ``org_id``; None (unowned) is not checked."""
+        if not org_id:
+            return None
+        scope, denial = require_org_scope(handler)
+        if denial is None and not record_visible(org_id, scope):
+            return record_not_found(resource)
+        return denial
+
+    def _batch_denial(self, handler: Any, batch_id: str) -> HandlerResult | None:
+        """None when the caller may read the batch job, else the 401/403/404 to return.
+
+        A job created without an org holds only debates anyone may read, so it stays
+        open. A job with no recorded creator is hidden.
+        """
+        job = _get_batch_job(batch_id)
+        if job is None or _OWNER_ORG_OPTION not in job.options:
+            return record_not_found("Batch job")
+        return self._org_denial(handler, job.options[_OWNER_ORG_OPTION], "Batch job")
+
+    def _readable_by_org(self, debate_id: str, org_id: str | None) -> bool:
+        """Whether a member of ``org_id`` may read the debate; False when it is missing."""
+        access = self._stored_access(debate_id)
+        if access is None:
+            return False
+        owner_org, is_public = access
+        return is_public or not owner_org or owner_org == org_id
 
     def _add_headers(self, result: HandlerResult, is_legacy: bool) -> HandlerResult:
         """Add version and deprecation headers."""
@@ -699,6 +766,11 @@ class ExplainabilityHandler(BaseHandler):
         # Create batch job
         batch_id = f"batch-{uuid.uuid4().hex[:12]}"
         options = data.get("options", {})
+        scope, _ = require_org_scope(handler)
+        options = {
+            **(options if isinstance(options, dict) else {}),
+            _OWNER_ORG_OPTION: scope.org_id if scope else None,
+        }
 
         job = BatchJob(
             batch_id=batch_id,
@@ -749,12 +821,18 @@ class ExplainabilityHandler(BaseHandler):
         include_counterfactuals = options.get("include_counterfactuals", False)
         include_vote_pivots = options.get("include_vote_pivots", False)
         format_type = options.get("format", "full")
+        owner_org = options.get(_OWNER_ORG_OPTION)
 
         # Process debates (could parallelize with asyncio.gather for performance)
         for debate_id in job.debate_ids:
             start_time = time.time()
             try:
-                decision = await self._get_or_build_decision(debate_id)
+                # Debates the job's creator may not read are reported like missing ones.
+                decision = (
+                    await self._get_or_build_decision(debate_id)
+                    if self._readable_by_org(debate_id, owner_org)
+                    else None
+                )
 
                 if decision is None:
                     job.results.append(
@@ -971,9 +1049,13 @@ class ExplainabilityHandler(BaseHandler):
         )
 
         try:
-            # Fetch all decisions
+            # Fetch all decisions; debates the caller may not read count as missing.
+            scope, _ = require_org_scope(handler)
+            caller_org = scope.org_id if scope else None
             debates = {}
             for debate_id in debate_ids:
+                if not self._readable_by_org(debate_id, caller_org):
+                    continue
                 decision = await self._get_or_build_decision(debate_id)
                 if decision:
                     debates[debate_id] = decision

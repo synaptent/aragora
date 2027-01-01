@@ -21,6 +21,19 @@ def caller_owns_source_debate() -> Iterator[None]:
 
 
 @pytest.fixture
+def explainability_open_debates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Treat every debate id as recorded without an org, which anyone may read.
+
+    For explainability tests that build decisions from patched storage and do
+    not test access.
+    """
+    monkeypatch.setattr(
+        "aragora.server.handlers.decisions.explainability.ExplainabilityHandler._stored_access",
+        lambda self, debate_id: (None, False),
+    )
+
+
+@pytest.fixture
 def mock_storage() -> Mock:
     """Create a mock DebateStorage.
 

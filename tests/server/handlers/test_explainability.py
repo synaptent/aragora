@@ -48,6 +48,8 @@ from aragora.server.handlers.explainability import (
     get_explainability_handler,
 )
 
+pytestmark = pytest.mark.usefixtures("explainability_open_debates")
+
 
 # ============================================================================
 # Helpers

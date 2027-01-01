@@ -16,6 +16,8 @@ import pytest
 from unittest.mock import MagicMock, patch, AsyncMock
 from datetime import datetime
 
+pytestmark = pytest.mark.usefixtures("explainability_open_debates")
+
 
 class TestExplainabilityHandlerRouting:
     """Tests for route matching."""
@@ -428,6 +430,7 @@ class TestExplainabilityHandlerBatch:
 
         mock_job = BatchJob(
             batch_id="batch_123",
+            options={"_owner_org_id": None},
             debate_ids=["debate_1", "debate_2"],
             status=BatchStatus.PROCESSING,
             processed_count=1,
@@ -464,6 +467,7 @@ class TestExplainabilityHandlerBatch:
 
         mock_job = BatchJob(
             batch_id="batch_123",
+            options={"_owner_org_id": None},
             debate_ids=["debate_1", "debate_2"],
             status=BatchStatus.COMPLETED,
             processed_count=2,

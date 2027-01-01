@@ -6088,6 +6088,11 @@ Authorization: Bearer <token>
 
 Process multiple debates in a single request for efficiency.
 
+Explanations follow the debate's own access: a private debate is explained only to
+members of the organization that owns it. In a batch or comparison, a debate the
+caller may not read is treated as missing. A batch created by a member of an
+organization can be read only by that organization.
+
 #### Create Batch Job
 
 ```http

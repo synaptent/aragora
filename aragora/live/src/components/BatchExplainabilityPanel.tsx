@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { API_BASE_URL } from '@/config';
+import { withAuthHeaders } from '@/utils/retry';
 
 interface BatchJobStatus {
   batch_id: string;
@@ -149,7 +150,8 @@ export function BatchExplainabilityPanel({ apiBase = API_BASE_URL }: BatchExplai
     setError(null);
 
     try {
-      const response = await fetch(`${apiBase}/api/v1/explainability/batch`, {
+      const url = `${apiBase}/api/v1/explainability/batch`;
+      const response = await fetch(url, withAuthHeaders(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -161,7 +163,7 @@ export function BatchExplainabilityPanel({ apiBase = API_BASE_URL }: BatchExplai
             format,
           },
         }),
-      });
+      }));
 
       if (!response.ok) throw new Error('Failed to start batch job');
 
@@ -191,7 +193,8 @@ export function BatchExplainabilityPanel({ apiBase = API_BASE_URL }: BatchExplai
 
     const interval = setInterval(async () => {
       try {
-        const response = await fetch(`${apiBase}/api/v1/explainability/batch/${batchId}/status`);
+        const url = `${apiBase}/api/v1/explainability/batch/${batchId}/status`;
+        const response = await fetch(url, withAuthHeaders(url));
         if (!response.ok) throw new Error('Failed to fetch batch status');
 
         const data = await response.json();
@@ -215,7 +218,8 @@ export function BatchExplainabilityPanel({ apiBase = API_BASE_URL }: BatchExplai
   // Fetch batch results
   const fetchBatchResults = async (batchId: string) => {
     try {
-      const response = await fetch(`${apiBase}/api/v1/explainability/batch/${batchId}/results`);
+      const url = `${apiBase}/api/v1/explainability/batch/${batchId}/results`;
+      const response = await fetch(url, withAuthHeaders(url));
       if (!response.ok) throw new Error('Failed to fetch results');
 
       const data = await response.json();
@@ -242,14 +246,15 @@ export function BatchExplainabilityPanel({ apiBase = API_BASE_URL }: BatchExplai
     setError(null);
 
     try {
-      const response = await fetch(`${apiBase}/api/v1/explainability/compare`, {
+      const url = `${apiBase}/api/v1/explainability/compare`;
+      const response = await fetch(url, withAuthHeaders(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
           debate_ids: Array.from(selectedDebates),
         }),
-      });
+      }));
 
       if (!response.ok) throw new Error('Failed to compare explanations');
 

@@ -113,7 +113,8 @@ describe('useEvidence', () => {
       });
 
       expect(mockFetch).toHaveBeenCalledWith(
-        expect.stringContaining('/api/debates/debate-123/evidence')
+        expect.stringContaining('/api/debates/debate-123/evidence'),
+        {}
       );
       expect(result.current.evidence).toEqual(mockEvidenceData);
       expect(result.current.error).toBeNull();
@@ -260,7 +261,8 @@ describe('useEvidence', () => {
 
       expect(mockFetch).toHaveBeenCalledTimes(1);
       expect(mockFetch).toHaveBeenLastCalledWith(
-        expect.stringContaining('/api/debates/debate-1/evidence')
+        expect.stringContaining('/api/debates/debate-1/evidence'),
+        {}
       );
 
       // Change debateId
@@ -271,7 +273,8 @@ describe('useEvidence', () => {
       });
 
       expect(mockFetch).toHaveBeenLastCalledWith(
-        expect.stringContaining('/api/debates/debate-2/evidence')
+        expect.stringContaining('/api/debates/debate-2/evidence'),
+        {}
       );
     });
   });
