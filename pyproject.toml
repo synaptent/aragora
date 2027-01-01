@@ -71,8 +71,10 @@ dependencies = [
     # [enterprise], ...). The aiohttp floor matches the [blockchain]/[all]
     # extras for one consistent pin.
     "aiohttp>=3.14.4,<4.0",
-    # 17.4 fixes a memory-exhaustion flaw (SFTY-20261030-22035) but needs
-    # Python 3.11, so the floor stays lower to keep Python 3.10 installable.
+    # 17.4 fixes a memory-exhaustion flaw (SFTY-20261030-22035), but the floor
+    # cannot require it: 17.x needs Python 3.11, and supabase (through realtime)
+    # and web3 7.x both require websockets<16. uv.lock covers every extra at
+    # once, so it stays on 15.0.1. Plain installs on Python 3.11+ get 17.4.
     "websockets>=13.0,<18.0",
     # XXE-safe XML parsing, imported at module level by aragora.pulse.ingestor
     # (via aragora/pulse/__init__.py), aragora.auth.saml, and
