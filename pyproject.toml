@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=83.0.0", "wheel"]
+requires = ["setuptools>=84.1.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -101,9 +101,9 @@ test = [
     "PyYAML>=6.0.3,<7.0",
     "pytest>=9.1.1,<10.0",
     "pytest-asyncio>=1.4.0,<2.0",
-    "setuptools>=83.0.0,<84.0",
+    "setuptools>=84.1.0,<85.0",
     "twine>=6.2.0,<8.0",
-    "uv>=0.11.19,<0.12",
+    "uv>=0.13.4,<0.14",
     "wheel>=0.46.0,<1.0",
 ]
 gateway = [
@@ -320,17 +320,27 @@ analysis = "aragora.analysis.codebase.cve_registration:register_security_cve_cli
 #     clears every id except PYSEC-2026-4141, which is fixed only in 2.15.0.
 #   * urllib3 >=2.8.0 — fixes PYSEC-2026-4175, PYSEC-2026-4176,
 #     PYSEC-2026-4177. Pulled in via requests (also id, twine, types-requests).
-#   * virtualenv >=21.7.13 — fixes PYSEC-2026-4011, PYSEC-2026-4012,
-#     PYSEC-2026-4013, PYSEC-2026-4014 (PYSEC-2026-4013 needs 21.7.13). Pulled
-#     in via pre-commit (dev tooling only).
+#   * virtualenv >=21.14.13 — fixes PYSEC-2026-4372 to PYSEC-2026-4385 and
+#     PYSEC-2026-4402 (the last one needs 21.14.13). Pulled in via pre-commit
+#     (dev tooling only).
+#   * filelock >=4.3.0 — fixes 36 advisories, the last in 4.3.0. That release
+#     needs Python 3.11, and no fixed release supports Python 3.10. Pulled in
+#     via virtualenv and python-discovery (dev tooling only).
+#   * docutils >=0.23.1 — fixes GHSA-c3cf-rq9c-2hg9 and GHSA-v94f-35v7-v735.
+#     Pulled in via twine and readme-renderer (release tooling only).
+#   * certifi >=2026.10.18 — fixes PYSEC-2026-4320 (compromised emSign root
+#     CAs). Pulled in via httpx and requests (runtime).
 # -----------------------------------------------------------------------------
 [tool.uv]
 constraint-dependencies = [
+    "certifi>=2026.10.18",
     "cryptography>=48.0.1",
+    "docutils>=0.23.1",
+    "filelock>=4.3.0; python_version >= '3.11'",
     "pyjwt>=2.15.0",
     "starlette>=1.3.1",
     "urllib3>=2.8.0",
-    "virtualenv>=21.7.13",
+    "virtualenv>=21.14.13",
 ]
 
 [tool.setuptools.packages.find]
