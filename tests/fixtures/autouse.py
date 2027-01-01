@@ -1590,8 +1590,12 @@ def _clear_config_legacy_cache():
     safety belt: it scrubs any legacy names that may have leaked into the
     module's global dict between tests so that ``__getattr__`` is always
     invoked on the next access.
+
+    The scrub runs before the test, not after it: this fixture is torn down
+    before ``monkeypatch``, so a later scrub would delete names that
+    ``monkeypatch`` still has to restore. pytest 9.2 raises ``AttributeError``
+    for that, and older versions write the stale value back.
     """
-    yield
     try:
         import aragora.config as _cfg
 
@@ -1603,6 +1607,7 @@ def _clear_config_legacy_cache():
             _g.pop(name, None)
     except Exception:
         pass
+    yield
 
 
 # Capture real references at import time
