@@ -107,6 +107,7 @@ class WebSocketHandlerMixin:
         _client_subscriptions: Any
         _debate_states_lock: Any
         debate_states: Any
+        get_debate_state: Any
         _timeout_sender: Any
         _running: Any
         update_loop_state: Any

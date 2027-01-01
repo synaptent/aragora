@@ -165,6 +165,8 @@ class DebateStreamServer(ServerBase):
     # the client can detect stalls without guessing.
     _HEARTBEAT_INTERVAL_S = 15.0
 
+    _rate_limiter_cleanup_counter: int
+
     def __init__(self, host: str = "localhost", port: int = 8765, enable_tts: bool = False):
         # Initialize base class with common functionality
         super().__init__()
@@ -1030,7 +1032,7 @@ class DebateStreamServer(ServerBase):
         Returns:
             Updated is_authenticated value (may change if token invalidated).
         """
-        msg_type = data.get("type")
+        msg_type = data.get("type", "")
 
         # Require authentication for write operations
         if not is_authenticated and auth_config.enabled:
@@ -1088,7 +1090,7 @@ class DebateStreamServer(ServerBase):
 
         # Validate payload
         payload, error = self._validate_audience_payload(data)
-        if error:
+        if error or payload is None:
             await websocket.send(json.dumps({"type": "error", "data": {"message": error}}))
             return is_authenticated
 

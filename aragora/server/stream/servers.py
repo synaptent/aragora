@@ -160,6 +160,8 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         await server.start()
     """
 
+    _rate_limiter_cleanup_counter: int
+
     def __init__(
         self,
         port: int = 8080,
