@@ -105,7 +105,7 @@ def _org_read_denial(handler: Any, org_id: str | None) -> HandlerResult | None:
 
 
 def _debate_read_denial(
-    handler: Any, storage: Any, ref: str, *, running: bool = False
+    handler: Any, storage: Any, ref: str, *, running: bool = False, unowned: bool = True
 ) -> HandlerResult | None:
     """None when the caller may read debate ``ref``; otherwise the 401/403/404 to return.
 
@@ -116,7 +116,11 @@ def _debate_read_denial(
     """
     access = _stored_debate_access(storage, ref)
     if access is not None:
-        return None if access[1] else _org_read_denial(handler, access[0])
+        if access[1]:
+            return None
+        if access[0] is None and not unowned:
+            return record_not_found("Debate")
+        return _org_read_denial(handler, access[0])
     if running and _running_debate_state(ref) is not None:
         return _org_read_denial(handler, _running_debate_org(ref))
     return record_not_found("Debate")

@@ -762,6 +762,17 @@ class TestReadUsesStoredOrg:
             for user in (ANON, USER_B):
                 assert call(user, f"/api/v1/debates/{debate_id}/messages").status_code == 200
 
+    def test_export_needs_the_stored_owner_unless_public(self, call, storage):
+        self._save(storage, "deb-a", ORG_A)
+        assert storage.set_public(self._save(storage, "deb-public", ORG_A), True)
+        self._save(storage, "deb-legacy", None)
+
+        for user, debate_id in ((USER_B, "deb-a"), (_user(ORG_A), "deb-legacy")):
+            result = call(user, f"/api/v1/debates/{debate_id}/export/json")
+            assert (result.status_code, _body(result)) == (404, NOT_FOUND), debate_id
+        assert call(_user(ORG_A), "/api/v1/debates/deb-a/export/json").status_code == 200
+        assert call(USER_B, "/api/v1/debates/deb-public/export/json").status_code == 200
+
     def test_running_debate_suffix_route_checks_the_recorded_org(self, call, storage):
         controller = _real_controller(storage)
         controller._get_executor = Mock(return_value=Mock())  # type: ignore[method-assign]
@@ -796,6 +807,8 @@ class TestReadUsesStoredOrg:
             for user in (ANON, _user(ORG_A)):
                 result = call(user, path)
                 assert (result.status_code, _body(result)) == (404, NOT_FOUND), (path, user)
+        export = call(_user(ORG_A), "/api/v1/debates/deb-a/export/json")
+        assert (export.status_code, _body(export)) == (404, NOT_FOUND)
         delete = call(_user(ORG_A), "/api/v1/debates/deb-a", "DELETE")
         assert (delete.status_code, _body(delete)) == (404, NOT_FOUND)
         assert storage.get_by_id("deb-a") is not None

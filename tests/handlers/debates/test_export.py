@@ -127,6 +127,9 @@ def _make_handler(storage=None, ctx_extra: dict[str, Any] | None = None):
     ctx: dict[str, Any] = {}
     if storage is not None:
         ctx["storage"] = storage
+    if isinstance(storage, MagicMock):
+        # Export checks the stored row; a public debate is open to any caller.
+        storage.get_read_access = MagicMock(side_effect=lambda ref: (ref, "org-1", True))
     if ctx_extra:
         ctx.update(ctx_extra)
 
