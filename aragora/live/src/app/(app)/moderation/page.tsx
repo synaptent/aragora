@@ -16,7 +16,9 @@ export default function ModerationPage() {
     configLoading,
     configError,
     stats,
+    statsLoading,
     queue,
+    queueLoaded,
     queueLoading,
     queueError,
     selectedItem,
@@ -90,7 +92,9 @@ export default function ModerationPage() {
           </div>
         </div>
       ) : (
-        <div className="text-xs text-[var(--text-muted)]">Loading stats...</div>
+        <div className="text-xs text-[var(--text-muted)]">
+          {statsLoading ? 'Loading stats...' : "Statistics couldn't be loaded."}
+        </div>
       ),
       actionsContent: (
         <div className="space-y-2">
@@ -111,7 +115,7 @@ export default function ModerationPage() {
     });
 
     return () => clearContext();
-  }, [stats, setContext, clearContext, fetchQueue, fetchStats]);
+  }, [stats, statsLoading, setContext, clearContext, fetchQueue, fetchStats]);
 
   // Handle threshold save
   const handleSaveThresholds = async () => {
@@ -152,8 +156,8 @@ export default function ModerationPage() {
                   Threshold Settings
                 </h2>
 
-                {configLoading ? (
-                  <div className="text-xs text-text-muted">Loading...</div>
+                {configLoading || !config ? (
+                  <ThresholdsPending failed={!configLoading && configError !== null} />
                 ) : (
                   <div className="space-y-6">
                     {/* Block Threshold */}
@@ -230,7 +234,7 @@ export default function ModerationPage() {
                 {/* Queue Header */}
                 <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--accent)]/20">
                   <h2 className="text-sm font-theme-data text-[var(--acid-cyan)] uppercase tracking-wider">
-                    Review Queue ({queue.length})
+                    Review Queue{queueLoaded && ` (${queue.length})`}
                   </h2>
                   <button
                     onClick={() => fetchQueue()}
@@ -243,19 +247,11 @@ export default function ModerationPage() {
 
                 {/* Queue Content */}
                 <div className="max-h-[600px] overflow-y-auto">
-                  {queueLoading && queue.length === 0 ? (
-                    <div className="p-8 text-center">
-                      <div className="w-8 h-8 border-2 border-[var(--accent)]/30 border-t-acid-green rounded-full animate-spin mx-auto mb-4" />
-                      <p className="text-text-muted text-sm font-theme-data">Loading queue...</p>
-                    </div>
-                  ) : queue.length === 0 ? (
-                    <div className="p-8 text-center">
-                      <div className="text-4xl mb-4">✅</div>
-                      <h3 className="text-lg font-theme-data text-[var(--accent)] mb-2">Queue Empty</h3>
-                      <p className="text-text-muted text-sm font-theme-data">
-                        No content pending review. All clear!
-                      </p>
-                    </div>
+                  {queue.length === 0 ? (
+                    <NoQueueItems
+                      answered={queueLoaded && !queueLoading}
+                      failed={!queueLoading && queueError !== null}
+                    />
                   ) : (
                     <div className="divide-y divide-acid-green/10">
                       {queue.map((item) => (
@@ -324,6 +320,41 @@ export default function ModerationPage() {
 // ============================================================================
 // Helper Components
 // ============================================================================
+
+function ThresholdsPending({ failed }: { failed: boolean }) {
+  return (
+    <div className="text-xs text-text-muted">
+      {failed ? "The thresholds couldn't be loaded from the server." : 'Loading...'}
+    </div>
+  );
+}
+
+function NoQueueItems({ answered, failed }: { answered: boolean; failed: boolean }) {
+  if (answered) {
+    return (
+      <div className="p-8 text-center">
+        <div className="text-4xl mb-4">✅</div>
+        <h3 className="text-lg font-theme-data text-[var(--accent)] mb-2">Queue Empty</h3>
+        <p className="text-text-muted text-sm font-theme-data">
+          No content pending review. All clear!
+        </p>
+      </div>
+    );
+  }
+  if (failed) {
+    return (
+      <p className="p-8 text-center text-text-muted text-sm font-theme-data">
+        The queue couldn&apos;t be loaded. Content may be waiting for review.
+      </p>
+    );
+  }
+  return (
+    <div className="p-8 text-center">
+      <div className="w-8 h-8 border-2 border-[var(--accent)]/30 border-t-acid-green rounded-full animate-spin mx-auto mb-4" />
+      <p className="text-text-muted text-sm font-theme-data">Loading queue...</p>
+    </div>
+  );
+}
 
 function StatBox({ label, value, color }: { label: string; value: number; color: string }) {
   return (

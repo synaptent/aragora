@@ -84,6 +84,8 @@ interface ModerationState {
 
   // Queue
   queue: QueuedItem[];
+  /** Whether the server's latest answer contained the queue; an empty queue means nothing before. */
+  queueLoaded: boolean;
   queueLoading: boolean;
   queueError: string | null;
 
@@ -127,6 +129,7 @@ const initialState: ModerationState = {
   stats: null,
   statsLoading: false,
   queue: [],
+  queueLoaded: false,
   queueLoading: false,
   queueError: null,
   selectedItem: null,
@@ -148,7 +151,8 @@ async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    const text = await response.text();
+    const isJson = response.headers.get('content-type')?.includes('json');
+    const text = isJson ? await response.text() : '';
     throw new Error(text || `API error: ${response.status}`);
   }
 
@@ -172,6 +176,7 @@ export const useModerationStore = create<ModerationState & ModerationActions>()(
           set({ config, configLoading: false });
         } catch (error) {
           set({
+            config: null,
             configError: error instanceof Error ? error.message : 'Failed to fetch config',
             configLoading: false,
           });
@@ -210,7 +215,7 @@ export const useModerationStore = create<ModerationState & ModerationActions>()(
           set({ stats, statsLoading: false });
         } catch {
           // Stats fetch failure is non-critical
-          set({ statsLoading: false });
+          set({ stats: null, statsLoading: false });
         }
       },
 
@@ -223,9 +228,13 @@ export const useModerationStore = create<ModerationState & ModerationActions>()(
         set({ queueLoading: true, queueError: null });
         try {
           const data = await fetchApi<{ items: QueuedItem[] }>('/api/moderation/queue');
-          set({ queue: data.items || [], queueLoading: false });
+          if (!Array.isArray(data.items)) {
+            throw new Error("The server's answer didn't include the queue.");
+          }
+          set({ queue: data.items, queueLoaded: true, queueLoading: false });
         } catch (error) {
           set({
+            queueLoaded: false,
             queueError: error instanceof Error ? error.message : 'Failed to fetch queue',
             queueLoading: false,
           });

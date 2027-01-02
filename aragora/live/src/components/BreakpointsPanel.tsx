@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { API_BASE_URL } from '@/config';
 import { useAuth } from '@/context/AuthContext';
+import { NotAvailable, unavailableReason } from '@/components/shared/ServerValue';
 
 interface Breakpoint {
   id: string;
@@ -24,6 +25,7 @@ export function BreakpointsPanel({ apiBase = API_BASE_URL, onBreakpointResolved 
   const { tokens } = useAuth();
   const [breakpoints, setBreakpoints] = useState<Breakpoint[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<Error | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resolving, setResolving] = useState<string | null>(null);
   const [, _setSelectedAction] = useState<Record<string, string>>({});
@@ -36,13 +38,17 @@ export function BreakpointsPanel({ apiBase = API_BASE_URL, onBreakpointResolved 
       }
       const response = await fetch(`${apiBase}/api/breakpoints/pending`, { headers });
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
+        throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
       }
       const data = await response.json();
-      setBreakpoints(data.breakpoints || []);
+      if (!Array.isArray(data?.breakpoints)) {
+        throw new SyntaxError('The answer has no list of breakpoints');
+      }
+      setBreakpoints(data.breakpoints);
+      setLoadError(null);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch breakpoints');
+      setLoadError(err instanceof Error ? err : new Error('Failed to fetch breakpoints'));
     } finally {
       setLoading(false);
     }
@@ -133,12 +139,23 @@ export function BreakpointsPanel({ apiBase = API_BASE_URL, onBreakpointResolved 
         </div>
       )}
 
-      {breakpoints.length === 0 ? (
+      {loadError && (
+        <div className="card p-4 space-y-2">
+          <NotAvailable reason={unavailableReason(loadError)} />
+          <p className="text-text-muted font-theme-data text-xs">
+            {breakpoints.length === 0
+              ? 'A debate may be waiting for your decision.'
+              : 'This list may be out of date.'}
+          </p>
+        </div>
+      )}
+
+      {breakpoints.length === 0 ? !loadError && (
         <div className="card p-8 text-center">
           <div className="text-4xl mb-4">&#x2713;</div>
           <p className="text-text-muted font-theme-data">No pending breakpoints</p>
           <p className="text-text-muted/60 font-theme-data text-xs mt-2">
-            Debates are running smoothly without intervention
+            No debate is waiting for your decision
           </p>
         </div>
       ) : (
