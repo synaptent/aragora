@@ -30,7 +30,6 @@ const USE_CASES: UseCase[] = [
     color: 'text-[var(--acid-cyan)]',
     borderColor: 'border-[var(--acid-cyan)]/30',
     features: [
-      { name: 'Audit Sessions', path: '/audit', description: 'Structured audit workflows' },
       { name: 'Evidence Library', path: '/evidence', description: 'Sourced citations and proof' },
       { name: 'Policy Analysis', path: '/policy', description: 'Policy compliance checking' },
       { name: 'Document Upload', path: '/documents', description: 'Upload documents for context' },

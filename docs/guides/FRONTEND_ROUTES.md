@@ -37,8 +37,7 @@ Local development uses `http://localhost:3000` with `NEXT_PUBLIC_API_URL` and `N
   - Related docs: [API_USAGE](../api/API_USAGE.md), [FEATURES](../status/FEATURES.md)
 - `/reviews` - Shareable multi-agent code reviews and consensus summaries.
   - Related docs: [CLI_REFERENCE](../CLI_REFERENCE.md), [INDEX](../INDEX.md)
-- `/code-review` - Guided code review workspace with review templates.
-  - Related docs: [CODING_ASSISTANCE](../architecture/CODING_ASSISTANCE.md), [GITHUB_PR_REVIEW](../integrations/GITHUB_PR_REVIEW.md)
+- `/code-review`, `/security-scan`, `/codebase-audit`, and `/audit` with `/audit/new`, `/audit/view` and `/audit/templates` - Not available yet. These tools don't return results yet, so the pages show a notice, and nothing links to them.
 - `/control-plane` - Control plane dashboard (agents, queue, vetted decisionmaking sessions).
   - Related docs: [CONTROL_PLANE](../reference/CONTROL_PLANE.md), [CONTROL_PLANE_GUIDE](./CONTROL_PLANE_GUIDE.md)
 
@@ -54,16 +53,6 @@ Local development uses `http://localhost:3000` with `NEXT_PUBLIC_API_URL` and `N
   - Related docs: [PULSE](../resilience/PULSE.md)
 - `/repository` - Repository indexing and knowledge graph explorer.
   - Related docs: [KNOWLEDGE_MOUND](../knowledge/KNOWLEDGE_MOUND.md), [ARCHITECTURE](../architecture/ARCHITECTURE.md)
-- `/security-scan` - Codebase security scans and dependency intelligence.
-  - Related docs: [CODEBASE_ANALYSIS](../architecture/CODEBASE_ANALYSIS.md)
-- `/audit` - Audit dashboard for sessions, findings, and exports.
-  - Related docs: [API_REFERENCE](../api/API_REFERENCE.md), [SECURITY_RUNTIME](../enterprise/SECURITY_RUNTIME.md)
-- `/audit/[id]` - Audit session detail view (findings, events, report export).
-  - Related docs: [API_REFERENCE](../api/API_REFERENCE.md)
-- `/audit/new` - Launch a new audit session.
-  - Related docs: [API_REFERENCE](../api/API_REFERENCE.md)
-- `/audit/templates` - Audit templates and presets.
-  - Related docs: [GAUNTLET](../debate/GAUNTLET.md), [FEATURES](../status/FEATURES.md)
 - `/network` - Agent relationship network visualization.
   - Related docs: [FEATURES](../status/FEATURES.md), [AGENT_SELECTION](../debate/AGENT_SELECTION.md)
 - `/tournaments` - Agent tournaments and rankings dashboard.

@@ -628,7 +628,7 @@ function AuditTab({
 
       <div className="flex justify-between">
         <Link
-          href="/audit"
+          href="/audit-trail"
           className="text-xs font-theme-data text-[var(--accent)] hover:text-[var(--acid-cyan)] transition-colors"
         >
           View full audit log {'\u2192'}
@@ -885,10 +885,10 @@ export default function DecisionIntegrityPage() {
               Compliance
             </Link>
             <Link
-              href="/audit"
+              href="/audit-trail"
               className="text-text-muted/60 hover:text-[var(--accent)] transition-colors"
             >
-              Audit
+              Audit Trail
             </Link>
             <Link
               href="/receipts"

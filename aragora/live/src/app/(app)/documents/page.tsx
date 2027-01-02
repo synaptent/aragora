@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import Link from 'next/link';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { useBackend } from '@/components/BackendSelector';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
@@ -53,7 +52,6 @@ export default function DocumentsPage() {
   const [, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
-  const [selectedDocs, setSelectedDocs] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [cloudPickerOpen, setCloudPickerOpen] = useState(false);
@@ -237,9 +235,6 @@ export default function DocumentsPage() {
 
         <div className="flex items-center justify-between mb-4">
           <input type="text" placeholder="Search..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="input w-64" />
-          {selectedDocs.size > 0 && (
-            <Link href={`/audit/new?documents=${Array.from(selectedDocs).join(',')}`} className="btn btn-primary">🔍 START AUDIT ({selectedDocs.size})</Link>
-          )}
         </div>
 
         <PanelErrorBoundary panelName="Documents">
@@ -252,7 +247,6 @@ export default function DocumentsPage() {
               <table className="w-full">
                 <thead className="bg-surface border-b border-border">
                   <tr>
-                    <th className="p-3 text-left"><input type="checkbox" onChange={(e) => setSelectedDocs(e.target.checked ? new Set(filteredDocuments.map(d => d.id)) : new Set())} /></th>
                     <th className="p-3 text-left font-theme-data text-xs text-muted">FILE</th>
                     <th className="p-3 text-left font-theme-data text-xs text-muted">STATUS</th>
                     <th className="p-3 text-left font-theme-data text-xs text-muted">SIZE</th>
@@ -263,7 +257,6 @@ export default function DocumentsPage() {
                 <tbody>
                   {filteredDocuments.map((doc) => (
                     <tr key={doc.id} className="border-b border-border hover:bg-surface/50">
-                      <td className="p-3"><input type="checkbox" checked={selectedDocs.has(doc.id)} onChange={(e) => { const n = new Set(selectedDocs); if (e.target.checked) { n.add(doc.id); } else { n.delete(doc.id); } setSelectedDocs(n); }} /></td>
                       <td className="p-3 font-theme-data text-sm">{doc.filename}</td>
                       <td className="p-3"><StatusBadge status={doc.status} /></td>
                       <td className="p-3 font-theme-data text-sm">{formatFileSize(doc.size_bytes)}</td>

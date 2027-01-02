@@ -11,7 +11,6 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import Link from 'next/link';
 import { useBackend } from '@/components/BackendSelector';
 import { useAuth } from '@/context/AuthContext';
 
@@ -42,7 +41,6 @@ interface DocumentChunk {
 interface DocumentPreviewPanelProps {
   documentId: string;
   onClose?: () => void;
-  onStartAudit?: (documentId: string) => void;
 }
 
 function formatFileSize(bytes: number): string {
@@ -93,7 +91,6 @@ function ChunkTypeBadge({ type }: { type: string }) {
 export function DocumentPreviewPanel({
   documentId,
   onClose,
-  onStartAudit,
 }: DocumentPreviewPanelProps) {
   const { config: backendConfig } = useBackend();
   const { tokens } = useAuth();
@@ -332,23 +329,6 @@ export function DocumentPreviewPanel({
             </div>
           </div>
         )}
-      </div>
-
-      {/* Actions */}
-      <div className="p-4 border-t border-border bg-surface/50">
-        <div className="flex items-center gap-2">
-          {document.status === 'completed' && onStartAudit && (
-            <button onClick={() => onStartAudit(document.id)} className="btn btn-primary flex-1">
-              START AUDIT
-            </button>
-          )}
-          <Link
-            href={`/audit/new?documents=${document.id}`}
-            className="btn btn-ghost flex-1 text-center"
-          >
-            AUDIT OPTIONS
-          </Link>
-        </div>
       </div>
     </div>
   );

@@ -137,8 +137,8 @@ const CATEGORIES: FeatureCategory[] = [
     features: [
       { name: 'AES-256-GCM Encryption', description: 'Data encryption at rest and in transit', status: 'active', href: '/security' },
       { name: 'Key Rotation', description: 'Automated cryptographic key rotation pipeline', status: 'active', href: '/security' },
-      { name: 'SSRF Protection', description: 'Safe HTTP wrapper preventing server-side request forgery', status: 'active', href: '/security-scan' },
-      { name: 'Anomaly Detection', description: 'Real-time security anomaly detection and alerting', status: 'active', href: '/security-scan' },
+      { name: 'SSRF Protection', description: 'Safe HTTP wrapper preventing server-side request forgery', status: 'active' },
+      { name: 'Anomaly Detection', description: 'Real-time security anomaly detection and alerting', status: 'active' },
       { name: 'OIDC/SAML SSO', description: 'Enterprise single sign-on with MFA support', status: 'active', href: '/auth/login' },
       { name: 'Red Team', description: 'Adversarial testing tools for debate and agent security', status: 'active', href: '/red-team' },
     ],
@@ -149,7 +149,7 @@ const CATEGORIES: FeatureCategory[] = [
     description: 'Enterprise security controls, GDPR support, EU AI Act artifact generation',
     features: [
       { name: 'EU AI Act Compliance', description: 'Risk classification, conformity assessment, and artifact bundle generation', status: 'active', href: '/compliance' },
-      { name: 'Audit Trails', description: 'Complete audit logging of all decisions and actions', status: 'active', href: '/audit' },
+      { name: 'Audit Trails', description: 'Complete audit logging of all decisions and actions', status: 'active', href: '/audit-trail' },
       { name: 'Privacy Controls', description: 'GDPR anonymization, consent management, data deletion, retention policies', status: 'active', href: '/privacy' },
       { name: 'Policy Governance', description: 'Conflict detection, distributed cache, and sync scheduling', status: 'active', href: '/policy' },
     ],
@@ -188,9 +188,6 @@ const CATEGORIES: FeatureCategory[] = [
     title: 'Developer Tools',
     description: 'Development, debugging, and code quality tools',
     features: [
-      { name: 'Codebase Audit', description: 'Automated codebase analysis with bug detection and security scanning', status: 'active', href: '/codebase-audit' },
-      { name: 'Code Review', description: 'AI-powered multi-agent code review with structured feedback', status: 'active', href: '/code-review' },
-      { name: 'Security Scan', description: 'Automated security vulnerability detection', status: 'active', href: '/security-scan' },
       { name: 'Sandbox', description: 'Docker-based safe code execution environment', status: 'active', href: '/sandbox' },
       { name: 'API Explorer', description: 'Interactive API documentation and testing', status: 'active', href: '/api-explorer' },
       { name: 'API Documentation', description: 'Full OpenAPI docs with 2,000+ operations', status: 'active', href: '/api-docs' },

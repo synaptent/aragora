@@ -8,6 +8,7 @@ import type {
   SearchResult,
   RecentItem,
 } from '@/components/command-palette/types';
+import { isHiddenTool } from '@/lib/hiddenTools';
 
 const MAX_RECENT_ITEMS = 10;
 
@@ -144,6 +145,11 @@ export const useCommandPaletteStore = create<CommandPaletteStore>()(
         // Only persist recent items
         partialize: (state) => ({
           recentItems: state.recentItems,
+        }),
+        merge: (persisted, current) => ({
+          ...current,
+          recentItems: ((persisted as Partial<CommandPaletteStore> | undefined)?.recentItems ?? [])
+            .filter(item => !isHiddenTool(item.href)),
         }),
       }
     ),

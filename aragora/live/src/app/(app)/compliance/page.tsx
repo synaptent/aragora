@@ -562,7 +562,7 @@ function AuditTrailPanel({ entries, loading }: { entries: AuditEntry[]; loading:
       <div className="p-4 border-b border-[var(--border)] flex items-center justify-between">
         <h3 className="text-sm font-theme-data text-[var(--acid-green)]">{'>'} RECENT AUDIT TRAIL</h3>
         <Link
-          href="/audit"
+          href="/audit-trail"
           className="text-[10px] font-theme-data text-[var(--text-muted)] hover:text-[var(--acid-green)] transition-colors"
         >
           VIEW ALL
@@ -891,7 +891,7 @@ export default function CompliancePage() {
             <div className="text-[10px] font-theme-data text-[var(--text-muted)]">Manage rules</div>
           </Link>
           <Link
-            href="/audit"
+            href="/audit-trail"
             className="p-3 bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--acid-green)]/50 transition-colors text-center"
           >
             <div className="text-xs font-theme-data text-[var(--text)] hover:text-[var(--acid-green)]">Audit</div>
@@ -1188,8 +1188,8 @@ export default function CompliancePage() {
         <div className="container mx-auto px-4 flex items-center justify-between text-xs text-[var(--text-muted)] font-theme-data">
           <span>EU AI Act enforcement: August 2, 2026</span>
           <div className="flex items-center gap-4">
-            <Link href="/audit" className="hover:text-[var(--acid-green)]">
-              AUDIT
+            <Link href="/audit-trail" className="hover:text-[var(--acid-green)]">
+              AUDIT TRAIL
             </Link>
             <Link href="/receipts" className="hover:text-[var(--acid-green)]">
               RECEIPTS

@@ -42,8 +42,7 @@ Local development uses `http://localhost:3000` with `NEXT_PUBLIC_API_URL` and `N
   - Related docs: [API_USAGE](../guides/api-usage), [FEATURES](../guides/features)
 - `/reviews` - Shareable multi-agent code reviews and consensus summaries.
   - Related docs: [CLI_REFERENCE](../reference/cli-reference), [INDEX](./documentation-index)
-- `/code-review` - Guided code review workspace with review templates.
-  - Related docs: [CODING_ASSISTANCE](../guides/coding-assistance), [GITHUB_PR_REVIEW](../api/github-pr-review)
+- `/code-review`, `/security-scan`, `/codebase-audit`, and `/audit` with `/audit/new`, `/audit/view` and `/audit/templates` - Not available yet. These tools don't return results yet, so the pages show a notice, and nothing links to them.
 - `/control-plane` - Control plane dashboard (agents, queue, vetted decisionmaking sessions).
   - Related docs: [CONTROL_PLANE](../enterprise/control-plane-overview), [CONTROL_PLANE_GUIDE](../enterprise/control-plane)
 
@@ -59,16 +58,6 @@ Local development uses `http://localhost:3000` with `NEXT_PUBLIC_API_URL` and `N
   - Related docs: [PULSE](../guides/pulse)
 - `/repository` - Repository indexing and knowledge graph explorer.
   - Related docs: [KNOWLEDGE_MOUND](../core-concepts/knowledge-mound), [ARCHITECTURE](../core-concepts/architecture)
-- `/security-scan` - Codebase security scans and dependency intelligence.
-  - Related docs: [CODEBASE_ANALYSIS](../analysis/codebase)
-- `/audit` - Audit dashboard for sessions, findings, and exports.
-  - Related docs: [API_REFERENCE](../api/reference), [SECURITY_RUNTIME](../security/runtime)
-- `/audit/[id]` - Audit session detail view (findings, events, report export).
-  - Related docs: [API_REFERENCE](../api/reference)
-- `/audit/new` - Launch a new audit session.
-  - Related docs: [API_REFERENCE](../api/reference)
-- `/audit/templates` - Audit templates and presets.
-  - Related docs: [GAUNTLET](../guides/gauntlet), [FEATURES](../guides/features)
 - `/network` - Agent relationship network visualization.
   - Related docs: [FEATURES](../guides/features), [AGENT_SELECTION](../core-concepts/agent-selection)
 - `/tournaments` - Agent tournaments and rankings dashboard.

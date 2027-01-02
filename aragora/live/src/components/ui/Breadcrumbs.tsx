@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { isHiddenTool } from '@/lib/hiddenTools';
 
 interface BreadcrumbItem {
   label: string;
@@ -160,7 +161,7 @@ function generateBreadcrumbs(pathname: string, hideHome: boolean): BreadcrumbIte
     const isLast = i === segments.length - 1;
     items.push({
       label: getLabel(segment),
-      href: isLast ? undefined : currentPath,
+      href: isLast || isHiddenTool(currentPath) ? undefined : currentPath,
     });
   }
 
