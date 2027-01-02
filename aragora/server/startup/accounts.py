@@ -7,10 +7,10 @@ So until both can be read from PostgreSQL, using either raises
 :class:`MembershipLookupError`, which a request answers with 503. The same happens when
 PostgreSQL stops answering later.
 
-This is for servers that call :func:`open_accounts`; any other keeps the fallback above. No
-server calls it yet. Call it before taking requests, and after anything else that sets or
-registers a user store, because the last one set is used. Stop what it returns when the
-server stops.
+This is for servers that call :func:`open_accounts`, such as the combined HTTP and WebSocket
+server; any other keeps the fallback above. Call it before taking requests, and after
+anything else that sets or registers a user store, because the last one set is used. Stop
+what it returns when the server stops.
 
 They have their own connections, because opening the shared pool would also move every other
 store that is now in a local file to PostgreSQL, without the records saved in that file.

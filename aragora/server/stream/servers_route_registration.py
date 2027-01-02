@@ -223,6 +223,7 @@ class RouteRegistrationMixin:
 
     # Attributes provided by the host class (declared for type checking)
     if TYPE_CHECKING:
+        _cors_headers: Any
         _handle_options: Any
         _handle_leaderboard: Any
         _handle_matches_recent: Any
@@ -253,6 +254,7 @@ class RouteRegistrationMixin:
         _running: Any
         _stop_event: Any
         host: Any
+        nomic_dir: Any
         port: Any
 
     def _add_versioned_routes(self, app: Any, routes: list) -> None:
@@ -288,8 +290,6 @@ class RouteRegistrationMixin:
 
     async def start(self) -> None:
         """Start the unified HTTP+WebSocket server."""
-        import aiohttp.web as web
-
         # Initialize error monitoring (no-op if SENTRY_DSN not set)
         try:
             from aragora.server.error_monitoring import init_monitoring
@@ -299,10 +299,31 @@ class RouteRegistrationMixin:
         except ImportError:
             pass  # sentry-sdk not installed
 
+        from aragora.server.startup.accounts import open_accounts
+        from aragora.server.stream.sign_in import register_local_accounts
+        from aragora.tenancy.membership import register_user_store, registered_user_store
+
+        local_accounts = None
+        accounts_database = await open_accounts()
+        try:
+            if self.nomic_dir:
+                local_accounts = await asyncio.to_thread(register_local_accounts, self.nomic_dir)
+            await self._serve()
+        finally:
+            if accounts_database:
+                await asyncio.to_thread(accounts_database.stop)
+            if local_accounts is not None and registered_user_store() is local_accounts:
+                register_user_store(None)
+
+    async def _serve(self) -> None:
+        import aiohttp.web as web
+
+        from aragora.server.stream.sign_in import unreadable_accounts_answer_503
+
         self._running = True
 
         # Create aiohttp app
-        app = web.Application()
+        app = web.Application(middlewares=[unreadable_accounts_answer_503(self._cors_headers)])
 
         # Add OPTIONS handler for CORS preflight
         app.router.add_route("OPTIONS", "/{path:.*}", self._handle_options)

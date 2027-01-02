@@ -50,6 +50,7 @@ from aragora.server.handlers.payments.stripe import (
     handle_stripe_webhook,
     handle_void,
 )
+from aragora.server.startup.accounts import _UnreadableAccounts
 
 
 # ===========================================================================
@@ -1348,6 +1349,38 @@ class TestHandleStripeWebhook:
         assert _status(resp) == 200
         data = _body(resp)
         assert data["processing_error"] is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "event_type, data",
+        [
+            ("checkout.session.completed", {"metadata": {"org_id": "org-1"}, "subscription": "s"}),
+            ("customer.subscription.updated", {"id": "s", "status": "canceled"}),
+            ("customer.subscription.deleted", {"id": "s"}),
+        ],
+    )
+    async def test_webhook_is_sent_again_while_accounts_cannot_be_read(
+        self, mock_stripe_connector, event_type, data, caplog
+    ):
+        event = MockStripeEvent(type=event_type)
+        event.data.object._data = data
+        mock_stripe_connector.construct_webhook_event = AsyncMock(return_value=event)
+        request = create_mock_request(
+            raw_payload=b"{}", headers={"Stripe-Signature": "t=123,v1=abc"}
+        )
+        with (
+            patch(f"{PKG}.get_stripe_connector", return_value=mock_stripe_connector),
+            patch(f"{PKG}._is_duplicate_webhook", return_value=False),
+            patch(f"{PKG}._mark_webhook_processed") as processed,
+            patch(
+                "aragora.storage.user_store.singleton.get_user_store",
+                return_value=_UnreadableAccounts(),
+            ),
+        ):
+            resp = await handle_stripe_webhook(request)
+        assert _status(resp) == 503
+        processed.assert_not_called()
+        assert f"send {event_type} (id={event.id}) again" in caplog.text
 
     @pytest.mark.asyncio
     async def test_webhook_idempotency_check_failure_continues(self, mock_stripe_connector):
