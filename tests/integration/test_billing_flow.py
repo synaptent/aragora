@@ -712,6 +712,7 @@ class TestBillingErrorHandling:
             },
             headers={"Authorization": f"Bearer {tokens.access_token}"},
         )
+        request.user_store = user_store
 
         # Mock user for permission check
         user = MagicMock()
@@ -746,6 +747,7 @@ class TestBillingErrorHandling:
             },
             headers={"Authorization": f"Bearer {tokens.access_token}"},
         )
+        request.user_store = user_store
 
         user = MagicMock()
         user.user_id = test_user.id
