@@ -33,7 +33,7 @@ Aragora has no certification for any of these, and no outside party has assessed
 | GDPR | Mappable | See the article mapping below |
 | SOC 2 Type II | Mappable, not certified | Controls documented below |
 | HIPAA | Partial | Technical safeguards below. Aragora offers no Business Associate Agreement |
-| EU AI Act | Supported | Risk assessment available |
+| EU AI Act | Mappable | Risk assessment available |
 | CCPA | Mappable | See the consumer rights below |
 | ISO 27001 | Mappable | Controls align with Annex A |
 
@@ -196,7 +196,7 @@ consent_record = {
 | Control | C# | Aragora Implementation |
 |---------|-----|------------------------|
 | Confidential info identification | C1.1 | Data classification |
-| Confidential info protection | C1.2 | Encryption at rest/transit |
+| Confidential info protection | C1.2 | Encryption of stored secrets, TLS |
 
 #### Privacy
 
@@ -257,7 +257,7 @@ python scripts/compliance_report.py --framework soc2 --output soc2_evidence.json
 |-----------|---|-------|
 | Facility access | 164.310(a)(1) | Cloud provider responsibility |
 | Workstation use | 164.310(b) | Customer responsibility |
-| Device controls | 164.310(d)(1) | Encryption at rest |
+| Device controls | 164.310(d)(1) | Encryption of stored secrets |
 
 ### HIPAA-Ready Configuration
 

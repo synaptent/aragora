@@ -192,7 +192,7 @@ For users outside the US, we rely on:
 
 ### EU/EEA Users
 
-EU/EEA users have rights to access, correct, delete, and restrict the use of their data.
+EU/EEA users have the rights listed under [Your Rights](#your-rights).
 
 ---
 
