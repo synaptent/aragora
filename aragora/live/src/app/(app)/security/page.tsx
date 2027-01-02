@@ -23,8 +23,8 @@ const ASSESSMENTS = [
 const SECURITY_FEATURES = [
   {
     icon: '🔐',
-    title: 'Encryption of Stored Secrets',
-    description: 'AES-256-GCM for secrets such as webhook secrets and MFA secrets. A production server needs an encryption key to start.',
+    title: 'Encryption',
+    description: 'AES-256-GCM for some stored secrets, such as webhook secrets. A production server needs an encryption key to start.',
   },
   {
     icon: '🔒',

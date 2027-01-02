@@ -133,9 +133,9 @@ const CATEGORIES: FeatureCategory[] = [
   {
     id: 'security',
     title: 'Security',
-    description: 'Encryption of stored secrets, RBAC, and anomaly detection',
+    description: 'Encryption of some stored secrets, RBAC, and anomaly detection',
     features: [
-      { name: 'AES-256-GCM Encryption', description: 'Encryption of secrets such as webhook secrets and MFA secrets', status: 'active', href: '/security' },
+      { name: 'AES-256-GCM Encryption', description: 'Encryption of secrets such as webhook secrets', status: 'active', href: '/security' },
       { name: 'Key Rotation', description: 'Automated cryptographic key rotation pipeline', status: 'active', href: '/security' },
       { name: 'SSRF Protection', description: 'Safe HTTP wrapper preventing server-side request forgery', status: 'active', href: '/security-scan' },
       { name: 'Anomaly Detection', description: 'Real-time security anomaly detection and alerting', status: 'active', href: '/security-scan' },
