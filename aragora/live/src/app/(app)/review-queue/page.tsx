@@ -115,7 +115,7 @@ export default function ReviewQueuePage() {
         <div
           role="status"
           data-testid="review-queue-inbox-zero"
-          className="fixed bottom-6 right-6 z-30 rounded-xl border px-5 py-4 shadow-xl"
+          className="fixed bottom-[calc(1.5rem+var(--offline-notice-height,0px))] right-6 z-30 rounded-xl border px-5 py-4 shadow-xl"
           style={{
             borderColor: 'var(--accent)',
             backgroundColor: 'var(--surface-elevated)',

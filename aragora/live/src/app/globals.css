@@ -318,6 +318,7 @@ body {
   color: var(--text);
   line-height: 1.6;
   min-height: 100vh;
+  padding-bottom: var(--offline-notice-height, 0px);
   font-feature-settings: 'liga' 1, 'calt' 1;
 }
 

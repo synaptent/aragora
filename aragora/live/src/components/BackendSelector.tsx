@@ -157,6 +157,7 @@ export function BackendSelector({ onChange, compact = false }: BackendSelectorPr
               key={key}
               onClick={() => !isDisabled && handleSelect(key)}
               disabled={isDisabled}
+              aria-pressed={isSelected}
               className={`flex-1 p-2 border font-theme-data text-left transition-colors ${
                 isSelected
                   ? key === 'production'
@@ -169,7 +170,7 @@ export function BackendSelector({ onChange, compact = false }: BackendSelectorPr
             >
               <div className="text-sm font-bold flex items-center gap-2">
                 {config.label}
-                {isSelected && <span>✓</span>}
+                {isSelected && <span className="text-xs font-normal">selected</span>}
                 {key === 'development' && devAvailable === false && (
                   <span className="text-warning text-xs">OFFLINE</span>
                 )}

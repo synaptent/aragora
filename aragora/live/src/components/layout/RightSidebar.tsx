@@ -15,7 +15,7 @@ export function RightSidebar() {
 
   return (
     <aside
-      className="fixed top-12 right-0 h-[calc(100vh-48px)] bg-[var(--surface)] border-l border-[var(--border)] z-30 transition-all duration-200 overflow-hidden"
+      className="fixed top-12 right-0 h-[calc(100vh-48px-var(--offline-notice-height,0px))] bg-[var(--surface)] border-l border-[var(--border)] z-30 transition-all duration-200 overflow-hidden"
       style={{ width: rightSidebarWidth }}
     >
       <div className="flex flex-col h-full">

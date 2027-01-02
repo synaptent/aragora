@@ -758,7 +758,7 @@ export function LiveDebateView({
       {userScrolled && status === 'streaming' && (
         <button
           onClick={onResumeAutoScroll}
-          className="fixed bottom-4 right-4 px-3 py-2 bg-[var(--accent)] text-bg font-theme-data text-xs z-50
+          className="fixed bottom-[calc(1rem+var(--offline-notice-height,0px))] right-4 px-3 py-2 bg-[var(--accent)] text-bg font-theme-data text-xs z-50
                      hover:bg-[var(--accent)]/80 transition-colors shadow-lg border border-[var(--accent)]/50"
         >
           {'>'} RESUME AUTO-SCROLL

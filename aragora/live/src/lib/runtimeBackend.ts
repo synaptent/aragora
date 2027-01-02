@@ -17,7 +17,7 @@ export const BACKENDS: Record<BackendType, BackendConfig> = {
     ws: 'wss://api.aragora.ai/ws',
     controlPlaneWs: 'wss://api.aragora.ai/api/control-plane/stream',
     label: 'PROD',
-    description: 'AWS Lightsail (always-on)',
+    description: "Aragora's hosted server",
   },
   development: {
     api: 'https://api-dev.aragora.ai',

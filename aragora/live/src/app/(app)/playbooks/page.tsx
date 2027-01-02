@@ -253,7 +253,7 @@ export default function PlaybooksPage() {
 
       {/* Success toast */}
       {launchSuccess && (
-        <div className="fixed bottom-6 right-6 z-50 bg-emerald-500/20 border border-emerald-500/40 px-4 py-3 text-sm font-theme-data text-emerald-400 animate-pulse">
+        <div className="fixed bottom-[calc(1.5rem+var(--offline-notice-height,0px))] right-6 z-50 bg-emerald-500/20 border border-emerald-500/40 px-4 py-3 text-sm font-theme-data text-emerald-400 animate-pulse">
           Playbook launched! Run ID: {launchSuccess}
         </div>
       )}
