@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -39,6 +40,18 @@ from aragora.connectors.model_base import ConnectorDataclass
 from aragora.resilience import CircuitBreaker
 
 logger = logging.getLogger(__name__)
+
+
+def _decimal(value: Any) -> Decimal:
+    """Parse a Gusto amount, which is null or missing until it has been calculated."""
+    return Decimal(str(value or 0))
+
+
+class UnsupportedPayrollError(ValueError):
+    """A payroll that cannot be turned into a correct journal entry.
+
+    The message is safe to show to the caller: it holds no employee names or amounts.
+    """
 
 
 class PayrollStatus(str, Enum):
@@ -131,6 +144,7 @@ class PayrollItem(ConnectorDataclass):
         "employer_suta",
         "employer_401k_match",
         "employer_health",
+        "unrecognized",
     }
 
     employee_id: str
@@ -161,6 +175,9 @@ class PayrollItem(ConnectorDataclass):
     employer_suta: Decimal = Decimal("0")
     employer_401k_match: Decimal = Decimal("0")
     employer_health: Decimal = Decimal("0")
+
+    # Parts of local_tax and other_deductions, by the name Gusto gives the tax or benefit
+    unrecognized: dict[str, Decimal] = field(default_factory=dict)
 
     @property
     def net_pay(self) -> Decimal:
@@ -202,7 +219,18 @@ class PayrollRun(ConnectorDataclass):
     """A payroll run (pay period)."""
 
     _include_none = True
-    _exclude_fields = {"total_deductions", "total_reimbursements", "payroll_items", "created_at"}
+    _exclude_fields = {
+        "total_deductions",
+        "total_reimbursements",
+        "total_owners_draw",
+        "total_imputed_pay",
+        "total_cash_tips",
+        "total_garnishments",
+        "total_employer_benefits",
+        "company_taxes",
+        "payroll_items",
+        "created_at",
+    }
 
     id: str
     company_id: str
@@ -218,6 +246,14 @@ class PayrollRun(ConnectorDataclass):
     total_employee_taxes: Decimal = Decimal("0")
     total_deductions: Decimal = Decimal("0")
     total_reimbursements: Decimal = Decimal("0")
+    total_owners_draw: Decimal = Decimal("0")
+    total_imputed_pay: Decimal = Decimal("0")
+    total_cash_tips: Decimal = Decimal("0")
+    total_garnishments: Decimal = Decimal("0")
+    total_employer_benefits: Decimal = Decimal("0")
+
+    # Part of total_employer_taxes that Gusto does not attribute to an employee
+    company_taxes: Decimal = Decimal("0")
 
     # Individual entries
     payroll_items: list[PayrollItem] = field(default_factory=list)
@@ -701,7 +737,7 @@ class GustoConnector:
 
             # Determine employment type
             emp_type = EmploymentType.FULL_TIME
-            if item.get("employment_status") == "part_time":
+            if (item.get("current_employment_status") or "").startswith("part_time"):
                 emp_type = EmploymentType.PART_TIME
 
             # Determine pay type
@@ -711,16 +747,16 @@ class GustoConnector:
 
             employees.append(
                 Employee(
-                    id=str(item["id"]),
-                    first_name=item.get("first_name", ""),
-                    last_name=item.get("last_name", ""),
-                    email=item.get("email", ""),
+                    id=str(item["uuid"]),
+                    first_name=item.get("first_name") or "",
+                    last_name=item.get("last_name") or "",
+                    email=item.get("email") or "",
                     employment_type=emp_type,
                     pay_type=pay_type,
                     department=item.get("department"),
                     job_title=item.get("jobs", [{}])[0].get("title") if item.get("jobs") else None,
                     hire_date=(
-                        date.fromisoformat(item["hire_date"]) if item.get("hire_date") else None
+                        date.fromisoformat(item["hired_at"]) if item.get("hired_at") else None
                     ),
                     is_active=not item.get("terminated", False),
                 )
@@ -743,52 +779,62 @@ class GustoConnector:
             raise ConnectorAuthError("Not authenticated", connector_name="gusto")
 
         # Build query params
-        params = []
+        params = ["include=totals"]
         if start_date:
             params.append(f"start_date={start_date.isoformat()}")
         if end_date:
             params.append(f"end_date={end_date.isoformat()}")
         if processed_only:
             params.append("processed=true")
+        else:
+            # Gusto returns only processed payrolls unless both are requested.
+            params.append("processing_statuses=processed,unprocessed")
 
-        query = "&".join(params)
-        endpoint = f"/v1/companies/{self._credentials.company_id}/payrolls"
-        if query:
-            endpoint += f"?{query}"
+        _, records = await self._get_all_pages(
+            f"/v1/companies/{self._credentials.company_id}/payrolls?{'&'.join(params)}"
+        )
 
-        _, records = await self._get_all_pages(endpoint)
+        return [self._parse_payroll(record, self._credentials.company_id) for record in records]
 
-        payrolls = []
-        for item in records:
-            status = PayrollStatus.PROCESSED if item.get("processed") else PayrollStatus.UNPROCESSED
-            if item.get("cancelled"):
-                status = PayrollStatus.CANCELLED
+    @staticmethod
+    def _parse_payroll(record: dict[str, Any], company_id: str) -> PayrollRun:
+        """Convert a Gusto payroll, leaving out its employee compensations."""
+        status = PayrollStatus.PROCESSED if record.get("processed") else PayrollStatus.UNPROCESSED
+        if record.get("cancelled"):
+            status = PayrollStatus.CANCELLED
 
-            payrolls.append(
-                PayrollRun(
-                    id=str(item["id"]),
-                    company_id=self._credentials.company_id,
-                    pay_period_start=date.fromisoformat(item["pay_period"]["start_date"]),
-                    pay_period_end=date.fromisoformat(item["pay_period"]["end_date"]),
-                    check_date=date.fromisoformat(item["check_date"]),
-                    status=status,
-                    total_gross_pay=Decimal(str(item.get("totals", {}).get("gross_pay", 0))),
-                    total_net_pay=Decimal(str(item.get("totals", {}).get("net_pay", 0))),
-                    total_employer_taxes=Decimal(
-                        str(item.get("totals", {}).get("employer_taxes", 0))
-                    ),
-                    total_employee_taxes=Decimal(
-                        str(item.get("totals", {}).get("employee_taxes", 0))
-                    ),
-                    processed_at=(
-                        datetime.fromisoformat(item["processed_date"])
-                        if item.get("processed_date")
-                        else None
-                    ),
-                )
-            )
-
-        return payrolls
+        totals = record.get("totals") or {}
+        return PayrollRun(
+            id=str(record["uuid"]),
+            company_id=company_id,
+            pay_period_start=date.fromisoformat(record["pay_period"]["start_date"]),
+            pay_period_end=date.fromisoformat(record["pay_period"]["end_date"]),
+            check_date=date.fromisoformat(record["check_date"]),
+            status=status,
+            total_gross_pay=_decimal(totals.get("gross_pay")),
+            total_net_pay=_decimal(totals.get("net_pay")),
+            total_employer_taxes=_decimal(totals.get("employer_taxes")),
+            total_employee_taxes=_decimal(totals.get("employee_taxes")),
+            total_reimbursements=_decimal(totals.get("reimbursements")),
+            total_owners_draw=_decimal(totals.get("owners_draw")),
+            total_imputed_pay=_decimal(totals.get("imputed_pay")),
+            total_cash_tips=_decimal(totals.get("employee_cash_tips")),
+            total_garnishments=_decimal(totals.get("other_deductions")),
+            total_employer_benefits=_decimal(totals.get("benefits")),
+            company_taxes=sum(
+                (
+                    _decimal(tax.get("amount"))
+                    for tax in record.get("company_taxes") or []
+                    if tax.get("employer")
+                ),
+                Decimal("0"),
+            ),
+            processed_at=(
+                datetime.fromisoformat(record["processed_date"])
+                if record.get("processed_date")
+                else None
+            ),
+        )
 
     async def get_payroll(self, payroll_id: str) -> PayrollRun | None:
         """Get detailed payroll run with employee items."""
@@ -796,98 +842,82 @@ class GustoConnector:
             raise ConnectorAuthError("Not authenticated", connector_name="gusto")
 
         response, compensations = await self._get_all_pages(
-            f"/v1/companies/{self._credentials.company_id}/payrolls/{payroll_id}",
+            f"/v1/companies/{self._credentials.company_id}/payrolls/{payroll_id}"
+            "?include=benefits,taxes",
             records_key="employee_compensations",
         )
 
         if not response:
             return None
 
-        status = PayrollStatus.PROCESSED if response.get("processed") else PayrollStatus.UNPROCESSED
+        payroll = self._parse_payroll(response, self._credentials.company_id)
+        payroll.payroll_items = [self._parse_compensation(record) for record in compensations]
+        return payroll
 
-        payroll = PayrollRun(
-            id=str(response["id"]),
-            company_id=self._credentials.company_id,
-            pay_period_start=date.fromisoformat(response["pay_period"]["start_date"]),
-            pay_period_end=date.fromisoformat(response["pay_period"]["end_date"]),
-            check_date=date.fromisoformat(response["check_date"]),
-            status=status,
-            total_gross_pay=Decimal(str(response.get("totals", {}).get("gross_pay", 0))),
-            total_net_pay=Decimal(str(response.get("totals", {}).get("net_pay", 0))),
-            total_employer_taxes=Decimal(str(response.get("totals", {}).get("employer_taxes", 0))),
-            total_employee_taxes=Decimal(str(response.get("totals", {}).get("employee_taxes", 0))),
+    @classmethod
+    def _parse_compensation(cls, record: dict[str, Any]) -> PayrollItem:
+        """Convert one employee's part of a Gusto payroll."""
+        names = (record.get("first_name"), record.get("last_name"))
+        item = PayrollItem(
+            employee_id=str(record["employee_uuid"]),
+            employee_name=" ".join(name for name in names if name),
+            gross_pay=_decimal(record.get("gross_pay")),
         )
 
-        # Parse employee compensations
-        for emp_comp in compensations:
-            employee = emp_comp.get("employee", {})
-            fixed_comps = emp_comp.get("fixed_compensations", [])
-            hourly_comps = emp_comp.get("hourly_compensations", [])
-            taxes = emp_comp.get("taxes", [])
-            benefits = emp_comp.get("benefits", [])
+        def add_unrecognized(name: str, amount: Decimal) -> None:
+            if amount:
+                # Companies can name their own benefits, and these names reach error messages.
+                name = " ".join(name.split())[:80] or "unnamed item"
+                item.unrecognized[name] = item.unrecognized.get(name, Decimal("0")) + amount
 
-            # Calculate earnings
-            gross: Decimal = sum(
-                (Decimal(str(c.get("amount", 0))) for c in fixed_comps),
-                Decimal("0"),
-            )
-            gross += sum(
-                (
-                    Decimal(str(c.get("hours", 0)))
-                    * Decimal(str(c.get("compensation_multiplier", 1)))
-                    for c in hourly_comps
-                ),
-                Decimal("0"),
-            )
+        for tax in record.get("taxes") or []:
+            tax_name = tax.get("name") or "unnamed tax"
+            tax_field = cls._tax_field(tax_name, bool(tax.get("employer")))
+            amount = _decimal(tax.get("amount"))
+            setattr(item, tax_field, getattr(item, tax_field) + amount)
+            if tax_field == "local_tax":
+                add_unrecognized(tax_name, amount)
 
-            item = PayrollItem(
-                employee_id=str(employee.get("id", "")),
-                employee_name=f"{employee.get('first_name', '')} {employee.get('last_name', '')}",
-                gross_pay=gross,
-            )
+        for benefit in record.get("benefits") or []:
+            name = re.sub(r"[()]", "", benefit.get("name") or "").lower()
+            deduction = _decimal(benefit.get("employee_deduction"))
+            contribution = _decimal(benefit.get("company_contribution"))
 
-            # Parse taxes
-            for tax in taxes:
-                tax_name = tax.get("name", "").lower()
-                amount = Decimal(str(tax.get("amount", 0)))
+            if "401k" in name or "retirement" in name:
+                item.retirement_401k += deduction
+                item.employer_401k_match += contribution
+            else:
+                # The journal entry has one line for all other company-paid benefits.
+                item.employer_health += contribution
+                is_account = re.search(r"\b(hsa|fsa|savings|spending)\b", name)
+                if re.search(r"\b(health|medical|dental|vision)\b", name) and not is_account:
+                    item.health_insurance += deduction
+                else:
+                    add_unrecognized(benefit.get("name") or "unnamed benefit", deduction)
 
-                if "federal" in tax_name:
-                    if tax.get("employer"):
-                        item.employer_futa = amount
-                    else:
-                        item.federal_tax = amount
-                elif "state" in tax_name:
-                    if tax.get("employer"):
-                        item.employer_suta = amount
-                    else:
-                        item.state_tax = amount
-                elif "social security" in tax_name:
-                    if tax.get("employer"):
-                        item.employer_ss = amount
-                    else:
-                        item.social_security = amount
-                elif "medicare" in tax_name:
-                    if tax.get("employer"):
-                        item.employer_medicare = amount
-                    else:
-                        item.medicare = amount
+        if record.get("net_pay") is not None:
+            # Gusto's net pay also excludes garnishments, cash tips and any benefit
+            # deduction that is not recognized above or that the token cannot read.
+            item.other_deductions = item.net_pay - _decimal(record["net_pay"])
 
-            # Parse benefits
-            for benefit in benefits:
-                benefit_name = benefit.get("name", "").lower()
-                emp_amount = Decimal(str(benefit.get("employee_deduction", 0)))
-                er_amount = Decimal(str(benefit.get("company_contribution", 0)))
+        return item
 
-                if "401k" in benefit_name or "retirement" in benefit_name:
-                    item.retirement_401k = emp_amount
-                    item.employer_401k_match = er_amount
-                elif "health" in benefit_name or "medical" in benefit_name:
-                    item.health_insurance = emp_amount
-                    item.employer_health = er_amount
-
-            payroll.payroll_items.append(item)
-
-        return payroll
+    @staticmethod
+    def _tax_field(name: str, employer: bool) -> str:
+        """Choose the PayrollItem field that a Gusto tax adds to."""
+        name = name.lower()
+        if "social security" in name:
+            return "employer_ss" if employer else "social_security"
+        if "medicare" in name:
+            return "employer_medicare" if employer else "medicare"
+        if "federal" in name or "futa" in name:
+            return "employer_futa" if employer else "federal_tax"
+        if employer:
+            # The journal entry has one line for all employer taxes.
+            return "employer_suta"
+        if "state" in name or not {"sdi", "sui"}.isdisjoint(name.split()):
+            return "state_tax"
+        return "local_tax"
 
     # =========================================================================
     # Journal Entry Generation
@@ -917,6 +947,10 @@ class GustoConnector:
 
         Returns:
             JournalEntry ready for QBO
+
+        Raises:
+            ValueError: If the payroll has amounts that these lines cannot represent, or
+                its items do not add up to its totals, so the entry would be wrong.
         """
         mappings = account_mappings or self._account_mappings
 
@@ -929,26 +963,89 @@ class GustoConnector:
         total_gross = Decimal("0")
         total_federal = Decimal("0")
         total_state = Decimal("0")
+        total_local = Decimal("0")
         total_401k = Decimal("0")
         total_health = Decimal("0")
         total_ss = Decimal("0")
         total_medicare = Decimal("0")
-        total_employer_taxes = Decimal("0")
+        total_other_deductions = Decimal("0")
+        total_item_reimbursements = Decimal("0")
+        total_net = Decimal("0")
+        unrecognized: dict[str, Decimal] = {}
+        total_employer_taxes = payroll.company_taxes
         total_employer_benefits = Decimal("0")
 
         for item in payroll.payroll_items:
             total_gross += item.gross_pay
             total_federal += item.federal_tax
             total_state += item.state_tax
+            total_local += item.local_tax
             total_401k += item.retirement_401k
             total_health += item.health_insurance
             total_ss += item.social_security
             total_medicare += item.medicare
+            total_other_deductions += item.other_deductions
+            total_item_reimbursements += item.reimbursements
+            total_net += item.net_pay
+            for name, amount in item.unrecognized.items():
+                unrecognized[name] = unrecognized.get(name, Decimal("0")) + amount
 
             total_employer_taxes += (
                 item.employer_ss + item.employer_medicare + item.employer_futa + item.employer_suta
             )
             total_employer_benefits += item.employer_401k_match + item.employer_health
+
+        total_fica = total_ss + total_medicare
+        total_employee_taxes = total_federal + total_state + total_local + total_fica
+
+        unidentified_deductions = (
+            total_local
+            + total_other_deductions
+            - sum(unrecognized.values())
+            - payroll.total_cash_tips
+            - payroll.total_garnishments
+        )
+        unsupported = [
+            label
+            for label, amount in (
+                ("reimbursements", payroll.total_reimbursements or total_item_reimbursements),
+                ("owner's draw", payroll.total_owners_draw),
+                ("imputed pay", payroll.total_imputed_pay),
+                ("cash tips", payroll.total_cash_tips),
+                ("garnishments or other employee deductions", payroll.total_garnishments),
+                *unrecognized.items(),
+                ("deductions that Gusto did not identify", unidentified_deductions),
+            )
+            if amount
+        ]
+        unsupported += [
+            f"{label} that do not add up to the payroll total"
+            for label, itemized, total in (
+                ("net pay amounts", total_net, payroll.total_net_pay),
+                ("employee taxes", total_employee_taxes, payroll.total_employee_taxes),
+                ("employer taxes", total_employer_taxes, payroll.total_employer_taxes),
+                ("employer benefits", total_employer_benefits, payroll.total_employer_benefits),
+            )
+            if itemized != total
+        ]
+        line_totals = (
+            total_gross,
+            total_net,
+            total_federal,
+            total_state,
+            total_fica,
+            total_401k,
+            total_health,
+            total_employer_taxes,
+            total_employer_benefits,
+        )
+        if min(line_totals) < 0:
+            unsupported.append("negative amounts")
+        if unsupported:
+            raise UnsupportedPayrollError(
+                f"Cannot generate a journal entry for payroll {payroll.id}: "
+                f"it has {', '.join(unsupported)}"
+            )
 
         # Debits
         if total_gross > 0:
@@ -978,9 +1075,9 @@ class GustoConnector:
             acct = mappings.get("state_tax_payable", self.DEFAULT_ACCOUNTS["state_tax_payable"])
             entry.add_credit(acct[0], acct[1], total_state, "State tax withholding")
 
-        if total_ss + total_medicare > 0:
+        if total_fica > 0:
             acct = mappings.get("federal_tax_payable", self.DEFAULT_ACCOUNTS["federal_tax_payable"])
-            entry.add_credit(acct[0], acct[1], total_ss + total_medicare, "FICA withholding")
+            entry.add_credit(acct[0], acct[1], total_fica, "FICA withholding")
 
         if total_401k > 0:
             acct = mappings.get("401k_payable", self.DEFAULT_ACCOUNTS["401k_payable"])
@@ -1077,10 +1174,11 @@ def get_mock_payroll_run() -> PayrollRun:
         pay_period_end=period_end,
         check_date=period_end + timedelta(days=5),
         status=PayrollStatus.PROCESSED,
-        total_gross_pay=Decimal("22500.00"),
-        total_net_pay=Decimal("16875.00"),
-        total_employer_taxes=Decimal("1721.25"),
-        total_employee_taxes=Decimal("4500.00"),
+        total_gross_pay=Decimal("10384.61"),
+        total_net_pay=Decimal("5974.81"),
+        total_employer_taxes=Decimal("794.41"),
+        total_employee_taxes=Decimal("3390.57"),
+        total_employer_benefits=Decimal("259.61"),
         payroll_items=[
             PayrollItem(
                 employee_id="emp_001",

@@ -24,6 +24,7 @@ Tests cover:
 from __future__ import annotations
 
 import asyncio
+import copy
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -42,6 +43,7 @@ from aragora.connectors.accounting.gusto import (
     PayrollRun,
     PayrollStatus,
     PayType,
+    UnsupportedPayrollError,
     get_mock_employees,
     get_mock_payroll_run,
 )
@@ -234,16 +236,16 @@ def sample_payroll_run(sample_payroll_item):
 def api_employee_data():
     """Sample API response data for an employee."""
     return {
-        "id": 12345,
+        "uuid": "employee-jane",
         "first_name": "Jane",
         "last_name": "Doe",
         "email": "jane.doe@company.com",
-        "employment_status": "full_time",
+        "current_employment_status": "full_time",
         "flsa_status": "Exempt",
         "terminated": False,
         "department": "Engineering",
         "jobs": [{"title": "Senior Engineer"}],
-        "hire_date": "2023-03-15",
+        "hired_at": "2023-03-15",
     }
 
 
@@ -251,9 +253,9 @@ def api_employee_data():
 def api_payroll_response():
     """Sample API response data for a payroll run."""
     return {
-        "id": 67890,
+        "uuid": "payroll-1",
+        "payroll_uuid": "payroll-1",
         "processed": True,
-        "cancelled": False,
         "pay_period": {
             "start_date": "2024-01-01",
             "end_date": "2024-01-14",
@@ -265,8 +267,147 @@ def api_payroll_response():
             "employer_taxes": "800.00",
             "employee_taxes": "2000.00",
         },
-        "processed_date": "2024-01-18T12:00:00",
+        "processed_date": "2024-01-18",
     }
+
+
+def _tax(name, amount, employer=False):
+    return {"name": name, "employer": employer, "amount": amount}
+
+
+def _benefit(name, deduction, contribution):
+    return {
+        "name": name,
+        "employee_deduction": deduction,
+        "company_contribution": contribution,
+        "imputed": False,
+    }
+
+
+@pytest.fixture
+def api_payroll_detail():
+    """A processed payroll in the shape Gusto documents for API version 2026-06-15."""
+    return {
+        "uuid": "payroll-1",
+        "payroll_uuid": "payroll-1",
+        "company_uuid": "company_123",
+        "off_cycle": False,
+        "processed": True,
+        "processed_date": "2024-01-18",
+        "pay_period": {"start_date": "2024-01-01", "end_date": "2024-01-14"},
+        "check_date": "2024-01-19",
+        "totals": {
+            "gross_pay": "7350.00",
+            "net_pay": "5052.02",
+            "check_amount": "5052.02",
+            "employer_taxes": "873.63",
+            "employee_taxes": "1790.48",
+            "benefits": "578.00",
+            "employee_benefits_deductions": "507.50",
+            "reimbursements": "0.00",
+            "owners_draw": "0.00",
+            "imputed_pay": "0.00",
+            "other_deductions": "0.00",
+            "employee_cash_tips": "0.00",
+        },
+        "company_taxes": [_tax("Company Payroll Tax", "10.00", employer=True)],
+        "employee_compensations": [
+            {
+                "employee_uuid": "employee-alice",
+                "first_name": "Alice",
+                "last_name": "Smith",
+                "excluded": False,
+                "gross_pay": "5500.00",
+                "net_pay": "3653.25",
+                "check_amount": "3653.25",
+                "payment_method": "Direct Deposit",
+                "fixed_compensations": [{"name": "Bonus", "amount": "500.00"}],
+                "hourly_compensations": [
+                    {
+                        "name": "Regular Hours",
+                        "hours": "72.000",
+                        "amount": "4500.00",
+                        "compensation_multiplier": 1.0,
+                        "flsa_status": "Exempt",
+                    },
+                ],
+                "paid_time_off": [
+                    {"name": "Vacation Hours", "hours": "8.000", "amount": "500.00"},
+                ],
+                "reimbursements": [],
+                "taxes": [
+                    _tax("Federal Income Tax", "700.00"),
+                    _tax("Social Security", "341.00"),
+                    _tax("Social Security", "341.00", employer=True),
+                    _tax("Medicare", "70.00"),
+                    _tax("Additional Medicare", "9.75"),
+                    _tax("Medicare", "79.75", employer=True),
+                    _tax("CA State Income Tax", "250.00"),
+                    _tax("CA SDI", "66.00"),
+                    _tax("FUTA", "33.00", employer=True),
+                    _tax("CA SUI", "187.00", employer=True),
+                    _tax("CA ETT", "5.50", employer=True),
+                ],
+                "benefits": [
+                    _benefit("401(k)", "275.00", "165.00"),
+                    _benefit("Medical Insurance", "120.00", "380.00"),
+                    _benefit("Dental Insurance", "15.00", "25.00"),
+                ],
+            },
+            {
+                "employee_uuid": "employee-bob",
+                "first_name": "Bob",
+                "last_name": "Jones",
+                "excluded": False,
+                "gross_pay": "1850.00",
+                "net_pay": "1398.77",
+                "check_amount": "1398.77",
+                "payment_method": "Direct Deposit",
+                "fixed_compensations": [],
+                "hourly_compensations": [
+                    {
+                        "name": "Regular Hours",
+                        "hours": "60.000",
+                        "amount": "1500.00",
+                        "compensation_multiplier": 1.0,
+                        "flsa_status": "Nonexempt",
+                    },
+                    {
+                        "name": "Overtime",
+                        "hours": "4.000",
+                        "amount": "150.00",
+                        "compensation_multiplier": 1.5,
+                        "flsa_status": "Nonexempt",
+                    },
+                ],
+                "paid_time_off": [
+                    {"name": "Sick Hours", "hours": "8.000", "amount": "200.00"},
+                ],
+                "reimbursements": [],
+                "taxes": [
+                    _tax("Federal Income Tax", "150.00"),
+                    _tax("Social Security", "114.70"),
+                    _tax("Social Security", "114.70", employer=True),
+                    _tax("Medicare", "26.83"),
+                    _tax("Medicare", "26.83", employer=True),
+                    _tax("CA State Income Tax", "40.00"),
+                    _tax("CA SDI", "22.20"),
+                    _tax("FUTA", "11.10", employer=True),
+                    _tax("CA SUI", "62.90", employer=True),
+                    _tax("CA ETT", "1.85", employer=True),
+                ],
+                "benefits": [
+                    _benefit("Roth 401(k)", "92.50", "0.00"),
+                    _benefit("Vision Insurance", "5.00", "8.00"),
+                ],
+            },
+        ],
+    }
+
+
+async def _load_payroll(connector, api_data):
+    connector._request = AsyncMock(return_value=api_data)
+    return await connector.get_payroll(api_data["uuid"])
 
 
 # =============================================================================
@@ -955,7 +1096,7 @@ class TestListEmployees:
     @pytest.mark.asyncio
     async def test_list_employees_active_only(self, authenticated_connector, api_employee_data):
         terminated_employee = dict(api_employee_data)
-        terminated_employee["id"] = 99999
+        terminated_employee["uuid"] = "employee-left"
         terminated_employee["terminated"] = True
 
         authenticated_connector._request = AsyncMock(
@@ -964,14 +1105,14 @@ class TestListEmployees:
 
         employees = await authenticated_connector.list_employees(active_only=True)
         assert len(employees) == 1
-        assert employees[0].id == "12345"
+        assert employees[0].id == "employee-jane"
 
     @pytest.mark.asyncio
     async def test_list_employees_include_terminated(
         self, authenticated_connector, api_employee_data
     ):
         terminated_employee = dict(api_employee_data)
-        terminated_employee["id"] = 99999
+        terminated_employee["uuid"] = "employee-left"
         terminated_employee["terminated"] = True
 
         authenticated_connector._request = AsyncMock(
@@ -982,24 +1123,34 @@ class TestListEmployees:
         assert len(employees) == 2
 
     @pytest.mark.asyncio
-    async def test_list_employees_part_time(self, authenticated_connector):
+    @pytest.mark.parametrize(
+        ("status", "expected"),
+        [
+            ("part_time_under_twenty_hours", EmploymentType.PART_TIME),
+            ("part_time_twenty_plus_hours", EmploymentType.PART_TIME),
+            ("full_time", EmploymentType.FULL_TIME),
+            ("variable", EmploymentType.FULL_TIME),
+            (None, EmploymentType.FULL_TIME),
+        ],
+    )
+    async def test_list_employees_employment_type(self, authenticated_connector, status, expected):
         api_data = {
-            "id": 100,
+            "uuid": "employee-100",
             "first_name": "Part",
             "last_name": "Timer",
             "email": "pt@example.com",
-            "employment_status": "part_time",
+            "current_employment_status": status,
             "flsa_status": "Nonexempt",
             "terminated": False,
             "department": "Support",
             "jobs": [{"title": "Support Agent"}],
-            "hire_date": "2023-06-01",
+            "hired_at": "2023-06-01",
         }
         authenticated_connector._request = AsyncMock(return_value=[api_data])
 
         employees = await authenticated_connector.list_employees()
         assert len(employees) == 1
-        assert employees[0].employment_type == EmploymentType.PART_TIME
+        assert employees[0].employment_type == expected
         assert employees[0].pay_type == PayType.HOURLY
 
     @pytest.mark.asyncio
@@ -1010,7 +1161,7 @@ class TestListEmployees:
 
         employees = await authenticated_connector.list_employees()
         emp = employees[0]
-        assert emp.id == "12345"
+        assert emp.id == "employee-jane"
         assert emp.first_name == "Jane"
         assert emp.last_name == "Doe"
         assert emp.email == "jane.doe@company.com"
@@ -1024,7 +1175,7 @@ class TestListEmployees:
     @pytest.mark.asyncio
     async def test_list_employees_no_jobs(self, authenticated_connector):
         api_data = {
-            "id": 200,
+            "uuid": "employee-200",
             "first_name": "No",
             "last_name": "Job",
             "email": "nj@example.com",
@@ -1044,7 +1195,9 @@ class TestListEmployees:
     @pytest.mark.asyncio
     async def test_list_employees_missing_optional_fields(self, authenticated_connector):
         api_data = {
-            "id": 300,
+            "uuid": "employee-300",
+            "first_name": None,
+            "email": None,
             "terminated": False,
         }
         authenticated_connector._request = AsyncMock(return_value=[api_data])
@@ -1077,18 +1230,19 @@ class TestPayrollOperations:
         payrolls = await authenticated_connector.list_payrolls()
         assert len(payrolls) == 1
         pr = payrolls[0]
-        assert pr.id == "67890"
+        assert pr.id == "payroll-1"
         assert pr.status == PayrollStatus.PROCESSED
         assert pr.pay_period_start == date(2024, 1, 1)
         assert pr.pay_period_end == date(2024, 1, 14)
         assert pr.check_date == date(2024, 1, 19)
         assert pr.total_gross_pay == Decimal("10000.00")
         assert pr.total_net_pay == Decimal("7500.00")
+        assert pr.processed_at == datetime(2024, 1, 18)
 
     @pytest.mark.asyncio
     async def test_list_payrolls_cancelled(self, authenticated_connector):
         api_data = {
-            "id": 111,
+            "uuid": "payroll-111",
             "processed": False,
             "cancelled": True,
             "pay_period": {"start_date": "2024-01-01", "end_date": "2024-01-14"},
@@ -1103,9 +1257,8 @@ class TestPayrollOperations:
     @pytest.mark.asyncio
     async def test_list_payrolls_unprocessed(self, authenticated_connector):
         api_data = {
-            "id": 222,
+            "uuid": "payroll-222",
             "processed": False,
-            "cancelled": False,
             "pay_period": {"start_date": "2024-02-01", "end_date": "2024-02-14"},
             "check_date": "2024-02-19",
             "totals": {},
@@ -1130,6 +1283,7 @@ class TestPayrollOperations:
         assert "start_date=2024-01-01" in endpoint
         assert "end_date=2024-03-31" in endpoint
         assert "processed=true" in endpoint
+        assert "include=totals" in endpoint
 
     @pytest.mark.asyncio
     async def test_get_payroll_not_authenticated(self, gusto_connector):
@@ -1143,104 +1297,77 @@ class TestPayrollOperations:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_get_payroll_with_employee_compensations(self, authenticated_connector):
-        api_data = {
-            "id": 333,
-            "processed": True,
-            "pay_period": {"start_date": "2024-01-01", "end_date": "2024-01-14"},
-            "check_date": "2024-01-19",
-            "totals": {
-                "gross_pay": "5000",
-                "net_pay": "3750",
-                "employer_taxes": "400",
-                "employee_taxes": "1000",
-            },
-            "employee_compensations": [
-                {
-                    "employee": {
-                        "id": 1,
-                        "first_name": "Alice",
-                        "last_name": "Smith",
-                    },
-                    "fixed_compensations": [
-                        {"amount": "5000"},
-                    ],
-                    "hourly_compensations": [],
-                    "taxes": [
-                        {"name": "Federal Income Tax", "amount": "800", "employer": False},
-                        {"name": "State Income Tax", "amount": "200", "employer": False},
-                        {"name": "Social Security", "amount": "310", "employer": False},
-                        {"name": "Social Security", "amount": "310", "employer": True},
-                        {"name": "Medicare", "amount": "72.50", "employer": False},
-                        {"name": "Medicare", "amount": "72.50", "employer": True},
-                        {"name": "Federal Unemployment Tax", "amount": "42", "employer": True},
-                        {"name": "State Unemployment Tax", "amount": "67.50", "employer": True},
-                    ],
-                    "benefits": [
-                        {
-                            "name": "401k Retirement Plan",
-                            "employee_deduction": "250",
-                            "company_contribution": "125",
-                        },
-                        {
-                            "name": "Health Insurance",
-                            "employee_deduction": "200",
-                            "company_contribution": "400",
-                        },
-                    ],
-                }
-            ],
-        }
-        authenticated_connector._request = AsyncMock(return_value=api_data)
+    async def test_get_payroll_with_employee_compensations(
+        self, authenticated_connector, api_payroll_detail
+    ):
+        payroll = await _load_payroll(authenticated_connector, api_payroll_detail)
 
-        payroll = await authenticated_connector.get_payroll("333")
-        assert payroll is not None
-        assert len(payroll.payroll_items) == 1
+        endpoint = authenticated_connector._request.call_args[0][1]
+        assert "/payrolls/payroll-1?include=benefits,taxes&" in endpoint
+        assert payroll.id == "payroll-1"
+        assert payroll.total_gross_pay == Decimal("7350.00")
+        assert payroll.company_taxes == Decimal("10.00")
+        assert payroll.processed_at == datetime(2024, 1, 18)
+        assert len(payroll.payroll_items) == 2
 
         item = payroll.payroll_items[0]
-        assert item.employee_id == "1"
+        assert item.employee_id == "employee-alice"
         assert item.employee_name == "Alice Smith"
-        assert item.gross_pay == Decimal("5000")
-        assert item.federal_tax == Decimal("800")
-        assert item.state_tax == Decimal("200")
-        assert item.social_security == Decimal("310")
-        assert item.medicare == Decimal("72.50")
-        assert item.employer_ss == Decimal("310")
-        assert item.employer_medicare == Decimal("72.50")
-        assert item.employer_futa == Decimal("42")
-        assert item.employer_suta == Decimal("67.50")
-        assert item.retirement_401k == Decimal("250")
-        assert item.employer_401k_match == Decimal("125")
-        assert item.health_insurance == Decimal("200")
-        assert item.employer_health == Decimal("400")
+        assert item.gross_pay == Decimal("5500.00")
+        assert item.federal_tax == Decimal("700.00")
+        assert item.state_tax == Decimal("316.00")
+        assert item.social_security == Decimal("341.00")
+        assert item.medicare == Decimal("79.75")
+        assert item.employer_ss == Decimal("341.00")
+        assert item.employer_medicare == Decimal("79.75")
+        assert item.employer_futa == Decimal("33.00")
+        assert item.employer_suta == Decimal("192.50")
+        assert item.retirement_401k == Decimal("275.00")
+        assert item.employer_401k_match == Decimal("165.00")
+        assert item.health_insurance == Decimal("135.00")
+        assert item.employer_health == Decimal("405.00")
+        assert item.other_deductions == 0
+        assert item.net_pay == Decimal("3653.25")
 
     @pytest.mark.asyncio
-    async def test_get_payroll_with_hourly_compensations(self, authenticated_connector):
-        api_data = {
-            "id": 444,
-            "processed": True,
-            "pay_period": {"start_date": "2024-01-01", "end_date": "2024-01-14"},
-            "check_date": "2024-01-19",
-            "totals": {},
-            "employee_compensations": [
-                {
-                    "employee": {"id": 2, "first_name": "Bob", "last_name": "Jones"},
-                    "fixed_compensations": [],
-                    "hourly_compensations": [
-                        {"hours": "80", "compensation_multiplier": "25"},
-                        {"hours": "10", "compensation_multiplier": "37.5"},
-                    ],
-                    "taxes": [],
-                    "benefits": [],
-                }
-            ],
-        }
-        authenticated_connector._request = AsyncMock(return_value=api_data)
+    async def test_get_payroll_uses_gusto_gross_pay_for_hourly_employee(
+        self, authenticated_connector, api_payroll_detail
+    ):
+        payroll = await _load_payroll(authenticated_connector, api_payroll_detail)
 
-        payroll = await authenticated_connector.get_payroll("444")
+        item = payroll.payroll_items[1]
+        assert item.gross_pay == Decimal("1850.00")
+        assert item.net_pay == Decimal("1398.77")
+
+    @pytest.mark.asyncio
+    async def test_get_payroll_before_calculation(
+        self, authenticated_connector, api_payroll_detail
+    ):
+        api_payroll_detail.update(processed=False, processed_date=None, totals=None)
+        del api_payroll_detail["company_taxes"]
+        compensation = api_payroll_detail["employee_compensations"][0]
+        compensation.update(first_name=None, last_name=None, gross_pay=None, net_pay=None)
+        del compensation["taxes"], compensation["benefits"]
+        api_payroll_detail["employee_compensations"] = [compensation]
+
+        payroll = await _load_payroll(authenticated_connector, api_payroll_detail)
+
+        assert payroll.status == PayrollStatus.UNPROCESSED
+        assert payroll.total_net_pay == 0
+        assert payroll.processed_at is None
+        assert payroll.payroll_items == [PayrollItem("employee-alice", "")]
+
+    @pytest.mark.asyncio
+    async def test_get_payroll_keeps_gusto_net_pay(
+        self, authenticated_connector, api_payroll_detail
+    ):
+        api_payroll_detail["employee_compensations"][0]["net_pay"] = "3553.25"
+
+        payroll = await _load_payroll(authenticated_connector, api_payroll_detail)
+
         item = payroll.payroll_items[0]
-        expected_gross = Decimal("80") * Decimal("25") + Decimal("10") * Decimal("37.5")
-        assert item.gross_pay == expected_gross
+        assert item.net_pay == Decimal("3553.25")
+        assert item.other_deductions == Decimal("100.00")
 
 
 # =============================================================================
@@ -1313,13 +1440,13 @@ class _FakeGustoAPI:
 
 
 def _api_employees(count):
-    return [{"id": n, "first_name": f"E{n}", "terminated": False} for n in range(count)]
+    return [{"uuid": str(n), "first_name": f"E{n}", "terminated": False} for n in range(count)]
 
 
 def _api_payrolls(count):
     return [
         {
-            "id": n,
+            "uuid": str(n),
             "processed": True,
             "pay_period": {"start_date": "2024-01-01", "end_date": "2024-01-14"},
             "check_date": "2024-01-19",
@@ -1331,8 +1458,11 @@ def _api_payrolls(count):
 def _api_compensations(count):
     return [
         {
-            "employee": {"id": n, "first_name": "E", "last_name": str(n)},
-            "fixed_compensations": [{"amount": "1000.00"}],
+            "employee_uuid": str(n),
+            "first_name": "E",
+            "last_name": str(n),
+            "gross_pay": "1000.00",
+            "net_pay": "800.00",
             "taxes": [
                 {"name": "Federal Income Tax", "amount": "100.00", "employer": False},
                 {"name": "Social Security", "amount": "62.00", "employer": False},
@@ -1340,7 +1470,7 @@ def _api_compensations(count):
             ],
             "benefits": [
                 {
-                    "name": "Health Insurance",
+                    "name": "Medical Insurance",
                     "employee_deduction": "38.00",
                     "company_contribution": "50.00",
                 }
@@ -1352,11 +1482,17 @@ def _api_compensations(count):
 
 def _payroll_envelope(count):
     return {
-        "id": 1,
+        "uuid": "1",
         "processed": True,
         "pay_period": {"start_date": "2024-01-01", "end_date": "2024-01-14"},
         "check_date": "2024-01-19",
-        "totals": {"gross_pay": str(1000 * count), "net_pay": str(800 * count)},
+        "totals": {
+            "gross_pay": str(1000 * count),
+            "net_pay": str(800 * count),
+            "employee_taxes": str(162 * count),
+            "employer_taxes": str(62 * count),
+            "benefits": str(50 * count),
+        },
     }
 
 
@@ -1422,7 +1558,13 @@ class TestPaging:
 
         assert [payroll.id for payroll in payrolls] == [str(n) for n in range(130)]
         assert api.queries == [
-            {"start_date": "2024-01-01", "processed": "true", "page": page, "per": "100"}
+            {
+                "include": "totals",
+                "start_date": "2024-01-01",
+                "processed": "true",
+                "page": page,
+                "per": "100",
+            }
             for page in ("1", "2")
         ]
 
@@ -1497,34 +1639,153 @@ class TestPaging:
 class TestJournalEntryGeneration:
     """Tests for generating QBO journal entries from payroll."""
 
-    def test_generate_journal_entry_basic(self, gusto_connector, sample_payroll_run):
-        entry = gusto_connector.generate_journal_entry(sample_payroll_run)
+    @pytest.mark.asyncio
+    async def test_generate_journal_entry(self, authenticated_connector, api_payroll_detail):
+        payroll = await _load_payroll(authenticated_connector, api_payroll_detail)
+
+        entry = authenticated_connector.generate_journal_entry(payroll)
+
         assert entry.date == date(2024, 1, 19)
-        assert "2024-01-01" in entry.memo
-        assert "2024-01-14" in entry.memo
-        assert len(entry.lines) > 0
+        assert entry.memo == "Payroll 2024-01-01 to 2024-01-14"
+        lines = [
+            (line["account_id"], line["description"], line["debit"], line["credit"])
+            for line in entry.lines
+        ]
+        assert lines == [
+            ("6700", "Gross wages", 7350.00, 0),
+            ("6710", "Employer payroll taxes", 873.63, 0),
+            ("6720", "Employer benefits", 578.00, 0),
+            ("1000", "Net pay - direct deposit", 0, 5052.02),
+            ("2110", "Federal tax withholding", 0, 850.00),
+            ("2120", "State tax withholding", 0, 378.20),
+            ("2110", "FICA withholding", 0, 562.28),
+            ("2130", "401k contributions", 0, 367.50),
+            ("2140", "Health insurance deductions", 0, 140.00),
+            ("2110", "Employer payroll taxes payable", 0, 873.63),
+            ("2140", "Employer benefits payable", 0, 578.00),
+        ]
+        assert sum(Decimal(str(line["debit"])) for line in entry.lines) == Decimal("8801.63")
+        assert sum(Decimal(str(line["credit"])) for line in entry.lines) == Decimal("8801.63")
 
-    def test_generate_journal_entry_debits(self, gusto_connector, sample_payroll_run):
-        entry = gusto_connector.generate_journal_entry(sample_payroll_run)
-        debits = [line for line in entry.lines if line["debit"] > 0]
-        assert len(debits) >= 1  # At least gross wages debit
-
-    def test_generate_journal_entry_credits(self, gusto_connector, sample_payroll_run):
-        entry = gusto_connector.generate_journal_entry(sample_payroll_run)
-        credits = [line for line in entry.lines if line["credit"] > 0]
-        assert len(credits) >= 1  # At least cash credit
-
-    def test_generate_journal_entry_custom_mappings(self, gusto_connector, sample_payroll_run):
+    @pytest.mark.asyncio
+    async def test_generate_journal_entry_custom_mappings(
+        self, authenticated_connector, api_payroll_detail
+    ):
+        payroll = await _load_payroll(authenticated_connector, api_payroll_detail)
         custom_mappings = {
             "gross_wages": ("7000", "Custom Wages Account"),
             "cash": ("1100", "Custom Bank Account"),
         }
-        entry = gusto_connector.generate_journal_entry(
-            sample_payroll_run, account_mappings=custom_mappings
+
+        entry = authenticated_connector.generate_journal_entry(
+            payroll, account_mappings=custom_mappings
         )
-        # Check that custom mappings were used
-        account_ids = {line["account_id"] for line in entry.lines}
-        assert "7000" in account_ids or "1100" in account_ids
+
+        assert {"7000", "1100"} <= {line["account_id"] for line in entry.lines}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("change", "reason"),
+        [
+            ("reimbursement", "reimbursements"),
+            ("owners_draw", "owner's draw"),
+            ("imputed_pay", "imputed pay"),
+            ("garnishment", "it has garnishments or other employee deductions"),
+            ("cash_tips", "it has cash tips"),
+            ("local_tax", "it has New York City Resident Tax"),
+            ("unlisted_benefit", "it has Kaiser Permanente"),
+            ("hidden_benefits", "it has deductions that Gusto did not identify"),
+            ("missing_company_tax", "employer taxes that do not add up"),
+            ("company_level_employee_tax", "employee taxes that do not add up"),
+            ("missing_employee", "net pay amounts that do not add up"),
+        ],
+    )
+    async def test_generate_journal_entry_rejects_unsupported_payroll(
+        self, authenticated_connector, api_payroll_detail, change, reason
+    ):
+        api_data = copy.deepcopy(api_payroll_detail)
+        totals = api_data["totals"]
+        alice, bob = api_data["employee_compensations"]
+        if change == "reimbursement":
+            totals.update(reimbursements="50.00", check_amount="5102.02")
+            alice.update(
+                reimbursements=[{"amount": "50.00", "description": "Travel"}],
+                check_amount="3703.25",
+            )
+        elif change == "owners_draw":
+            totals["owners_draw"] = "1000.00"
+        elif change == "imputed_pay":
+            totals.update(imputed_pay="40.00", benefits="618.00")
+            alice["benefits"].append(
+                {**_benefit("Group-Term Life Insurance", "0.00", "40.00"), "imputed": True}
+            )
+        elif change == "garnishment":
+            totals.update(net_pay="4952.02", other_deductions="100.00")
+            alice["net_pay"] = "3553.25"
+        elif change == "cash_tips":
+            totals.update(gross_pay="7400.00", employee_cash_tips="50.00")
+            alice["gross_pay"] = "5550.00"
+        elif change == "local_tax":
+            totals.update(net_pay="5032.02", employee_taxes="1810.48")
+            alice["taxes"].append(_tax("New York City Resident Tax", "20.00"))
+            alice["net_pay"] = "3633.25"
+        elif change == "unlisted_benefit":
+            totals.update(net_pay="5022.02", employee_benefits_deductions="537.50")
+            alice["benefits"].append(_benefit("Kaiser Permanente", "30.00", "0.00"))
+            alice["net_pay"] = "3623.25"
+        elif change == "hidden_benefits":
+            del alice["benefits"], bob["benefits"]
+        elif change == "missing_company_tax":
+            del api_data["company_taxes"]
+        elif change == "company_level_employee_tax":
+            totals["employee_taxes"] = "1795.48"
+            api_data["company_taxes"].append(_tax("Unassigned Tax", "5.00"))
+        elif change == "missing_employee":
+            api_data["employee_compensations"] = [alice]
+        payroll = await _load_payroll(authenticated_connector, api_data)
+
+        with pytest.raises(UnsupportedPayrollError, match="payroll payroll-1") as error:
+            authenticated_connector.generate_journal_entry(payroll)
+
+        message = str(error.value)
+        assert reason in message
+        assert "Alice" not in message and "Smith" not in message
+        assert ".00" not in message
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("name", "shown"),
+        [("Plan\r\nname " + "x" * 200, "Plan name " + "x" * 70), (" \n ", "unnamed item")],
+    )
+    async def test_unrecognized_names_are_short_and_on_one_line(
+        self, authenticated_connector, api_payroll_detail, name, shown
+    ):
+        api_payroll_detail["employee_compensations"][0]["benefits"].append(
+            _benefit(name, "30.00", "0.00")
+        )
+        payroll = await _load_payroll(authenticated_connector, api_payroll_detail)
+
+        with pytest.raises(UnsupportedPayrollError) as error:
+            authenticated_connector.generate_journal_entry(payroll)
+
+        assert f"it has {shown}, " in str(error.value)
+
+    def test_generate_journal_entry_rejects_negative_amounts(self, gusto_connector):
+        payroll = get_mock_payroll_run()
+        payroll.payroll_items = [
+            PayrollItem("e", "E", gross_pay=Decimal("-100"), federal_tax=Decimal("-10"))
+        ]
+        payroll.total_net_pay = Decimal("-90")
+        payroll.total_employer_taxes = payroll.total_employer_benefits = Decimal("0")
+
+        with pytest.raises(UnsupportedPayrollError, match="negative amounts"):
+            gusto_connector.generate_journal_entry(payroll)
+
+    def test_generate_journal_entry_from_mock_payroll(self, gusto_connector):
+        entry = gusto_connector.generate_journal_entry(get_mock_payroll_run())
+
+        assert entry.lines
+        assert entry.is_balanced
 
     def test_generate_journal_entry_empty_payroll(self, gusto_connector):
         empty_payroll = PayrollRun(
@@ -1697,8 +1958,8 @@ class TestMockData:
         payroll = get_mock_payroll_run()
         assert payroll.id == "payroll_demo_001"
         assert payroll.status == PayrollStatus.PROCESSED
-        assert payroll.total_gross_pay == Decimal("22500.00")
-        assert payroll.total_net_pay == Decimal("16875.00")
+        assert payroll.total_gross_pay == sum(item.gross_pay for item in payroll.payroll_items)
+        assert payroll.total_net_pay == sum(item.net_pay for item in payroll.payroll_items)
         assert len(payroll.payroll_items) == 2
         assert payroll.payroll_items[0].employee_name == "Alice Johnson"
         assert payroll.payroll_items[1].employee_name == "Bob Smith"
@@ -1740,13 +2001,14 @@ class TestEdgeCases:
         assert result["full_name"] == "Mary Jane-Watson"
 
     @pytest.mark.asyncio
-    async def test_list_payrolls_no_filters(self, authenticated_connector):
+    async def test_list_payrolls_includes_unprocessed(self, authenticated_connector):
         authenticated_connector._request = AsyncMock(return_value=[])
         await authenticated_connector.list_payrolls(processed_only=False)
 
         call_args = authenticated_connector._request.call_args
         endpoint = call_args[0][1]
         assert "processed=true" not in endpoint
+        assert "processing_statuses=processed,unprocessed" in endpoint
 
     def test_rate_limit_retry_after_default(self, authenticated_connector):
         """Ensure rate limit uses Retry-After header value or defaults to 60."""
@@ -1756,7 +2018,7 @@ class TestEdgeCases:
     @pytest.mark.asyncio
     async def test_list_employees_no_hire_date(self, authenticated_connector):
         api_data = {
-            "id": 500,
+            "uuid": "employee-500",
             "first_name": "No",
             "last_name": "Date",
             "email": "nd@example.com",
@@ -1780,12 +2042,10 @@ class TestEdgeCases:
     @pytest.mark.asyncio
     async def test_list_payrolls_missing_totals(self, authenticated_connector):
         api_data = {
-            "id": 555,
+            "uuid": "payroll-555",
             "processed": True,
-            "cancelled": False,
             "pay_period": {"start_date": "2024-01-01", "end_date": "2024-01-14"},
             "check_date": "2024-01-19",
-            "totals": {},
         }
         authenticated_connector._request = AsyncMock(return_value=[api_data])
 
