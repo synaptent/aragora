@@ -32,6 +32,7 @@ const answer = (body: unknown, status = 200) => ({
 });
 
 const fetchMock = jest.fn();
+const scrollIntoView = jest.fn();
 
 async function startScan(type?: RegExp) {
   render(<SecurityScanWizard />);
@@ -44,6 +45,7 @@ async function startScan(type?: RegExp) {
 const wait = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
 
 function expectNoResult(reason: RegExp) {
+  expect(scrollIntoView).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('alert')).toHaveTextContent('There is no scan result.');
   expect(screen.getByRole('alert')).toHaveTextContent(reason);
   expect(screen.queryByText(/scan complete/i)).not.toBeInTheDocument();
@@ -54,6 +56,8 @@ beforeEach(() => {
   jest.useFakeTimers();
   fetchMock.mockReset();
   global.fetch = fetchMock as unknown as typeof fetch;
+  scrollIntoView.mockClear();
+  Element.prototype.scrollIntoView = scrollIntoView;
 });
 
 afterEach(() => jest.useRealTimers());

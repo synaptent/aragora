@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { ServerJobError, startServerJob, waitForServerJob } from '@/lib/serverJob';
+import { NoResultNotice } from '@/components/shared/NoResultNotice';
 import { ScanProgressView } from './ScanProgressView';
 import { FindingsSummary } from './FindingsSummary';
 import { ReportExporter } from './ReportExporter';
@@ -218,14 +219,7 @@ export function SecurityScanWizard() {
         <StepIndicator step={3} active={step === 'results'} completed={false} label="Results" />
       </div>
 
-      {error && (
-        <div
-          role="alert"
-          className="p-4 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-sm font-theme-data"
-        >
-          <span className="font-bold">There is no scan result.</span> {error}
-        </div>
-      )}
+      {error && <NoResultNotice title="There is no scan result." reason={error} />}
 
       {/* Step Content */}
       {step === 'configure' && (
