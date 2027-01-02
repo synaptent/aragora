@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { API_BASE_URL } from '@/config';
 import { TransactionList } from './TransactionList';
-import { ReportGenerator } from './ReportGenerator';
 import { useAuth } from '@/context/AuthContext';
 import {
   DEMO_COMPANY,
@@ -147,8 +146,7 @@ export function QBODashboard() {
           Connect QuickBooks Online
         </h2>
         <p className="text-[var(--text-muted)] mb-6 max-w-md mx-auto">
-          Connect your QuickBooks Online account to sync transactions, generate reports,
-          and get AI-powered insights into your finances.
+          Connect your QuickBooks Online account to see your invoices and customers here.
         </p>
         <button
           onClick={handleConnect}
@@ -298,33 +296,6 @@ export function QBODashboard() {
               ))}
             </div>
           </div>
-
-          {/* AI Insights */}
-          <div className="bg-[var(--surface)] border border-[var(--acid-green)]/30 rounded p-4">
-            <h3 className="text-sm font-theme-data text-[var(--acid-green)] mb-4">
-              {'>'} AI INSIGHTS
-            </h3>
-            <div className="space-y-3">
-              <InsightCard
-                icon="💡"
-                title="Cash Flow Projection"
-                description="Based on current receivables and payables, your projected cash position in 30 days is +$33,930."
-                type="positive"
-              />
-              <InsightCard
-                icon="📈"
-                title="Revenue Trend"
-                description="Revenue is up 12% compared to last month. Top contributor: TechStart Inc."
-                type="positive"
-              />
-              <InsightCard
-                icon="⚠️"
-                title="Collection Risk"
-                description="Acme Corporation has 2 invoices over 30 days. Consider following up."
-                type="warning"
-              />
-            </div>
-          </div>
         </div>
       )}
 
@@ -367,7 +338,12 @@ export function QBODashboard() {
 
       {/* Reports Tab */}
       {activeTab === 'reports' && (
-        <ReportGenerator />
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded p-8 text-center">
+          <h3 className="text-sm font-theme-data text-[var(--acid-green)] mb-2">Reports aren&apos;t available</h3>
+          <p className="text-xs text-[var(--text-muted)]">
+            Aragora can&apos;t create financial reports here yet. You can run them in QuickBooks.
+          </p>
+        </div>
       )}
     </div>
   );
@@ -388,30 +364,6 @@ function StatCard({ label, value, color, sublabel }: StatCardProps) {
       {sublabel && (
         <div className="text-xs text-[var(--text-muted)] opacity-70">{sublabel}</div>
       )}
-    </div>
-  );
-}
-
-interface InsightCardProps {
-  icon: string;
-  title: string;
-  description: string;
-  type: 'positive' | 'warning' | 'neutral';
-}
-
-function InsightCard({ icon, title, description, type }: InsightCardProps) {
-  const borderColor = type === 'positive' ? 'border-green-500/30' :
-                      type === 'warning' ? 'border-yellow-500/30' : 'border-[var(--border)]';
-
-  return (
-    <div className={`p-3 bg-[var(--bg)] rounded border-l-2 ${borderColor}`}>
-      <div className="flex items-start gap-3">
-        <span className="text-lg">{icon}</span>
-        <div>
-          <h4 className="text-sm font-theme-data text-[var(--text)]">{title}</h4>
-          <p className="text-xs text-[var(--text-muted)] mt-1">{description}</p>
-        </div>
-      </div>
     </div>
   );
 }
