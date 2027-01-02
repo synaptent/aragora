@@ -39,6 +39,8 @@ combined HTTP and WebSocket server does.
 
 ### Who can watch a debate
 
+With `subscribe`:
+
 - Public debates, debates without an organization and registered loops are open
   to everyone.
 - An organization's private debate is open only to its current members. The
@@ -58,8 +60,8 @@ open, but any earlier subscription on it ends:
 |---|---|
 | 400 | The `debate_id` is not valid |
 | 401 | No valid sign-in |
-| 403 | The sign-in has no organization |
-| 404 | No such debate, or it belongs to another organization |
+| 403 | The sign-in has no organization, or it is the server's own `ARAGORA_API_TOKEN` |
+| 404 | No such debate, it belongs to another organization, or its owner is not known, as with gauntlet runs and graph debates |
 | 503 | The check could not be made. The connection closes with code 1013; connect again shortly |
 
 The server repeats the check every five minutes. If you may no longer watch the

@@ -14,7 +14,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 from aragora.config import DEFAULT_ROUNDS
 
@@ -84,7 +85,7 @@ class StateManager:
 
     Thread Safety:
         All public methods are thread-safe. Internal state is protected by:
-        - _debates_lock: Guards _active_debates dict
+        - _debates_lock: Guards _active_debates and _running_orgs dicts
         - _executor_lock: Guards _executor creation/shutdown
         - _cleanup_counter_lock: Guards cleanup counter
 
@@ -103,6 +104,7 @@ class StateManager:
         """Initialize state manager."""
         # Active debates
         self._active_debates: dict[str, DebateState] = {}
+        self._running_orgs: dict[str, str] = {}
         self._debates_lock = threading.Lock()
 
         # Thread pool executor for debates
@@ -195,6 +197,25 @@ class StateManager:
         """Get a debate's state by ID."""
         with self._debates_lock:
             return self._active_debates.get(debate_id)
+
+    @contextmanager
+    def running_for(self, debate_id: str, org_id: str | None) -> Iterator[None]:
+        """Keep the debate's organization while it runs, also after the hourly cleanup.
+
+        Used inside the debate's worker thread, so there are never more than there are workers.
+        """
+        with self._debates_lock:
+            self._running_orgs[debate_id] = org_id or ""
+        try:
+            yield
+        finally:
+            with self._debates_lock:
+                self._running_orgs.pop(debate_id, None)
+
+    def get_running_org(self, debate_id: str) -> str | None:
+        """The organization of a debate that runs now: "" without one, None when it doesn't run."""
+        with self._debates_lock:
+            return self._running_orgs.get(debate_id)
 
     def get_active_debates(self) -> dict[str, DebateState]:
         """Get a copy of all active debates."""
