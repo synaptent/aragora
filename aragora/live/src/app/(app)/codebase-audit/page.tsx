@@ -11,17 +11,18 @@
  * - Code Metrics
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { useBackend } from '@/components/BackendSelector';
 import { useAuth } from '@/context/AuthContext';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
-import { logger } from '@/utils/logger';
+import { NotAvailable, ServerValue } from '@/components/shared/ServerValue';
+import { useSWRFetch } from '@/hooks/useSWRFetch';
 
 // Types matching backend models
 type ScanType = 'comprehensive' | 'sast' | 'bugs' | 'secrets' | 'dependencies' | 'metrics';
 type ScanStatus = 'pending' | 'running' | 'completed' | 'failed';
 type FindingSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info';
-type FindingStatus = 'open' | 'acknowledged' | 'fixed' | 'false_positive' | 'wont_fix';
+type FindingStatus = 'open' | 'dismissed' | 'fixed' | 'false_positive' | 'accepted_risk';
 
 interface Finding {
   id: string;
@@ -36,12 +37,10 @@ interface Finding {
   code_snippet?: string;
   cwe_id?: string;
   owasp_category?: string;
-  fix_suggestion?: string;
+  remediation?: string;
   status: FindingStatus;
   dismissed_by?: string;
   dismissed_at?: string;
-  dismissal_reason?: string;
-  github_issue_url?: string;
   created_at: string;
 }
 
@@ -53,34 +52,31 @@ interface ScanResult {
   target_path: string;
   started_at: string;
   completed_at?: string;
-  files_scanned: number;
   findings_count: number;
   duration_seconds?: number;
   error_message?: string;
 }
 
-interface DashboardSummary {
-  total_scans: number;
-  total_findings: number;
-  open_findings: number;
-  findings_by_severity: Record<FindingSeverity, number>;
-  findings_by_type: Record<ScanType, number>;
+interface Dashboard {
+  /** Counts open findings only. */
+  summary: {
+    total_findings: number;
+    severity_counts: Record<FindingSeverity, number>;
+    type_counts: Record<string, number>;
+  };
   recent_scans: ScanResult[];
 }
 
 interface CodeMetrics {
   total_lines: number;
-  total_files: number;
+  files_analyzed: number;
   average_complexity: number;
   maintainability_index: number;
-  test_coverage?: number;
-  code_duplication?: number;
-  hotspots: Array<{
-    file: string;
+  hotspots?: Array<{
+    file_path: string;
     complexity: number;
-    lines: number;
+    lines_of_code?: number;
   }>;
-  languages: Record<string, number>;
 }
 
 const SEVERITY_CONFIG: Record<FindingSeverity, { color: string; bgColor: string; icon: string }> = {
@@ -100,99 +96,102 @@ const SCAN_TYPE_LABELS: Record<ScanType, { label: string; description: string }>
   metrics: { label: 'Metrics', description: 'Code quality metrics' },
 };
 
+/** A metrics scan measures the code. It looks for no findings. */
+const FINDING_TYPES: ScanType[] = ['sast', 'bugs', 'secrets', 'dependencies'];
+
+const SCANNER_NOTE =
+  "The server doesn't say when one of its scanners failed. It can then send examples or leave findings out.";
+
+type Answer = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is Answer => typeof value === 'object' && value !== null;
+const hasNumbers = (value: unknown, fields: string[]) =>
+  isRecord(value) && fields.every((field) => Number.isFinite(value[field]));
+const hasTexts = (value: unknown, fields: string[]) =>
+  isRecord(value) && fields.every((field) => typeof value[field] === 'string');
+
+const isScanList = (value: unknown): value is ScanResult[] =>
+  Array.isArray(value) &&
+  value.every((scan) => hasTexts(scan, ['id', 'scan_type', 'status', 'started_at']));
+const isFinding = (value: unknown): value is Finding =>
+  hasTexts(value, ['id', 'title', 'status']) && (value as Finding).severity in SEVERITY_CONFIG;
+
+function readDashboard(answer: Answer): Dashboard | null {
+  const { summary, recent_scans: recentScans } = answer;
+  const isComplete =
+    isRecord(summary) &&
+    hasNumbers(summary, ['total_findings']) &&
+    hasNumbers(summary.severity_counts, Object.keys(SEVERITY_CONFIG)) &&
+    hasNumbers(summary.type_counts, FINDING_TYPES) &&
+    isScanList(recentScans);
+  return isComplete ? (answer as unknown as Dashboard) : null;
+}
+
+const readScans = ({ scans }: Answer) => (isScanList(scans) ? scans : null);
+const readFindings = ({ findings, total }: Answer) =>
+  Array.isArray(findings) && findings.every(isFinding) && typeof total === 'number' ? { findings, total } : null;
+function readMetrics({ metrics }: Answer): CodeMetrics | null {
+  const needed = ['total_lines', 'files_analyzed', 'average_complexity', 'maintainability_index'];
+  return hasNumbers(metrics, needed) ? (metrics as CodeMetrics) : null;
+}
+
+interface ServerAnswer<T> {
+  value: T | null;
+  error: Error | null;
+  isLoading: boolean;
+}
+
+/** Ask for one part of the audit. The value is null unless the latest answer was complete. */
+function useCodebaseAnswer<T>(address: string | null, baseUrl: string, read: (a: Answer) => T | null) {
+  const { data, error, isLoading, mutate } = useSWRFetch<Answer>(address, { baseUrl });
+  const value = !error && isRecord(data?.data) ? read(data.data) : null;
+  return { value, error, isLoading, refresh: mutate };
+}
+
+/** Like ServerValue, but "Sign in to see this" would not help someone who is signed in. */
+function AuditValue<T>(props: ServerAnswer<T> & { children: (value: T) => ReactNode }) {
+  const { tokens } = useAuth();
+  if (tokens && (props.error as { status?: number } | null)?.status === 401) {
+    return <NotAvailable reason="The server didn't accept your sign-in for this." />;
+  }
+  return (
+    <>
+      <ServerValue {...props} />
+      {props.value !== null && <p className="mt-4 text-xs text-[var(--muted)]">{SCANNER_NOTE}</p>}
+    </>
+  );
+}
+
 type TabId = 'dashboard' | 'findings' | 'scans' | 'metrics';
 
 export default function CodebaseAuditPage() {
   const { config: backendConfig } = useBackend();
   const { tokens } = useAuth();
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Dashboard state
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [metrics, setMetrics] = useState<CodeMetrics | null>(null);
+  const [metrics, setMetrics] = useState<Omit<ServerAnswer<CodeMetrics>, 'isLoading'> | null>(null);
 
   // Findings state
-  const [findings, setFindings] = useState<Finding[]>([]);
   const [findingsFilter, setFindingsFilter] = useState<{
     severity?: FindingSeverity;
     type?: ScanType;
     status?: FindingStatus;
-  }>({});
-
-  // Scans state
-  const [scans, setScans] = useState<ScanResult[]>([]);
+  }>({ status: 'open' });
 
   // New scan state
   const [targetPath, setTargetPath] = useState('.');
   const [selectedScanTypes, setSelectedScanTypes] = useState<ScanType[]>(['sast', 'bugs']);
   const [scanning, setScanning] = useState(false);
 
-  const fetchDashboard = useCallback(async () => {
-    try {
-      setLoading(true);
-      const response = await fetch(`${backendConfig.api}/api/v1/codebase/dashboard`, {
-        headers: {
-          'Content-Type': 'application/json',
-          ...(tokens?.access_token && { Authorization: `Bearer ${tokens.access_token}` }),
-        },
-      });
-
-      if (!response.ok) throw new Error('Failed to fetch dashboard');
-      const data = await response.json();
-      setSummary(data.summary || getDemoSummary());
-    } catch (err) {
-      logger.error('Dashboard fetch error:', err);
-      setSummary(getDemoSummary());
-    } finally {
-      setLoading(false);
-    }
-  }, [backendConfig.api, tokens?.access_token]);
-
-  const fetchFindings = useCallback(async () => {
-    try {
-      const params = new URLSearchParams();
-      if (findingsFilter.severity) params.set('severity', findingsFilter.severity);
-      if (findingsFilter.type) params.set('type', findingsFilter.type);
-      if (findingsFilter.status) params.set('status', findingsFilter.status);
-
-      const response = await fetch(
-        `${backendConfig.api}/api/v1/codebase/findings?${params.toString()}`,
-        {
-          headers: {
-            'Content-Type': 'application/json',
-            ...(tokens?.access_token && { Authorization: `Bearer ${tokens.access_token}` }),
-          },
-        }
-      );
-
-      if (!response.ok) throw new Error('Failed to fetch findings');
-      const data = await response.json();
-      setFindings(data.findings || getDemoFindings());
-    } catch (err) {
-      logger.error('Findings fetch error:', err);
-      setFindings(getDemoFindings());
-    }
-  }, [backendConfig.api, tokens?.access_token, findingsFilter]);
-
-  const fetchScans = useCallback(async () => {
-    try {
-      const response = await fetch(`${backendConfig.api}/api/v1/codebase/scans`, {
-        headers: {
-          'Content-Type': 'application/json',
-          ...(tokens?.access_token && { Authorization: `Bearer ${tokens.access_token}` }),
-        },
-      });
-
-      if (!response.ok) throw new Error('Failed to fetch scans');
-      const data = await response.json();
-      setScans(data.scans || []);
-    } catch (err) {
-      logger.error('Scans fetch error:', err);
-      setScans([]);
-    }
-  }, [backendConfig.api, tokens?.access_token]);
+  const addressOn = (tab: TabId, path: string) => (activeTab === tab ? `/api/v1/codebase/${path}` : null);
+  const api = backendConfig.api;
+  const dashboard = useCodebaseAnswer(addressOn('dashboard', 'dashboard'), api, readDashboard);
+  const scans = useCodebaseAnswer(addressOn('scans', 'scans'), api, readScans);
+  const filters = new URLSearchParams(
+    Object.entries(findingsFilter).filter((entry): entry is [string, FindingStatus] => !!entry[1])
+  );
+  const findings = useCodebaseAnswer(addressOn('findings', `findings?${filters}`), api, readFindings);
 
   const fetchMetrics = useCallback(async () => {
     try {
@@ -205,12 +204,11 @@ export default function CodebaseAuditPage() {
         body: JSON.stringify({ target_path: '.' }),
       });
 
-      if (!response.ok) throw new Error('Failed to fetch metrics');
+      if (!response.ok) throw Object.assign(new Error('No metrics'), { status: response.status });
       const data = await response.json();
-      setMetrics(data.metrics || getDemoMetrics());
+      setMetrics({ value: readMetrics(data?.data ?? {}), error: null });
     } catch (err) {
-      logger.error('Metrics fetch error:', err);
-      setMetrics(getDemoMetrics());
+      setMetrics({ value: null, error: err as Error });
     }
   }, [backendConfig.api, tokens?.access_token]);
 
@@ -234,7 +232,7 @@ export default function CodebaseAuditPage() {
       if (!response.ok) throw new Error('Failed to start scan');
 
       // Refresh data after scan
-      await Promise.all([fetchDashboard(), fetchScans()]);
+      await dashboard.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Scan failed');
     } finally {
@@ -257,45 +255,15 @@ export default function CodebaseAuditPage() {
       );
 
       if (!response.ok) throw new Error('Failed to dismiss finding');
-      await fetchFindings();
+      await findings.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to dismiss finding');
     }
   };
 
-  const createGitHubIssue = async (findingId: string, repo: string) => {
-    try {
-      const response = await fetch(
-        `${backendConfig.api}/api/v1/codebase/findings/${findingId}/create-issue`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(tokens?.access_token && { Authorization: `Bearer ${tokens.access_token}` }),
-          },
-          body: JSON.stringify({ repo }),
-        }
-      );
-
-      if (!response.ok) throw new Error('Failed to create GitHub issue');
-      const data = await response.json();
-      await fetchFindings();
-      return data.issue_url;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create issue');
-      return null;
-    }
-  };
-
   useEffect(() => {
-    fetchDashboard();
-  }, [fetchDashboard]);
-
-  useEffect(() => {
-    if (activeTab === 'findings') fetchFindings();
-    if (activeTab === 'scans') fetchScans();
     if (activeTab === 'metrics') fetchMetrics();
-  }, [activeTab, fetchFindings, fetchScans, fetchMetrics]);
+  }, [activeTab, fetchMetrics]);
 
   return (
     <div className="container mx-auto px-4 py-6 max-w-6xl">
@@ -338,8 +306,7 @@ export default function CodebaseAuditPage() {
       <PanelErrorBoundary panelName={`Codebase ${activeTab}`}>
         {activeTab === 'dashboard' && (
           <DashboardView
-            summary={summary}
-            loading={loading}
+            dashboard={dashboard}
             targetPath={targetPath}
             setTargetPath={setTargetPath}
             selectedScanTypes={selectedScanTypes}
@@ -351,17 +318,22 @@ export default function CodebaseAuditPage() {
 
         {activeTab === 'findings' && (
           <FindingsView
-            findings={findings}
+            answer={findings}
             filter={findingsFilter}
             setFilter={setFindingsFilter}
             onDismiss={dismissFinding}
-            onCreateIssue={createGitHubIssue}
           />
         )}
 
-        {activeTab === 'scans' && <ScansView scans={scans} />}
+        {activeTab === 'scans' && (
+          <AuditValue {...scans}>{(list) => <ScansView scans={list} />}</AuditValue>
+        )}
 
-        {activeTab === 'metrics' && <MetricsView metrics={metrics} />}
+        {activeTab === 'metrics' && (
+          <AuditValue value={null} error={null} {...metrics} isLoading={!metrics}>
+            {(value) => <MetricsView metrics={value} />}
+          </AuditValue>
+        )}
       </PanelErrorBoundary>
     </div>
   );
@@ -369,8 +341,7 @@ export default function CodebaseAuditPage() {
 
 // Dashboard View Component
 function DashboardView({
-  summary,
-  loading,
+  dashboard,
   targetPath,
   setTargetPath,
   selectedScanTypes,
@@ -378,8 +349,7 @@ function DashboardView({
   onStartScan,
   scanning,
 }: {
-  summary: DashboardSummary | null;
-  loading: boolean;
+  dashboard: ServerAnswer<Dashboard>;
   targetPath: string;
   setTargetPath: (path: string) => void;
   selectedScanTypes: ScanType[];
@@ -387,39 +357,11 @@ function DashboardView({
   onStartScan: () => void;
   scanning: boolean;
 }) {
-  if (loading) {
-    return (
-      <div className="animate-pulse space-y-4">
-        <div className="grid grid-cols-4 gap-4">
-          {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-24 bg-[var(--surface)] rounded" />
-          ))}
-        </div>
-        <div className="h-64 bg-[var(--surface)] rounded" />
-      </div>
-    );
-  }
-
-  const data = summary || getDemoSummary();
+  const data = dashboard.value;
 
   return (
     <div className="space-y-6">
-      {/* Summary Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard
-          label="Total Findings"
-          value={data.total_findings}
-          severity="info"
-          subtext={`${data.open_findings} open`}
-        />
-        <StatCard
-          label="Critical"
-          value={data.findings_by_severity.critical || 0}
-          severity="critical"
-        />
-        <StatCard label="High" value={data.findings_by_severity.high || 0} severity="high" />
-        <StatCard label="Medium" value={data.findings_by_severity.medium || 0} severity="medium" />
-      </div>
+      <AuditValue {...dashboard}>{(value) => <SummaryStats {...value} />}</AuditValue>
 
       {/* New Scan Panel */}
       <div className="border border-[var(--border)] rounded p-4 bg-[var(--surface)]">
@@ -471,25 +413,8 @@ function DashboardView({
         </div>
       </div>
 
-      {/* Findings by Type */}
-      <div className="border border-[var(--border)] rounded p-4 bg-[var(--surface)]">
-        <h3 className="font-theme-data font-bold mb-4">Findings by Type</h3>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          {(Object.keys(SCAN_TYPE_LABELS) as ScanType[])
-            .filter((t) => t !== 'comprehensive')
-            .map((type) => (
-              <div key={type} className="text-center p-3 border border-[var(--border)] rounded">
-                <div className="text-2xl font-theme-data font-bold">
-                  {data.findings_by_type[type] || 0}
-                </div>
-                <div className="text-xs text-[var(--muted)]">{SCAN_TYPE_LABELS[type].label}</div>
-              </div>
-            ))}
-        </div>
-      </div>
-
       {/* Recent Scans */}
-      {data.recent_scans && data.recent_scans.length > 0 && (
+      {data && data.recent_scans.length > 0 && (
         <div className="border border-[var(--border)] rounded p-4 bg-[var(--surface)]">
           <h3 className="font-theme-data font-bold mb-4">Recent Scans</h3>
           <div className="space-y-2">
@@ -505,7 +430,6 @@ function DashboardView({
                   <span className="text-[var(--muted)]">{scan.scan_type}</span>
                 </div>
                 <div className="flex items-center gap-4 text-[var(--muted)]">
-                  <span>{scan.files_scanned} files</span>
                   <span>{scan.findings_count} findings</span>
                 </div>
               </div>
@@ -517,41 +441,58 @@ function DashboardView({
   );
 }
 
+function SummaryStats({ summary, recent_scans: recentScans }: Dashboard) {
+  const { total_findings: open, severity_counts: counts, type_counts: types } = summary;
+  const lookedForFindings = recentScans.some(
+    (scan) => scan.status === 'completed' && scan.scan_type !== 'metrics'
+  );
+  if (open === 0 && !lookedForFindings) {
+    return <p className="text-sm text-[var(--muted)]">No recent scan has looked for findings.</p>;
+  }
+
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <StatCard label="Open Findings" value={open} severity="info" />
+      <StatCard label="Critical" value={counts.critical} severity="critical" />
+      <StatCard label="High" value={counts.high} severity="high" />
+      <StatCard label="Medium" value={counts.medium} severity="medium" />
+      {FINDING_TYPES.map((type) => (
+        <StatCard key={type} label={SCAN_TYPE_LABELS[type].label} value={types[type]} severity="info" />
+      ))}
+    </div>
+  );
+}
+
 // Stat Card Component
 function StatCard({
   label,
   value,
   severity,
-  subtext,
 }: {
   label: string;
   value: number;
   severity: FindingSeverity;
-  subtext?: string;
 }) {
   const config = SEVERITY_CONFIG[severity];
   return (
     <div className={`border rounded p-4 ${config.bgColor}`}>
       <div className={`text-2xl font-theme-data font-bold ${config.color}`}>{value}</div>
       <div className="text-sm text-[var(--muted)]">{label}</div>
-      {subtext && <div className="text-xs text-[var(--muted)] mt-1">{subtext}</div>}
     </div>
   );
 }
 
 // Findings View Component
 function FindingsView({
-  findings,
+  answer,
   filter,
   setFilter,
   onDismiss,
-  onCreateIssue,
 }: {
-  findings: Finding[];
+  answer: ServerAnswer<{ findings: Finding[]; total: number }>;
   filter: { severity?: FindingSeverity; type?: ScanType; status?: FindingStatus };
   setFilter: (f: typeof filter) => void;
   onDismiss: (id: string, reason: string, status: FindingStatus) => void;
-  onCreateIssue: (id: string, repo: string) => Promise<string | null>;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -580,7 +521,7 @@ function FindingsView({
             className="px-2 py-1 bg-[var(--background)] border border-[var(--border)] rounded text-sm font-theme-data"
           >
             <option value="">All</option>
-            {(Object.keys(SCAN_TYPE_LABELS) as ScanType[]).map((t) => (
+            {FINDING_TYPES.map((t) => (
               <option key={t} value={t}>{SCAN_TYPE_LABELS[t].label}</option>
             ))}
           </select>
@@ -592,31 +533,38 @@ function FindingsView({
             onChange={(e) => setFilter({ ...filter, status: (e.target.value || undefined) as FindingStatus })}
             className="px-2 py-1 bg-[var(--background)] border border-[var(--border)] rounded text-sm font-theme-data"
           >
-            <option value="">All</option>
-            {(['open', 'acknowledged', 'fixed', 'false_positive', 'wont_fix'] as FindingStatus[]).map((s) => (
+            {(['open', 'dismissed', 'fixed', 'false_positive', 'accepted_risk'] as FindingStatus[]).map((s) => (
               <option key={s} value={s}>{s.replace('_', ' ')}</option>
             ))}
           </select>
         </div>
       </div>
 
-      {/* Findings List */}
-      <div className="space-y-2">
-        {findings.length === 0 ? (
-          <div className="text-center py-8 text-[var(--muted)]">No findings found</div>
-        ) : (
-          findings.map((finding) => (
-            <FindingCard
-              key={finding.id}
-              finding={finding}
-              expanded={expandedId === finding.id}
-              onToggle={() => setExpandedId(expandedId === finding.id ? null : finding.id)}
-              onDismiss={onDismiss}
-              onCreateIssue={onCreateIssue}
-            />
-          ))
+      <AuditValue {...answer}>
+        {({ findings, total }) => (
+          <div className="space-y-2">
+            {findings.length < total && (
+              <p className="text-sm text-[var(--muted)]">
+                The first {findings.length} of {total} findings. Use the filters to see others.
+              </p>
+            )}
+            {findings.length === 0 && (
+              <div className="text-center py-8 text-[var(--muted)]">
+                The server lists no findings for this choice
+              </div>
+            )}
+            {findings.map((finding) => (
+              <FindingCard
+                key={finding.id}
+                finding={finding}
+                expanded={expandedId === finding.id}
+                onToggle={() => setExpandedId(expandedId === finding.id ? null : finding.id)}
+                onDismiss={onDismiss}
+              />
+            ))}
+          </div>
         )}
-      </div>
+      </AuditValue>
     </div>
   );
 }
@@ -627,13 +575,11 @@ function FindingCard({
   expanded,
   onToggle,
   onDismiss,
-  onCreateIssue,
 }: {
   finding: Finding;
   expanded: boolean;
   onToggle: () => void;
   onDismiss: (id: string, reason: string, status: FindingStatus) => void;
-  onCreateIssue: (id: string, repo: string) => Promise<string | null>;
 }) {
   const config = SEVERITY_CONFIG[finding.severity];
 
@@ -662,16 +608,17 @@ function FindingCard({
         <div className="border-t border-[var(--border)] p-4 space-y-4">
           <p className="text-sm text-[var(--muted)]">{finding.description}</p>
 
-          {finding.code_snippet && (
+          {/* This line can contain the secret itself. */}
+          {finding.code_snippet && finding.scan_type !== 'secrets' && (
             <pre className="p-3 bg-[var(--background)] rounded text-xs font-theme-data overflow-x-auto">
               {finding.code_snippet}
             </pre>
           )}
 
-          {finding.fix_suggestion && (
+          {finding.remediation && (
             <div className="p-3 bg-green-500/10 border border-green-500/30 rounded">
               <div className="text-xs text-green-400 mb-1">Fix Suggestion:</div>
-              <p className="text-sm text-green-300">{finding.fix_suggestion}</p>
+              <p className="text-sm text-green-300">{finding.remediation}</p>
             </div>
           )}
 
@@ -694,29 +641,12 @@ function FindingCard({
                 False Positive
               </button>
               <button
-                onClick={() => onDismiss(finding.id, 'Acknowledged', 'acknowledged')}
+                onClick={() => onDismiss(finding.id, 'Accepted risk', 'accepted_risk')}
                 className="px-3 py-1 text-xs font-theme-data bg-[var(--surface)] border border-[var(--border)] rounded hover:border-[var(--accent)]"
               >
-                Acknowledge
-              </button>
-              <button
-                onClick={() => onCreateIssue(finding.id, 'owner/repo')}
-                className="px-3 py-1 text-xs font-theme-data bg-[var(--accent)]/20 border border-[var(--accent)] rounded text-[var(--accent)] hover:bg-[var(--accent)]/30"
-              >
-                Create Issue
+                Accept Risk
               </button>
             </div>
-          )}
-
-          {finding.github_issue_url && (
-            <a
-              href={finding.github_issue_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-sm text-[var(--accent)] hover:underline"
-            >
-              View GitHub Issue
-            </a>
           )}
         </div>
       )}
@@ -752,9 +682,8 @@ function ScansView({ scans }: { scans: ScanResult[] }) {
               </span>
             </div>
             <div className="flex gap-6 text-sm text-[var(--muted)]">
-              <span>{scan.files_scanned} files scanned</span>
               <span>{scan.findings_count} findings</span>
-              {scan.duration_seconds && <span>{scan.duration_seconds}s</span>}
+              {scan.duration_seconds && <span>{scan.duration_seconds.toFixed(1)}s</span>}
             </div>
             {scan.error_message && (
               <p className="text-sm text-red-400 mt-2">{scan.error_message}</p>
@@ -767,14 +696,9 @@ function ScansView({ scans }: { scans: ScanResult[] }) {
 }
 
 // Metrics View Component
-function MetricsView({ metrics }: { metrics: CodeMetrics | null }) {
-  if (!metrics) {
-    return (
-      <div className="animate-pulse space-y-4">
-        <div className="h-32 bg-[var(--surface)] rounded" />
-        <div className="h-64 bg-[var(--surface)] rounded" />
-      </div>
-    );
+function MetricsView({ metrics }: { metrics: CodeMetrics }) {
+  if (metrics.files_analyzed === 0) {
+    return <p className="text-sm text-[var(--muted)]">The server found no files to measure.</p>;
   }
 
   return (
@@ -782,12 +706,12 @@ function MetricsView({ metrics }: { metrics: CodeMetrics | null }) {
       {/* Overview Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="border border-[var(--border)] rounded p-4 bg-[var(--surface)]">
-          <div className="text-2xl font-theme-data font-bold">{metrics.total_files.toLocaleString()}</div>
-          <div className="text-sm text-[var(--muted)]">Total Files</div>
+          <div className="text-2xl font-theme-data font-bold">{metrics.files_analyzed.toLocaleString()}</div>
+          <div className="text-sm text-[var(--muted)]">Files Analyzed</div>
         </div>
         <div className="border border-[var(--border)] rounded p-4 bg-[var(--surface)]">
           <div className="text-2xl font-theme-data font-bold">{metrics.total_lines.toLocaleString()}</div>
-          <div className="text-sm text-[var(--muted)]">Lines of Code</div>
+          <div className="text-sm text-[var(--muted)]">Total Lines</div>
         </div>
         <div className="border border-[var(--border)] rounded p-4 bg-[var(--surface)]">
           <div className="text-2xl font-theme-data font-bold">{metrics.average_complexity.toFixed(1)}</div>
@@ -796,27 +720,6 @@ function MetricsView({ metrics }: { metrics: CodeMetrics | null }) {
         <div className="border border-[var(--border)] rounded p-4 bg-[var(--surface)]">
           <div className="text-2xl font-theme-data font-bold">{metrics.maintainability_index.toFixed(0)}</div>
           <div className="text-sm text-[var(--muted)]">Maintainability</div>
-        </div>
-      </div>
-
-      {/* Languages */}
-      <div className="border border-[var(--border)] rounded p-4 bg-[var(--surface)]">
-        <h3 className="font-theme-data font-bold mb-4">Languages</h3>
-        <div className="space-y-2">
-          {Object.entries(metrics.languages).map(([lang, lines]) => (
-            <div key={lang} className="flex items-center gap-3">
-              <span className="font-theme-data text-sm w-24">{lang}</span>
-              <div className="flex-1 h-4 bg-[var(--background)] rounded overflow-hidden">
-                <div
-                  className="h-full bg-[var(--accent)]"
-                  style={{ width: `${(lines / metrics.total_lines) * 100}%` }}
-                />
-              </div>
-              <span className="text-xs text-[var(--muted)] w-20 text-right">
-                {lines.toLocaleString()} lines
-              </span>
-            </div>
-          ))}
         </div>
       </div>
 
@@ -830,10 +733,10 @@ function MetricsView({ metrics }: { metrics: CodeMetrics | null }) {
                 key={i}
                 className="flex items-center justify-between p-2 border border-[var(--border)] rounded text-sm"
               >
-                <span className="font-theme-data text-[var(--muted)] truncate flex-1">{hotspot.file}</span>
+                <span className="font-theme-data text-[var(--muted)] truncate flex-1">{hotspot.file_path}</span>
                 <div className="flex gap-4 text-xs">
                   <span className="text-orange-400">complexity: {hotspot.complexity}</span>
-                  <span className="text-[var(--muted)]">{hotspot.lines} lines</span>
+                  <span className="text-[var(--muted)]">{hotspot.lines_of_code ?? '-'} lines</span>
                 </div>
               </div>
             ))}
@@ -842,113 +745,4 @@ function MetricsView({ metrics }: { metrics: CodeMetrics | null }) {
       )}
     </div>
   );
-}
-
-// Demo data generators
-function getDemoSummary(): DashboardSummary {
-  return {
-    total_scans: 5,
-    total_findings: 23,
-    open_findings: 18,
-    findings_by_severity: {
-      critical: 2,
-      high: 5,
-      medium: 8,
-      low: 6,
-      info: 2,
-    },
-    findings_by_type: {
-      sast: 8,
-      bugs: 6,
-      secrets: 2,
-      dependencies: 5,
-      metrics: 2,
-      comprehensive: 0,
-    },
-    recent_scans: [
-      {
-        id: 'scan_1',
-        tenant_id: 'demo',
-        scan_type: 'sast',
-        status: 'completed',
-        target_path: '.',
-        started_at: new Date(Date.now() - 3600000).toISOString(),
-        completed_at: new Date().toISOString(),
-        files_scanned: 156,
-        findings_count: 8,
-        duration_seconds: 45,
-      },
-    ],
-  };
-}
-
-function getDemoFindings(): Finding[] {
-  return [
-    {
-      id: 'finding_1',
-      scan_id: 'scan_1',
-      scan_type: 'sast',
-      severity: 'critical',
-      title: 'SQL Injection Vulnerability',
-      description: 'User input is directly concatenated into SQL query without sanitization.',
-      file_path: 'src/database/queries.py',
-      line_number: 42,
-      code_snippet: 'query = f"SELECT * FROM users WHERE id = {user_id}"',
-      cwe_id: 'CWE-89',
-      owasp_category: 'A03:2021',
-      fix_suggestion: 'Use parameterized queries instead of string concatenation.',
-      status: 'open',
-      created_at: new Date().toISOString(),
-    },
-    {
-      id: 'finding_2',
-      scan_id: 'scan_1',
-      scan_type: 'secrets',
-      severity: 'critical',
-      title: 'Hardcoded API Key',
-      description: 'API key found hardcoded in source code.',
-      file_path: 'src/config/settings.py',
-      line_number: 15,
-      code_snippet: 'API_KEY = "REDACTED_SECRET_KEY"',
-      fix_suggestion: 'Move sensitive credentials to environment variables.',
-      status: 'open',
-      created_at: new Date().toISOString(),
-    },
-    {
-      id: 'finding_3',
-      scan_id: 'scan_1',
-      scan_type: 'bugs',
-      severity: 'high',
-      title: 'Potential Null Pointer Dereference',
-      description: 'Variable may be null when accessed.',
-      file_path: 'src/handlers/user.py',
-      line_number: 78,
-      code_snippet: 'return user.name.upper()',
-      fix_suggestion: 'Add null check before accessing user.name.',
-      status: 'open',
-      created_at: new Date().toISOString(),
-    },
-  ];
-}
-
-function getDemoMetrics(): CodeMetrics {
-  return {
-    total_lines: 45000,
-    total_files: 320,
-    average_complexity: 4.2,
-    maintainability_index: 72,
-    test_coverage: 68,
-    code_duplication: 3.5,
-    hotspots: [
-      { file: 'src/debate/orchestrator.py', complexity: 28, lines: 450 },
-      { file: 'src/server/unified_server.py', complexity: 24, lines: 680 },
-      { file: 'src/analysis/codebase/sast_scanner.py', complexity: 22, lines: 520 },
-    ],
-    languages: {
-      Python: 35000,
-      TypeScript: 8000,
-      JavaScript: 1500,
-      YAML: 500,
-    },
-  };
 }
