@@ -367,7 +367,6 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
                     "loop_id": loop_id,
                     "name": name,
                     "started_at": instance.started_at,
-                    "path": path,
                 },
                 loop_id=loop_id,
             )
@@ -409,7 +408,7 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
             self.cartographers.pop(loop_id, None)
 
     def _get_loops_data(self) -> list[dict[str, Any]]:
-        """Get serializable list of active loops. Thread-safe."""
+        """Get serializable list of active loops, without their folders. Thread-safe."""
         with self._active_loops_lock:
             return [
                 {
@@ -418,7 +417,6 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
                     "started_at": loop.started_at,
                     "cycle": loop.cycle,
                     "phase": loop.phase,
-                    "path": loop.path,
                 }
                 for loop in self.active_loops.values()
             ]
@@ -695,6 +693,7 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
                 "status": "starting",
                 "agents": agents_str,
                 "rounds": rounds,
+                "org_id": org.id if org else "",
             }
 
         # Periodic cleanup of stale debates (every 100 debates)

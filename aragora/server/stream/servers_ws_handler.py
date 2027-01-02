@@ -18,6 +18,7 @@ import queue
 import secrets
 import time
 from datetime import datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -36,6 +37,17 @@ from aragora.config import WS_MAX_MESSAGE_SIZE
 from aragora.server.cors_config import WS_ALLOWED_ORIGINS
 from aragora.server.security.request_limits import check_json_depth
 from aragora.spectate.redaction import redact_spectator_payload
+from aragora.tenancy.account_lookups import run_account_lookup
+from aragora.tenancy.record_scope import ScopeDenial
+
+from .state_manager import active_debate_org
+from .watch_access import (
+    WEBSOCKET_PROTOCOL,
+    DebateWatch,
+    close_code,
+    refusal_message,
+    token_from_headers,
+)
 
 # RFC 6455 close codes
 WS_CLOSE_UNSUPPORTED_DATA = 1003  # Unsupported data (e.g., invalid JSON)
@@ -504,6 +516,12 @@ class WebSocketHandlerMixin:
 
         return ws
 
+    async def _end_watch(self, ws: Any, denial: ScopeDenial) -> None:
+        """Close a connection that may no longer watch its debate."""
+        with self._client_subscriptions_lock:
+            self._client_subscriptions.pop(id(ws), None)
+        await ws.close(code=close_code(denial), message=denial.message.encode())
+
     async def _websocket_handler(self, request) -> aiohttp.web.StreamResponse:
         """Handle WebSocket connections with security validation and optional auth."""
         import aiohttp
@@ -549,7 +567,9 @@ class WebSocketHandlerMixin:
                 ws_token = auth_header[7:]
 
             if auth_config.enabled:
-                authenticated, remaining = check_auth(headers, "", loop_id="", ip_address=client_ip)
+                authenticated, remaining = await run_account_lookup(
+                    check_auth, headers, "", loop_id="", ip_address=client_ip
+                )
 
                 if not authenticated:
                     if remaining == 0:
@@ -575,7 +595,7 @@ class WebSocketHandlerMixin:
             compress=True,  # Enable permessage-deflate compression
             # Without an answer browsers drop the connection, and aiohttp logs what they
             # offered, which includes the sign-in
-            protocols=("aragora-v1",),
+            protocols=(WEBSOCKET_PROTOCOL,),
         )
         await ws.prepare(request)
 
@@ -640,6 +660,13 @@ class WebSocketHandlerMixin:
             }
         )
 
+        # A browser can send its sign-in only as a subprotocol. It decides what may be watched;
+        # votes and suggestions accept signed feed tokens only.
+        watch = DebateWatch(
+            ws_token or token_from_headers(request.headers),
+            running_org=active_debate_org,
+            open_loops=self.active_loops,
+        )
         try:
             async for msg in ws:
                 if msg.type == aiohttp.WSMsgType.TEXT:
@@ -692,60 +719,17 @@ class WebSocketHandlerMixin:
                             # This ensures clients only receive events for debates they subscribed to
                             debate_id = data.get("debate_id") or data.get("loop_id")
                             if debate_id:
-                                # SECURITY: Verify RBAC permission before subscribing
-                                subscribe_allowed = True
-                                try:
-                                    from aragora.rbac.checker import check_permission as rbac_check
-                                    from aragora.rbac.models import AuthorizationContext
-
-                                    if self.is_ws_authenticated(ws_id):
-                                        auth_state = self.get_ws_auth_state(ws_id) or {}  # type: ignore[attr-defined]
-                                        auth_ctx = AuthorizationContext(
-                                            user_id=auth_state.get("user_id", client_id),
-                                            roles=auth_state.get("roles", {"viewer"}),
-                                        )
-                                        decision = rbac_check(auth_ctx, "debates.read", debate_id)
-                                        if not decision.allowed:
-                                            subscribe_allowed = False
-                                            await ws.send_json(
-                                                {
-                                                    "type": "error",
-                                                    "data": {
-                                                        "message": "Permission denied: debates:read required",
-                                                        "code": 403,
-                                                    },
-                                                }
-                                            )
-                                except ImportError:
-                                    pass  # RBAC module not available, allow subscription
-
-                                # Also check tenant isolation
-                                if subscribe_allowed:
-                                    try:
-                                        from .tenant_filter import get_tenant_filter
-
-                                        tf = get_tenant_filter()
-                                        tenant_ok, tenant_msg = tf.validate_subscription(
-                                            ws_id, debate_id
-                                        )
-                                        if not tenant_ok:
-                                            subscribe_allowed = False
-                                            await ws.send_json(
-                                                {
-                                                    "type": "error",
-                                                    "data": {
-                                                        "message": tenant_msg,
-                                                        "code": 403,
-                                                    },
-                                                }
-                                            )
-                                    except ImportError:
-                                        pass
-
-                                if subscribe_allowed:
+                                denial = await watch.refusal(debate_id)
+                                if denial is not None:
+                                    watch.stop()
+                                    with self._client_subscriptions_lock:
+                                        self._client_subscriptions.pop(ws_id, None)
+                                    await ws.send_json(refusal_message(denial))
+                                else:
                                     with self._client_subscriptions_lock:
                                         self._client_subscriptions[ws_id] = debate_id
                                     setattr(ws, "_bound_loop_id", debate_id)
+                                    watch.keep_checking(partial(self._end_watch, ws))
                                     logger.info(
                                         "[ws] Client %s... subscribed to %s",
                                         client_id[:8],
@@ -883,6 +867,7 @@ class WebSocketHandlerMixin:
                     logger.warning("[ws] Unhandled message type: %s", msg.type)
 
         finally:
+            watch.stop()
             self.clients.discard(ws)
             self._client_ids.pop(ws_id, None)
             # Clean up subscription tracking (SECURITY: prevent stale entries)
