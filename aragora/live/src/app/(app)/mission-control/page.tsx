@@ -200,6 +200,7 @@ function UtilizationMeter({
   unit = '',
   warning = 0.75,
   critical = 0.9,
+  status,
 }: {
   label: string;
   value: number;
@@ -207,22 +208,24 @@ function UtilizationMeter({
   unit?: string;
   warning?: number;
   critical?: number;
+  /** Colours the bar where a full one is good; otherwise a full bar is critical. */
+  status?: string;
 }) {
   const ratio = max > 0 ? value / max : 0;
-  const color = ratio >= critical ? 'bg-[var(--crimson)]' : ratio >= warning ? 'bg-[var(--acid-yellow)]' : 'bg-[var(--accent)]';
-  const textColor = ratio >= critical ? 'text-[var(--crimson)]' : ratio >= warning ? 'text-[var(--acid-yellow)]' : 'text-[var(--accent)]';
+  const level = status ?? (ratio >= critical ? 'critical' : ratio >= warning ? 'degraded' : 'healthy');
+  const color = statusColors[level] ?? statusColors.unknown;
 
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between">
         <span className="text-xs font-theme-data text-text-muted">{label}</span>
-        <span className={`text-xs font-theme-data ${textColor}`}>
+        <span className={`text-xs font-theme-data ${color}`}>
           {value}{unit} / {max}{unit}
         </span>
       </div>
       <div className="h-2 bg-surface border border-border rounded-full overflow-hidden">
         <div
-          className={`h-full ${color} transition-all duration-500 rounded-full`}
+          className={`h-full bg-current ${color} transition-all duration-500 rounded-full`}
           style={{ width: `${Math.min(ratio * 100, 100)}%` }}
         />
       </div>
@@ -513,9 +516,12 @@ export default function MissionControlPage() {
   }, [executeAction]);
 
   // ---- Derived state ----
-  // The server also reports "healthy" when it couldn't check any of its subsystems.
-  const anythingChecked = Object.values(health?.subsystems ?? {}).some((s) => s !== 'unknown');
+  // The server also reports "healthy" when it couldn't check some or all of its subsystems.
+  const subsystemStates = Object.values(health?.subsystems ?? {});
+  const anythingChecked = subsystemStates.some((s) => s !== 'unknown');
   const overallStatus = health && anythingChecked ? health.overall_status : 'unknown';
+  const healthyLabel = subsystemStates.includes('unknown') ? 'NO PROBLEMS FOUND' : 'HEALTHY';
+  const overallLabels: Record<string, string> = { healthy: healthyLabel, unknown: 'STATUS UNKNOWN' };
   const failingAgents = agentPool?.agents.filter((a) => a.status === 'failed') ?? [];
   const openBreakers = breakers?.filter((b) => b.state === 'open') ?? [];
   const closedBreakers = breakers?.filter((b) => b.state === 'closed').length ?? 0;
@@ -543,7 +549,7 @@ export default function MissionControlPage() {
                 <div className={`flex items-center gap-2 px-3 py-1 border rounded-full ${statusBgColors[overallStatus]}`}>
                   <StatusIndicator status={overallStatus} />
                   <span className={`text-xs font-theme-data ${statusColors[overallStatus]}`}>
-                    {overallStatus === 'unknown' ? 'STATUS UNKNOWN' : overallStatus.toUpperCase()}
+                    {overallLabels[overallStatus] ?? overallStatus.toUpperCase()}
                   </span>
                 </div>
                 {health && (
@@ -725,6 +731,7 @@ export default function MissionControlPage() {
                       label="Agent Pool"
                       value={agentPool.active}
                       max={agentPool.total}
+                      status={health?.subsystems?.agents ?? 'unknown'}
                     />
                   )}
                   {budget && (
@@ -740,6 +747,7 @@ export default function MissionControlPage() {
                       label="Circuit Breakers Healthy"
                       value={closedBreakers}
                       max={breakers.length}
+                      status={openBreakers.length > 0 ? 'critical' : closedBreakers < breakers.length ? 'degraded' : 'healthy'}
                     />
                   )}
                   {health?.adapters?.available && (
@@ -747,6 +755,7 @@ export default function MissionControlPage() {
                       label="KM Adapters Active"
                       value={health.adapters.active}
                       max={health.adapters.total}
+                      status={health.subsystems?.adapters ?? 'unknown'}
                     />
                   )}
                 </div>

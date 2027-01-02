@@ -281,6 +281,31 @@ describe('MissionControlPage', () => {
     expect(screen.getByText('STATUS UNKNOWN')).toBeInTheDocument();
   });
 
+  it('does not call everything healthy when some parts were not checked', () => {
+    const answer = mockUseSystemHealth();
+    answer.health.subsystems.agents = 'unknown';
+    mockUseSystemHealth.mockReturnValue(answer);
+    render(<MissionControlPage />);
+
+    expect(screen.getByText('NO PROBLEMS FOUND')).toBeInTheDocument();
+    expect(screen.queryByText('HEALTHY')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['closed', '2 / 2', '--accent'],
+    ['half-open', '1 / 2', '--acid-yellow'],
+    ['open', '1 / 2', '--crimson'],
+  ])('colours the circuit breaker bar by the state of a breaker that is %s', (state, text, colour) => {
+    mockUseCircuitBreakers.mockReturnValue({
+      breakers: [breaker('openai', 'closed'), breaker('gemini', state)],
+      available: true,
+      ...answered,
+    });
+    render(<MissionControlPage />);
+
+    expect(screen.getByText(text).className).toContain(colour);
+  });
+
   it.each([
     ['signed in', { access_token: 'token-123' }, "The server didn't accept your sign-in for this."],
     ['signed out', null, 'Sign in to see this.'],

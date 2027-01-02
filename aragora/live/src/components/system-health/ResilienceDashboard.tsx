@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { NotAvailable, unavailableReason } from '@/components/shared/ServerValue';
 import { useSystemHealth, useCircuitBreakers, type CircuitBreakerInfo } from '@/hooks/useSystemHealth';
 
 // ============================================================================
@@ -184,7 +185,7 @@ function CircuitBreakerCard({ breaker }: { breaker: CircuitBreakerInfo }) {
 
 export function ResilienceDashboard() {
   const { health, isLoading: healthLoading } = useSystemHealth();
-  const { breakers, isLoading: breakersLoading, available } = useCircuitBreakers();
+  const { breakers, isLoading: breakersLoading, error, available } = useCircuitBreakers();
 
   const isLoading = healthLoading || breakersLoading;
 
@@ -240,12 +241,12 @@ export function ResilienceDashboard() {
     );
   }
 
-  if (!available) {
+  if (error || !available) {
     return (
       <div className="card p-6">
-        <p className="text-text-muted font-theme-data text-xs text-center">
-          Resilience registry unavailable. The circuit breaker subsystem may not be initialized.
-        </p>
+        <NotAvailable
+          reason={error ? unavailableReason(error) : 'Resilience registry unavailable.'}
+        />
       </div>
     );
   }

@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { CircuitBreakerGrid } from '../CircuitBreakerGrid';
 import { ResilienceDashboard } from '../ResilienceDashboard';
 import { SystemHealthSummary } from '../SystemHealthSummary';
+import { BudgetTracker } from '@/components/self-improve/BudgetTracker';
 import { useSWRFetch } from '@/hooks/useSWRFetch';
 
 jest.mock('@/hooks/useSWRFetch', () => ({ useSWRFetch: jest.fn() }));
@@ -11,6 +12,8 @@ const mockUseSWRFetch = useSWRFetch as jest.Mock;
 
 const OVERVIEW = '/api/admin/system-health';
 const BREAKERS = '/api/admin/system-health/circuit-breakers';
+const BUDGET = '/api/admin/system-health/budget';
+const offline = new TypeError('Failed to fetch');
 
 function serverAnswers(answers: Record<string, unknown>, error: Error | null = null) {
   mockUseSWRFetch.mockImplementation((endpoint: string) => ({
@@ -71,7 +74,7 @@ describe('SystemHealthSummary', () => {
   });
 
   it('does not show an old answer as current after a failed refresh', () => {
-    serverAnswers(overview('healthy', { slos: 'healthy' }), new TypeError('Failed to fetch'));
+    serverAnswers(overview('healthy', { slos: 'healthy' }), offline);
     render(<SystemHealthSummary />);
     expect(screen.getByText('Unable to load system health data.')).toBeInTheDocument();
   });
@@ -86,13 +89,13 @@ describe('ResilienceDashboard', () => {
   });
 
   it.each([
-    ['the server does not answer', {}, new TypeError('Failed to fetch')],
-    ['the registry is unavailable', { [BREAKERS]: { breakers: [], available: false } }, null],
-    ['a refresh failed', breakers('closed'), new TypeError('Failed to fetch')],
-  ])('claims nothing when %s', (_name, answers, error) => {
+    ['the server does not answer', {}, offline, "Couldn't reach the server."],
+    ['the registry is unavailable', { [BREAKERS]: { available: false } }, null, 'Resilience registry unavailable.'],
+    ['a refresh failed', breakers('closed'), offline, "Couldn't reach the server."],
+  ])('claims nothing when %s', (_name, answers, error, reason) => {
     serverAnswers(answers, error);
     const { container } = render(<ResilienceDashboard />);
-    expect(container).toHaveTextContent('Resilience registry unavailable.');
+    expect(container).toHaveTextContent(reason);
     expect(container).not.toHaveTextContent(/healthy|100\.0%|registered/i);
   });
 
@@ -123,4 +126,21 @@ it('CircuitBreakerGrid does not colour an unknown state as closed', () => {
   serverAnswers(breakers('unknown'));
   render(<CircuitBreakerGrid />);
   expect(screen.getByText('UNKNOWN').className).toContain('text-text-muted');
+});
+
+describe('BudgetTracker', () => {
+  const budget = { total_budget: 100, spent: 40, utilization: 0.4, forecast: null, available: true };
+
+  it('does not say that budgets are not set up when a refresh failed', () => {
+    serverAnswers({ [BUDGET]: budget }, offline);
+    const { container } = render(<BudgetTracker />);
+    expect(container).toHaveTextContent("Couldn't reach the server.");
+    expect(container).not.toHaveTextContent(/not configured|\$/);
+  });
+
+  it('shows no budget of zero when the server has no budget tracking', () => {
+    serverAnswers({ [BUDGET]: { ...budget, total_budget: 0, spent: 0, available: false } });
+    const { container } = render(<BudgetTracker />);
+    expect(container).toHaveTextContent(/^Budget tracking unavailable\.$/);
+  });
 });
