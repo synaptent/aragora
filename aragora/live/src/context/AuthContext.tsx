@@ -191,12 +191,10 @@ async function askServer(path: string, init: RequestInit, timeoutMs: number) {
 }
 
 /**
- * Only a refusal by the server ends a session. An outage, a timeout or any other
- * answer keeps it. The server refuses in JSON; a firewall sends its own 403 page.
+ * Only a 401 ends a session. An outage, a timeout or any other answer keeps it. A 403 can come
+ * from a firewall, or from the server when a role, such as viewer, may not read its own account.
  */
-function isRefusal({ status, headers }: Response): boolean {
-  return status === 401 || (status === 403 && !!headers.get('content-type')?.includes('json'));
-}
+const isRefusal = (response: Response) => response.status === 401;
 
 type Renewal = Tokens | 'refused' | null;
 

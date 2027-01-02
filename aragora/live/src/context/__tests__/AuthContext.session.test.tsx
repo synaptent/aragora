@@ -127,8 +127,8 @@ afterEach(async () => {
   jest.useRealTimers();
 });
 
-const refusals: [string, Reply][] = [['401', { status: 401 }], ['403', { status: 403 }]];
 const outages: [string, Reply][] = [
+  ['403 for a role without this permission', { status: 403, body: { error: 'Permission denied' } }],
   ['403 from a firewall', { status: 403, page: '<html>Blocked</html>' }],
   ['404', { status: 404 }],
   ['429', { status: 429 }],
@@ -144,9 +144,9 @@ describe.each([
   ['the check of a stored sign-in', CHECK, HOUR, 'validation_failed'],
   ['the renewal of an expired sign-in', RENEW, -HOUR, 'refresh_rejected'],
 ])('%s', (_name, path, lifetime, reason) => {
-  it.each(refusals)('ends the session at %s', async (_status, reply) => {
+  it('ends the session at 401', async () => {
     store('ana', lifetime);
-    routes[path] = () => reply;
+    routes[path] = () => ({ status: 401 });
     await open();
     expect(auth.isAuthenticated).toBe(false);
     expect(auth.isLoading).toBe(false);
