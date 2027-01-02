@@ -8,6 +8,8 @@ const STATE_BADGE: Record<string, { text: string; border: string; bg: string }> 
   'half-open': { text: 'text-[var(--acid-yellow)]', border: 'border-acid-yellow/40', bg: 'bg-acid-yellow/10' },
 };
 
+const UNKNOWN_BADGE = { text: 'text-text-muted', border: 'border-border', bg: 'bg-surface' };
+
 export function CircuitBreakerGrid() {
   const { breakers, isLoading, available } = useCircuitBreakers();
 
@@ -34,7 +36,7 @@ export function CircuitBreakerGrid() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {breakers.map((b) => {
-            const badge = STATE_BADGE[b.state] || STATE_BADGE.closed;
+            const badge = STATE_BADGE[b.state] || UNKNOWN_BADGE;
             const barColor = b.success_rate > 0.95
               ? 'bg-[var(--accent)]'
               : b.success_rate > 0.7

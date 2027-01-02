@@ -8,12 +8,21 @@ const STATUS_CONFIG: Record<string, { color: string; bg: string; glow: string; l
   critical: { color: 'text-acid-red', bg: 'bg-acid-red', glow: 'shadow-[0_0_12px_var(--acid-red)]', label: 'CRITICAL ISSUES DETECTED' },
 };
 
+const UNKNOWN_CONFIG = { color: 'text-text-muted', bg: 'bg-text-muted', glow: '', label: 'STATUS UNKNOWN' };
+
 const SUBSYSTEM_STATUS_COLOR: Record<string, string> = {
   healthy: 'border-[var(--accent)] text-[var(--accent)]',
   degraded: 'border-acid-yellow text-[var(--acid-yellow)]',
   critical: 'border-acid-red text-acid-red',
   unknown: 'border-text-muted text-text-muted',
 };
+
+/** The server also reports "healthy" when it couldn't check some or all of its subsystems. */
+function overallConfig(status: string, unchecked: number, total: number) {
+  const config = unchecked < total ? STATUS_CONFIG[status] : undefined;
+  if (!config) return UNKNOWN_CONFIG;
+  return status === 'healthy' && unchecked > 0 ? { ...config, label: 'NO PROBLEMS FOUND' } : config;
+}
 
 export function SystemHealthSummary() {
   const { health, isLoading } = useSystemHealth();
@@ -35,11 +44,13 @@ export function SystemHealthSummary() {
     );
   }
 
-  const config = STATUS_CONFIG[health.overall_status] || STATUS_CONFIG.healthy;
   const subsystems = Object.entries(health.subsystems);
   const healthy = subsystems.filter(([, s]) => s === 'healthy').length;
   const degraded = subsystems.filter(([, s]) => s === 'degraded').length;
   const critical = subsystems.filter(([, s]) => s === 'critical').length;
+  const unchecked = subsystems.length - healthy - degraded - critical;
+
+  const config = overallConfig(health.overall_status, unchecked, subsystems.length);
 
   return (
     <div className="space-y-4">
@@ -64,6 +75,7 @@ export function SystemHealthSummary() {
         <span className="text-[var(--accent)]">{healthy} healthy</span>
         {degraded > 0 && <span className="text-[var(--acid-yellow)]">{degraded} degraded</span>}
         {critical > 0 && <span className="text-acid-red">{critical} critical</span>}
+        {unchecked > 0 && <span className="text-text-muted">{unchecked} not checked</span>}
       </div>
 
       {/* Subsystem status cards */}
