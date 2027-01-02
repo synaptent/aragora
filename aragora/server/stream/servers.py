@@ -42,6 +42,7 @@ from .events import (
     StreamEventType,
 )
 from .server_base import ServerBase
+from .sign_in import SignedInCaller, signed_in_caller
 from .voice_stream import VoiceStreamHandler
 from .state_manager import (
     LoopInstance,
@@ -157,6 +158,8 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         server = AiohttpUnifiedServer(port=8080, nomic_dir=get_nomic_dir())
         await server.start()
     """
+
+    _rate_limiter_cleanup_counter: int
 
     def __init__(
         self,
@@ -439,42 +442,13 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         # For unauthorized origins, don't add Allow-Origin (browser will block)
         return headers
 
-    async def _check_usage_limit(self, headers: dict[str, Any]) -> dict[str, Any] | None:
-        """Check if user has remaining debate quota.
+    async def _check_usage_limit(self, org: Any) -> dict[str, Any] | None:
+        """Check if an organization has remaining debate quota.
 
         Returns None if within limits, or error dict if limit exceeded.
         """
         try:
-            from aragora.billing.jwt_auth import validate_access_token
             from aragora.billing.usage import UsageTracker
-            from aragora.storage import UserStore
-
-            # Extract JWT from Authorization header
-            auth_header = headers.get("Authorization", "")
-            if not auth_header.startswith("Bearer "):
-                return None  # No JWT, skip check
-
-            token = auth_header[7:]
-            if token.startswith("ara_"):
-                return None  # API key, skip JWT-based check
-
-            # Validate JWT and get payload (returns JWTPayload dataclass)
-            payload = validate_access_token(token)
-            if not payload:
-                return None  # Invalid token, skip check
-
-            org_id = payload.org_id
-            if not org_id:
-                return None  # No org in token, skip check
-
-            # Require nomic_dir for UserStore initialization
-            if not self.nomic_dir:
-                return None
-
-            user_store = UserStore(self.nomic_dir / "users.db")
-            org = user_store.get_organization_by_id(org_id)
-            if not org:
-                return None
 
             # Get usage for current period
             tracker = UsageTracker()
@@ -632,6 +606,7 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         origin = request.headers.get("Origin")
 
         # Authenticate if auth is enabled (starting debates uses compute resources)
+        authenticated = True
         if auth_config.enabled:
             headers = dict(request.headers)
             client_ip = request.remote or ""
@@ -640,20 +615,32 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
                 if forwarded:
                     client_ip = forwarded.split(",")[0].strip()
 
-            authenticated, remaining = check_auth(headers, "", loop_id="", ip_address=client_ip)
-            if not authenticated:
-                status = 429 if remaining == 0 else 401
-                msg = (
-                    "Rate limit exceeded"
-                    if remaining == 0
-                    else "Authentication required to start debates"
-                )
+            authenticated, remaining = await asyncio.to_thread(
+                check_auth, headers, "", loop_id="", ip_address=client_ip
+            )
+            if not authenticated and remaining == 0:
                 return web.json_response(
-                    {"error": msg}, status=status, headers=self._cors_headers(origin)
+                    {"error": "Rate limit exceeded"},
+                    status=429,
+                    headers=self._cors_headers(origin),
                 )
 
-            # Check usage limits for authenticated users
-            usage_error = await self._check_usage_limit(headers)
+        # Before the 401 below: check_auth also refuses a sign-in it could not check
+        caller = await asyncio.to_thread(signed_in_caller, request.headers)
+        if caller is not None and not isinstance(caller, SignedInCaller):
+            return web.json_response(
+                caller.body(), status=caller.status, headers=self._cors_headers(origin)
+            )
+        if not authenticated:
+            return web.json_response(
+                {"error": "Authentication required to start debates"},
+                status=401,
+                headers=self._cors_headers(origin),
+            )
+        org = caller.organization if caller else None
+
+        if auth_config.enabled and org is not None:
+            usage_error = await self._check_usage_limit(org)
             if usage_error:
                 return web.json_response(
                     usage_error, status=402, headers=self._cors_headers(origin)
@@ -694,22 +681,6 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         if config["use_trending"]:
             trending_topic = await self._fetch_trending_topic_async(config["trending_category"])
 
-        # Extract user/org context from JWT for usage tracking
-        user_id = ""
-        org_id = ""
-        try:
-            from aragora.billing.jwt_auth import validate_access_token
-
-            auth_header = request.headers.get("Authorization", "")
-            if auth_header.startswith("Bearer ") and not auth_header[7:].startswith("ara_"):
-                payload = validate_access_token(auth_header[7:])
-                if payload:
-                    # JWTPayload is a dataclass, use attribute access not dict
-                    user_id = payload.sub or ""
-                    org_id = payload.org_id or ""
-        except ImportError:
-            pass
-
         # Generate debate ID
         debate_id = f"adhoc_{uuid.uuid4().hex[:8]}"
 
@@ -748,8 +719,8 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
                 rounds,
                 consensus,
                 trending_topic,
-                user_id,
-                org_id,
+                caller.user_id if caller else "",
+                org.id if org else "",
             )
         except RuntimeError:
             return web.json_response(

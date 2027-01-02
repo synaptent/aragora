@@ -26,6 +26,7 @@ from aragora.server.handlers.utils.aiohttp_responses import web_error_response
 from aragora.observability.metrics import track_handler
 from aragora.rbac.decorators import PermissionDeniedError, require_permission
 from aragora.rbac.models import AuthorizationContext
+from aragora.tenancy.membership import MembershipLookupError
 
 from .handler import (
     PaymentProvider,
@@ -1193,7 +1194,8 @@ async def handle_stripe_webhook(request: web.Request) -> web.Response:
     - Signature verification (400 on invalid)
     - Idempotency via persistent event store
     - Isolated per-event-type handlers
-    - Always returns 200 after signature passes (prevents Stripe retry loops)
+    - Returns 200 after signature passes (prevents Stripe retry loops), except 503
+      while accounts can't be read, so that Stripe sends the event again
     - Dead-letter recording for handler failures
     """
     # Rate limit check for webhooks (higher limit, server-to-server)
@@ -1224,7 +1226,7 @@ async def handle_stripe_webhook(request: web.Request) -> web.Response:
     except (KeyError, TypeError, AttributeError):
         return web_error_response("Webhook signature verification failed", 400)
 
-    # --- From here on, always return 200 to prevent Stripe retry storms ---
+    # --- From here on, return 200 to prevent Stripe retry storms, unless accounts can't be read ---
 
     event_id = event.id or ""
     event_type = event.type or ""
@@ -1255,6 +1257,8 @@ async def handle_stripe_webhook(request: web.Request) -> web.Response:
             handler_result = handler_fn(obj)
             if isinstance(handler_result, dict):
                 result_data.update(handler_result)
+        except MembershipLookupError:
+            return web_error_response("Accounts can't be read right now", 503)
         except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as e:
             # Handler failed -- record in dead letter queue, still return 200
             _record_dead_letter(event_id, event_type, e)

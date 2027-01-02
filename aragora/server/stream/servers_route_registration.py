@@ -223,6 +223,7 @@ class RouteRegistrationMixin:
 
     # Attributes provided by the host class (declared for type checking)
     if TYPE_CHECKING:
+        _cors_headers: Any
         _handle_options: Any
         _handle_leaderboard: Any
         _handle_matches_recent: Any
@@ -253,6 +254,7 @@ class RouteRegistrationMixin:
         _running: Any
         _stop_event: Any
         host: Any
+        nomic_dir: Any
         port: Any
 
     def _add_versioned_routes(self, app: Any, routes: list) -> None:
@@ -299,10 +301,20 @@ class RouteRegistrationMixin:
         except ImportError:
             pass  # sentry-sdk not installed
 
+        from aragora.server.startup.accounts import open_accounts
+        from aragora.server.stream.sign_in import (
+            register_local_accounts,
+            unreadable_accounts_answer_503,
+        )
+
+        accounts_database = await open_accounts()
+        if self.nomic_dir:
+            await asyncio.to_thread(register_local_accounts, self.nomic_dir)
+
         self._running = True
 
         # Create aiohttp app
-        app = web.Application()
+        app = web.Application(middlewares=[unreadable_accounts_answer_503(self._cors_headers)])
 
         # Add OPTIONS handler for CORS preflight
         app.router.add_route("OPTIONS", "/{path:.*}", self._handle_options)
@@ -393,6 +405,8 @@ class RouteRegistrationMixin:
         finally:
             self._running = False
             await runner.cleanup()
+            if accounts_database:
+                await asyncio.to_thread(accounts_database.stop)
 
     def stop(self) -> None:
         """Stop the server."""
