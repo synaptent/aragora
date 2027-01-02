@@ -148,7 +148,7 @@ const CATEGORIES: FeatureCategory[] = [
     title: 'Compliance',
     description: 'Enterprise security controls, GDPR support, EU AI Act artifact generation',
     features: [
-      { name: 'EU AI Act Compliance', description: 'Risk classification, conformity assessment, and artifact bundle generation', status: 'active', href: '/compliance' },
+      { name: 'EU AI Act Compliance', description: 'Keyword-based risk classification of an AI use case', status: 'active', href: '/compliance' },
       { name: 'Audit Trails', description: 'Complete audit logging of all decisions and actions', status: 'active', href: '/audit' },
       { name: 'Privacy Controls', description: 'GDPR anonymization, consent management, data deletion, retention policies', status: 'active', href: '/privacy' },
       { name: 'Policy Governance', description: 'Conflict detection, distributed cache, and sync scheduling', status: 'active', href: '/policy' },
