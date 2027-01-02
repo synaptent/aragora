@@ -34,6 +34,10 @@ USER_NO_ORG = "user-c-71be20c4"
 STATIC_TOKEN = "rs-static-api-token-0123456789abcdef"
 API_KEY = "ara_record_scope_key_0123456789abcdef"
 
+# The same admin permission, as the older and the FastAPI server name it.
+ADMIN_PERMISSION = "agents:create"
+ADMIN_PERMISSION_V2 = "agents.create"
+
 AUTH_REQUIRED_BODY = {"error": "Authentication required", "code": "auth_required"}
 
 
@@ -267,6 +271,7 @@ def scope_client():
     from fastapi.testclient import TestClient
 
     from aragora.server.fastapi import create_app
+    from aragora.server.fastapi.dependencies.auth import require_permission
 
     app = create_app()
 
@@ -282,6 +287,10 @@ def scope_client():
         if record is None or not record_visible(record["org_id"], scope):
             raise record_not_found_error("Record")
         return record
+
+    @app.get("/__test__/admin-permission")
+    async def _admin_only(auth: Any = Depends(require_permission(ADMIN_PERMISSION_V2))) -> dict:
+        return {"user_id": auth.user_id}
 
     client = TestClient(app, raise_server_exceptions=False)
     try:
@@ -384,6 +393,76 @@ class TestAccountChangedAfterSignIn:
             return lambda credential: _legacy_outcome(f"Bearer {credential}", store)
         monkeypatch.setattr(scope_client.app.state, "context", {"user_store": store}, raising=False)
         return lambda credential: _fastapi_outcome(scope_client, f"Bearer {credential}")
+
+    @pytest.fixture(params=["legacy", "fastapi"])
+    def ask_admin_page(self, request, scope_client, store, api_token, monkeypatch):
+        """Ask for a page that needs an admin permission; return the status."""
+        from aragora.server.handlers.utils import decorators
+
+        monkeypatch.setattr(decorators, "_test_user_context_override", None)
+        if request.param == "fastapi":
+            monkeypatch.setattr(
+                scope_client.app.state, "context", {"user_store": store}, raising=False
+            )
+            return lambda jwt: scope_client.get(
+                "/__test__/admin-permission", headers={"Authorization": f"Bearer {jwt}"}
+            ).status_code
+
+        @decorators.require_permission(ADMIN_PERMISSION)
+        def _page(handler: Any, user: Any = None) -> Any:
+            return SimpleNamespace(status_code=200)
+
+        return lambda jwt: _page(_LegacyRequest(f"Bearer {jwt}")).status_code
+
+    def test_demoted_admin_loses_admin_pages(self, ask_admin_page, store, member):
+        assert ask_admin_page(member.jwt) == 200
+        assert store.update_user(member.id, role="member")
+        assert ask_admin_page(member.jwt) == 403
+
+    def test_closed_account_is_signed_out_of_admin_pages(self, ask_admin_page, store, member):
+        assert store.update_user(member.id, is_active=False)
+        assert ask_admin_page(member.jwt) == 401
+
+    def test_unreadable_account_gets_no_permission_but_stays_signed_in(
+        self, ask_admin_page, store, member, monkeypatch
+    ):
+        from aragora.billing.jwt_auth import extract_user_from_request
+        from aragora.rbac.checker import get_permission_checker
+
+        def _locked(user_id: str) -> Any:
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(store, "get_user_by_id", _locked)
+        assert ask_admin_page(member.jwt) == 403
+        user = extract_user_from_request(_LegacyRequest(f"Bearer {member.jwt}"), store)
+        assert (user.is_authenticated, user.org_id) == (True, None)
+        assert get_permission_checker().get_role_permissions(user.role) == set()
+
+    def test_sign_in_is_used_as_is_without_a_server(self, member):
+        from aragora.billing.jwt_auth import extract_user_from_request
+
+        register_user_store(None)
+        user = extract_user_from_request(_LegacyRequest(f"Bearer {member.jwt}"))
+        assert (user.org_id, user.role) == (member.org_id, "admin")
+
+    def test_fastapi_checks_the_global_store_until_it_has_its_own(
+        self, scope_client, store, member, monkeypatch
+    ):
+        import aragora.storage.user_store as user_store_module
+
+        register_user_store(None)
+        monkeypatch.setattr(scope_client.app.state, "context", {"user_store": None}, raising=False)
+        monkeypatch.setattr(user_store_module, "get_user_store", lambda: store)
+        headers = {"Authorization": f"Bearer {member.jwt}"}
+        assert scope_client.get("/__test__/admin-permission", headers=headers).status_code == 200
+        assert store.update_user(member.id, role="member")
+        assert scope_client.get("/__test__/admin-permission", headers=headers).status_code == 403
+
+        def _unavailable() -> Any:
+            raise RuntimeError("no pool yet")
+
+        monkeypatch.setattr(user_store_module, "get_user_store", _unavailable)
+        assert scope_client.get("/__test__/admin-permission", headers=headers).status_code == 403
 
     def test_unchanged_member_keeps_access(self, ask, member):
         expected = (200, {"org_id": member.org_id, "user_id": member.id, "role": "admin"})

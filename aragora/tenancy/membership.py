@@ -43,6 +43,11 @@ def register_user_store(user_store: Any | None) -> None:
     _registered_user_store = user_store
 
 
+def registered_user_store() -> Any | None:
+    """Return the store the server registered, or None outside a running server."""
+    return _registered_user_store
+
+
 def user_org_ids(
     user_id: str, user_store: Any | None = None, *, require_active: bool = False
 ) -> frozenset[str]:
@@ -98,5 +103,6 @@ __all__ = [
     "OrgMembershipResolver",
     "current_account",
     "register_user_store",
+    "registered_user_store",
     "user_org_ids",
 ]

@@ -19,12 +19,14 @@ Usage:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from functools import wraps
 from typing import Any, TypeVar, overload, cast
 from collections.abc import Callable, Mapping
 
 from aragora.rbac.models import AuthorizationContext
+from aragora.tenancy.membership import registered_user_store
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +76,11 @@ async def get_auth_context(
     try:
         user_store = _get_request_user_store(request)
 
-        # Extract user from JWT token
-        user_ctx: UserAuthContext = extract_user_from_request(request, user_store)
+        # In a thread: the store's calls are synchronous, and the PostgreSQL one needs this
+        # event loop free to answer.
+        user_ctx: UserAuthContext = await asyncio.to_thread(
+            extract_user_from_request, request, user_store
+        )
 
         if not user_ctx.is_authenticated:
             if require_auth:
@@ -121,7 +126,7 @@ def _get_request_user_store(request: Any) -> Any | None:
     it in ``app.state.context``; there ``app.get`` is the route decorator, so it
     must never be used as a lookup. The FastAPI lifespan leaves the context
     store as ``None`` while the Postgres pool is not ready, so FastAPI requests
-    then use the global store, as ``aragora.server.fastapi.routes.auth`` does.
+    then use the store the server registered, else the global one.
     """
     if not hasattr(request, "app"):
         return None
@@ -129,30 +134,32 @@ def _get_request_user_store(request: Any) -> Any | None:
     state_context = getattr(getattr(app, "state", None), "context", None)
     if isinstance(state_context, Mapping) or _is_starlette_app(app):
         store = state_context.get("user_store") if isinstance(state_context, Mapping) else None
-        # Only API keys are validated against the store. Creating the global
-        # store has side effects, so other requests must not trigger it.
-        if store is None and _has_api_key_bearer(request):
-            store = _get_global_user_store()
-        return store
+        if store is None:
+            store = registered_user_store()
+        return store if store is not None else _GlobalUserStore()
     if hasattr(app, "get"):
         return app.get("user_store")
     return None
 
 
-def _has_api_key_bearer(request: Any) -> bool:
-    headers = getattr(request, "headers", None)
-    auth_header = headers.get("Authorization", "") if headers is not None else ""
-    return isinstance(auth_header, str) and auth_header.startswith("Bearer ara_")
+class _GlobalUserStore:
+    """The global user store, opened by the first lookup.
 
+    Creating it has side effects, so a request without credentials must not. A store that
+    can't be opened fails the lookup, which callers treat as "could not check".
+    """
 
-def _get_global_user_store() -> Any | None:
-    try:
+    def __getattr__(self, name: str) -> Any:
         from aragora.storage.user_store import get_user_store
 
-        return get_user_store()
-    except Exception:
-        logger.error("Global user store unavailable for API key auth", exc_info=True)
-        return None
+        try:
+            store = get_user_store()
+        except Exception as exc:
+            logger.error("Global user store unavailable", exc_info=True)
+            raise RuntimeError("user store unavailable") from exc
+        if store is None:
+            raise RuntimeError("user store unavailable")
+        return getattr(store, name)
 
 
 def _is_starlette_app(app: Any) -> bool:

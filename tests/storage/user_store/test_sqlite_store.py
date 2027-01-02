@@ -10,6 +10,8 @@ Comprehensive tests for user persistence including:
 """
 
 import asyncio
+import contextvars
+import gc
 import sqlite3
 import tempfile
 import threading
@@ -626,6 +628,14 @@ class TestDataIntegrity:
 
         final_count = user_store.list_all_users()[1]
         assert final_count == initial_count
+
+    def test_connection_closes_with_the_context_that_opened_it(self, user_store):
+        """A lookup run in its own context, as each FastAPI request does, leaves nothing open."""
+        before = len(user_store._connections)
+        for _ in range(5):
+            contextvars.Context().run(user_store.get_user_by_id, "nobody")
+        gc.collect()
+        assert len(user_store._connections) == before
 
     def test_close_cleans_up_connections(self, temp_db_path):
         """Test that close() properly cleans up connections."""

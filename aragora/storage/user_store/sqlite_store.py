@@ -26,6 +26,7 @@ import hashlib
 import logging
 import sqlite3
 import threading
+import weakref
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -45,6 +46,10 @@ from aragora.storage.repositories import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _StoreConnection(sqlite3.Connection):
+    """Connection that can be weakly referenced, which ``sqlite3.Connection`` can't."""
 
 
 class UserStore:
@@ -101,8 +106,8 @@ class UserStore:
         self._conn_var: contextvars.ContextVar[sqlite3.Connection | None] = contextvars.ContextVar(
             f"userstore_conn_{id(self)}", default=None
         )
-        # Track all connections for proper cleanup
-        self._connections: set[sqlite3.Connection] = set()
+        # Weak, so a connection closes when the request context that opened it ends
+        self._connections: weakref.WeakSet[_StoreConnection] = weakref.WeakSet()
         self._connections_lock = threading.Lock()
         self._init_schema()
 
@@ -119,7 +124,9 @@ class UserStore:
         """Get per-context database connection (async-safe)."""
         conn = self._conn_var.get()
         if conn is None:
-            conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+            conn = sqlite3.connect(
+                str(self.db_path), check_same_thread=False, factory=_StoreConnection
+            )
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA synchronous=NORMAL")

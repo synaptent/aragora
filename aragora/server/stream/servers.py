@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import os
+import sqlite3
 import threading
 import time
 import uuid
@@ -157,6 +158,8 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         server = AiohttpUnifiedServer(port=8080, nomic_dir=get_nomic_dir())
         await server.start()
     """
+
+    _rate_limiter_cleanup_counter: int
 
     def __init__(
         self,
@@ -439,33 +442,35 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         # For unauthorized origins, don't add Allow-Origin (browser will block)
         return headers
 
+    def _signed_in_user(self, headers: Any) -> tuple[str | None, str | None]:
+        """Return the sign-in token's user id and that account's current org."""
+        from types import SimpleNamespace
+
+        from aragora.billing.jwt_auth import extract_user_from_request
+        from aragora.storage import UserStore
+
+        if headers.get("Authorization", "").startswith("Bearer ara_"):
+            return None, None
+        try:
+            store = UserStore(self.nomic_dir / "users.db") if self.nomic_dir else None
+        except (OSError, sqlite3.Error) as e:
+            logger.warning("Account lookup unavailable: %s", e)
+            return None, None
+        user = extract_user_from_request(SimpleNamespace(headers=headers), store)
+        return (user.user_id, user.org_id) if user.is_authenticated else (None, None)
+
     async def _check_usage_limit(self, headers: dict[str, Any]) -> dict[str, Any] | None:
         """Check if user has remaining debate quota.
 
         Returns None if within limits, or error dict if limit exceeded.
         """
         try:
-            from aragora.billing.jwt_auth import validate_access_token
             from aragora.billing.usage import UsageTracker
             from aragora.storage import UserStore
 
-            # Extract JWT from Authorization header
-            auth_header = headers.get("Authorization", "")
-            if not auth_header.startswith("Bearer "):
-                return None  # No JWT, skip check
-
-            token = auth_header[7:]
-            if token.startswith("ara_"):
-                return None  # API key, skip JWT-based check
-
-            # Validate JWT and get payload (returns JWTPayload dataclass)
-            payload = validate_access_token(token)
-            if not payload:
-                return None  # Invalid token, skip check
-
-            org_id = payload.org_id
+            _, org_id = self._signed_in_user(headers)
             if not org_id:
-                return None  # No org in token, skip check
+                return None  # Not signed in with a JWT, or no org
 
             # Require nomic_dir for UserStore initialization
             if not self.nomic_dir:
@@ -694,21 +699,10 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         if config["use_trending"]:
             trending_topic = await self._fetch_trending_topic_async(config["trending_category"])
 
-        # Extract user/org context from JWT for usage tracking
-        user_id = ""
-        org_id = ""
-        try:
-            from aragora.billing.jwt_auth import validate_access_token
-
-            auth_header = request.headers.get("Authorization", "")
-            if auth_header.startswith("Bearer ") and not auth_header[7:].startswith("ara_"):
-                payload = validate_access_token(auth_header[7:])
-                if payload:
-                    # JWTPayload is a dataclass, use attribute access not dict
-                    user_id = payload.sub or ""
-                    org_id = payload.org_id or ""
-        except ImportError:
-            pass
+        # User and org for usage tracking
+        signed_in_user, current_org = self._signed_in_user(request.headers)
+        user_id = signed_in_user or ""
+        org_id = current_org or ""
 
         # Generate debate ID
         debate_id = f"adhoc_{uuid.uuid4().hex[:8]}"
