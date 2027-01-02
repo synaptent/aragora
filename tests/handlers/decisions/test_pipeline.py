@@ -21,6 +21,7 @@ import pytest
 
 from aragora.pipeline.execution_mode import ExecutionMode
 from aragora.tenancy.record_scope import OrgScope
+from tests.fixtures.shared.auth import sign_in_with_account
 
 pytestmark = pytest.mark.usefixtures("org_scoped_request_user")
 
@@ -1099,14 +1100,12 @@ class TestOrgIsolation:
         mock_get.assert_not_called()
         mock_list.assert_not_called()
 
-    def test_user_without_org_is_403(self, handler):
+    def test_user_without_org_is_403(self, handler, monkeypatch):
         from aragora.billing.auth.context import UserAuthContext
 
         orgless = UserAuthContext(authenticated=True, user_id="test-user-001", org_id=None)
-        with (
-            patch("aragora.billing.jwt_auth.extract_user_from_request", return_value=orgless),
-            patch("aragora.pipeline.executor.list_plans") as mock_list,
-        ):
+        sign_in_with_account(monkeypatch, orgless)
+        with patch("aragora.pipeline.executor.list_plans") as mock_list:
             result = _request(handler, "GET", "/api/v1/decisions/plans")
 
         assert _status(result) == 403

@@ -3,16 +3,20 @@
 Covers record_visible, the legacy-handler helper, the FastAPI dependency
 (through TestClient on the real app factory) and the shared not-found
 responses. Every identity case runs with ARAGORA_API_TOKEN unset and set.
+The sign-in says who the caller is; the org and role come from the user store.
 """
 
 from __future__ import annotations
 
 import json
+import sqlite3
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from aragora.storage.user_store.sqlite_store import UserStore
+from aragora.tenancy.membership import register_user_store
 from aragora.tenancy.record_scope import (
     OrgScope,
     record_not_found,
@@ -26,6 +30,7 @@ ORG_A = "org-a-96d2f357"
 ORG_B = "org-b-59edef89"
 USER_A = "user-a-9f964e24"
 USER_B = "user-b-5a0814ad"
+USER_NO_ORG = "user-c-71be20c4"
 STATIC_TOKEN = "rs-static-api-token-0123456789abcdef"
 API_KEY = "ara_record_scope_key_0123456789abcdef"
 
@@ -90,12 +95,37 @@ class _LegacyRequest:
         self.client_address = ("127.0.0.1", 50000)
 
 
-class _ApiKeyUserStore:
-    def __init__(self, users: dict[str, Any]) -> None:
-        self._users = users
+class _Accounts:
+    """A user store holding three accounts; user B also signs in with ``API_KEY``."""
+
+    def __init__(self) -> None:
+        self._users = {
+            user_id: SimpleNamespace(
+                id=user_id,
+                email=f"{user_id}@example.test",
+                org_id=org_id,
+                role=role,
+                is_active=True,
+            )
+            for user_id, org_id, role in (
+                (USER_A, ORG_A, "admin"),
+                (USER_B, ORG_B, "member"),
+                (USER_NO_ORG, None, "member"),
+            )
+        }
+
+    def get_user_by_id(self, user_id: str) -> Any:
+        return self._users.get(user_id)
 
     def get_user_by_api_key(self, api_key: str) -> Any:
-        return self._users.get(api_key)
+        return self._users[USER_B] if api_key == API_KEY else None
+
+
+@pytest.fixture(autouse=True)
+def _registered_accounts():
+    register_user_store(_Accounts())
+    yield
+    register_user_store(None)
 
 
 def _legacy(authorization: str | None, user_store: Any = None) -> tuple[OrgScope | None, Any]:
@@ -168,15 +198,15 @@ class TestLegacyHelper:
         assert json.loads(err.body) == AUTH_REQUIRED_BODY
 
     def test_jwt_user_without_org_is_403_org_required(self, api_token):
-        scope, err = _legacy(f"Bearer {_jwt(USER_A, None)}")
+        scope, err = _legacy(f"Bearer {_jwt(USER_NO_ORG, None)}")
         assert scope is None
         assert err.status_code == 403
         body = json.loads(err.body)
         assert body["code"] == "org_required"
         assert set(body) == {"error", "code"}
 
-    def test_jwt_user_with_org_returns_scope_from_token(self, api_token):
-        scope, err = _legacy(f"Bearer {_jwt(USER_A, ORG_A, role='admin')}")
+    def test_scope_comes_from_the_account_not_the_token(self, api_token):
+        scope, err = _legacy(f"Bearer {_jwt(USER_A, ORG_B, role='owner')}")
         assert err is None
         assert scope == OrgScope(ORG_A, USER_A, "admin")
 
@@ -185,7 +215,7 @@ class TestLegacyHelper:
         request.user_store = None  # type: ignore[attr-defined]
         scope, err = require_org_scope(request)
         assert err is None
-        assert scope == OrgScope(ORG_B, USER_B, "owner")
+        assert scope == OrgScope(ORG_B, USER_B, "member")
 
     def test_static_api_token_only_is_403_org_required(self, api_token_set):
         scope, err = _legacy(f"Bearer {STATIC_TOKEN}")
@@ -210,7 +240,7 @@ class TestLegacyHelper:
         cases = [
             None,
             "Bearer not-a-valid-token",
-            f"Bearer {_jwt(USER_A, None)}",
+            f"Bearer {_jwt(USER_NO_ORG, None)}",
             f"Bearer {_jwt(USER_A, ORG_A, role='owner')}",
         ]
         _install_api_token(monkeypatch, None)
@@ -278,13 +308,13 @@ class TestFastAPIDependency:
         assert body == AUTH_REQUIRED_BODY
 
     def test_jwt_user_without_org_is_403_org_required(self, scope_client, api_token):
-        status, body = _fastapi_outcome(scope_client, f"Bearer {_jwt(USER_A, None)}")
+        status, body = _fastapi_outcome(scope_client, f"Bearer {_jwt(USER_NO_ORG, None)}")
         assert status == 403
         assert body["code"] == "org_required"
         assert set(body) == {"error", "code"}
 
-    def test_jwt_user_with_org_returns_scope_from_token(self, scope_client, api_token):
-        status, body = _fastapi_outcome(scope_client, f"Bearer {_jwt(USER_A, ORG_A, role='admin')}")
+    def test_scope_comes_from_the_account_not_the_token(self, scope_client, api_token):
+        status, body = _fastapi_outcome(scope_client, f"Bearer {_jwt(USER_A, ORG_B, role='owner')}")
         assert status == 200
         assert body == {"org_id": ORG_A, "user_id": USER_A, "role": "admin"}
 
@@ -294,16 +324,13 @@ class TestFastAPIDependency:
         assert body["code"] == "org_required"
 
     def test_mirrors_legacy_helper(self, scope_client, api_token, monkeypatch):
-        user = SimpleNamespace(
-            id=USER_B, email=f"{USER_B}@example.test", org_id=ORG_B, role="member", is_active=True
-        )
-        store = _ApiKeyUserStore({API_KEY: user})
+        store = _Accounts()
         # The FastAPI factory keeps the store in app.state.context, not on the app.
         monkeypatch.setattr(scope_client.app.state, "context", {"user_store": store}, raising=False)
         cases = [
             None,
             "Bearer not-a-valid-token",
-            f"Bearer {_jwt(USER_B, None)}",
+            f"Bearer {_jwt(USER_NO_ORG, None)}",
             f"Bearer {_jwt(USER_B, ORG_B, role='owner')}",
             f"Bearer {API_KEY}",
         ]
@@ -313,6 +340,89 @@ class TestFastAPIDependency:
             assert _fastapi_outcome(scope_client, case) == _legacy_outcome(case, store), case
         api_key_scope = {"org_id": ORG_B, "user_id": USER_B, "role": "member"}
         assert _fastapi_outcome(scope_client, f"Bearer {API_KEY}") == (200, api_key_scope)
+
+
+# =============================================================================
+# An account that changed after the person signed in (real user store)
+# =============================================================================
+
+
+class TestAccountChangedAfterSignIn:
+    """A sign-in made before the change gets the account's current org and role."""
+
+    @pytest.fixture
+    def store(self, tmp_path):
+        store = UserStore(tmp_path / "users.db")
+        register_user_store(store)
+        return store
+
+    @pytest.fixture
+    def member(self, store) -> SimpleNamespace:
+        """An admin of org A who signed in, with a token and an API key, before any change."""
+        boss = store.create_user("boss@example.test", "hash", "salt")
+        org = store.create_organization("Org A", owner_id=boss.id)
+        user = store.create_user("member@example.test", "hash", "salt")
+        store.add_user_to_org(user.id, org.id, "admin")
+        api_key = user.generate_api_key()
+        store.update_user(
+            user.id,
+            api_key_hash=user.api_key_hash,
+            api_key_prefix=user.api_key_prefix,
+            api_key_expires_at=user.api_key_expires_at,
+        )
+        return SimpleNamespace(
+            id=user.id,
+            org_id=org.id,
+            boss_id=boss.id,
+            jwt=_jwt(user.id, org.id, "admin"),
+            key=api_key,
+        )
+
+    @pytest.fixture(params=["legacy", "fastapi"])
+    def ask(self, request, scope_client, store, api_token, monkeypatch):
+        if request.param == "legacy":
+            return lambda credential: _legacy_outcome(f"Bearer {credential}", store)
+        monkeypatch.setattr(scope_client.app.state, "context", {"user_store": store}, raising=False)
+        return lambda credential: _fastapi_outcome(scope_client, f"Bearer {credential}")
+
+    def test_unchanged_member_keeps_access(self, ask, member):
+        expected = (200, {"org_id": member.org_id, "user_id": member.id, "role": "admin"})
+        assert ask(member.jwt) == expected
+        assert ask(member.key) == expected
+
+    def test_removed_member_has_no_org(self, ask, store, member):
+        assert store.remove_user_from_org(member.id)
+        for credential in (member.jwt, member.key):
+            status, body = ask(credential)
+            assert (status, body["code"]) == (403, "org_required")
+
+    def test_member_who_moved_acts_for_the_new_org_only(self, ask, store, member):
+        new_org = store.create_organization("Org B", owner_id=member.boss_id)
+        assert store.add_user_to_org(member.id, new_org.id, "member")
+        expected = (200, {"org_id": new_org.id, "user_id": member.id, "role": "member"})
+        assert ask(member.jwt) == expected
+        assert ask(member.key) == expected
+
+    def test_changed_role_applies_at_once(self, ask, store, member):
+        assert store.update_user(member.id, role="member")
+        assert ask(member.jwt)[1]["role"] == "member"
+
+    @pytest.mark.parametrize("change", ["deactivated", "deleted"])
+    def test_closed_account_is_signed_out(self, ask, store, member, change):
+        if change == "deactivated":
+            assert store.update_user(member.id, is_active=False)
+        else:
+            assert store.delete_user(member.id)
+        assert ask(member.jwt) == (401, AUTH_REQUIRED_BODY)
+
+    def test_unreadable_accounts_refuse_with_503(self, ask, store, member, monkeypatch):
+        def _locked(user_id: str) -> Any:
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(store, "get_user_by_id", _locked)
+        status, body = ask(member.jwt)
+        assert (status, body["code"]) == (503, "account_check_unavailable")
+        assert "locked" not in json.dumps(body)
 
 
 # =============================================================================

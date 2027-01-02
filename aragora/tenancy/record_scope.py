@@ -7,10 +7,12 @@ and pipeline runs.
 
 Rules:
 
-* The caller's org comes from the authenticated user (JWT ``org_id`` claim, or
-  the user behind a user API key). No authenticated user -> 401
-  ``auth_required``. An authenticated user without an org -> 403
-  ``org_required``. A request carrying only the static ``ARAGORA_API_TOKEN``
+* The sign-in (JWT or user API key) only says who the caller is. The org and
+  role are read from the user store on every request, so someone removed from an
+  org stops acting for it at once. No authenticated user, or no active account
+  behind the sign-in -> 401 ``auth_required``. A user without an org -> 403
+  ``org_required``. The user store can't be read -> 503
+  ``account_check_unavailable``. A request carrying only the static ``ARAGORA_API_TOKEN``
   (or a token signed with it) has no user and therefore no org -> 403
   ``org_required``.
 * None of this depends on whether ``ARAGORA_API_TOKEN`` is configured. Unlike
@@ -43,11 +45,13 @@ Usage (FastAPI route)::
 
 from __future__ import annotations
 
+import asyncio
 import hmac
-from collections.abc import Iterable
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from aragora.tenancy.membership import MembershipLookupError, current_account
 from aragora.tenancy.server_bindings import get_server_bindings
 
 if TYPE_CHECKING:
@@ -64,6 +68,9 @@ else:
     except ImportError:  # pragma: no cover - exercised only without the gateway extra
         Request = Any
 
+logger = logging.getLogger(__name__)
+
+ACCOUNT_CHECK_UNAVAILABLE_CODE = "account_check_unavailable"
 AUTH_REQUIRED_CODE = "auth_required"
 ORG_REQUIRED_CODE = "org_required"
 NOT_FOUND_CODE = "not_found"
@@ -96,6 +103,11 @@ class ScopeDenial:
         return {"error": self.message, "code": self.code}
 
 
+ACCOUNT_CHECK_UNAVAILABLE = ScopeDenial(
+    503,
+    ACCOUNT_CHECK_UNAVAILABLE_CODE,
+    "Accounts can't be read right now; try again shortly",
+)
 AUTH_REQUIRED = ScopeDenial(401, AUTH_REQUIRED_CODE, "Authentication required")
 ORG_REQUIRED = ScopeDenial(
     403,
@@ -112,11 +124,7 @@ def record_visible(record_org_id: str | None, scope: OrgScope | None) -> bool:
 
 
 def resolve_org_scope(
-    *,
-    user_id: str | None,
-    org_id: str | None,
-    role: str | None,
-    static_token: bool,
+    *, user_id: str | None, static_token: bool, user_store: Any | None = None
 ) -> OrgScope | ScopeDenial:
     """Decide the scope for an identity; shared by every entry point.
 
@@ -125,13 +133,17 @@ def resolve_org_scope(
     """
     if not isinstance(user_id, str) or not user_id:
         return ORG_REQUIRED if static_token else AUTH_REQUIRED
-    if not isinstance(org_id, str) or not org_id.strip():
+    try:
+        account = current_account(user_id, user_store)
+    except MembershipLookupError as exc:
+        logger.warning("Org scope refused, account lookup failed: %s", exc)
+        return ACCOUNT_CHECK_UNAVAILABLE
+    if account is None:
+        return AUTH_REQUIRED
+    if not account.org_id:
         return ORG_REQUIRED
-    return OrgScope(
-        org_id=org_id,
-        user_id=user_id,
-        role=role if isinstance(role, str) and role else "member",
-    )
+    role = account.role if isinstance(account.role, str) and account.role else "member"
+    return OrgScope(org_id=account.org_id, user_id=user_id, role=role)
 
 
 def carries_static_api_token(headers: Any) -> bool:
@@ -158,8 +170,8 @@ def require_org_scope(
 ) -> tuple[OrgScope, None] | tuple[None, HandlerResult]:
     """Legacy-handler entry point: ``(scope, None)`` or ``(None, error_result)``.
 
-    ``handler`` is the HTTP request handler. ``user_store`` resolves user API
-    keys and defaults to ``handler.user_store`` when present.
+    ``handler`` is the HTTP request handler. ``user_store`` holds the
+    accounts and defaults to ``handler.user_store`` when present.
     """
     from aragora.billing.jwt_auth import extract_user_from_request
 
@@ -169,11 +181,10 @@ def require_org_scope(
     authenticated = bool(getattr(user, "is_authenticated", False))
     outcome = resolve_org_scope(
         user_id=getattr(user, "user_id", None) if authenticated else None,
-        org_id=getattr(user, "org_id", None),
-        role=getattr(user, "role", None),
         static_token=(
             not authenticated and carries_static_api_token(getattr(handler, "headers", None))
         ),
+        user_store=user_store,
     )
     if isinstance(outcome, OrgScope):
         return outcome, None
@@ -191,11 +202,13 @@ async def require_org_scope_fastapi(request: Request) -> OrgScope:
     bindings = get_server_bindings()
     auth = await bindings.get_auth_context(request)
     user_id = auth.user_id if auth.user_id != _ANONYMOUS_USER_ID else None
-    outcome = resolve_org_scope(
+    context = getattr(request.app.state, "context", None) or {}
+    # Off the event loop: the lookup is synchronous on both storage backends.
+    outcome = await asyncio.to_thread(
+        resolve_org_scope,
         user_id=user_id,
-        org_id=auth.org_id,
-        role=_primary_role(auth.roles),
         static_token=user_id is None and carries_static_api_token(request.headers),
+        user_store=context.get("user_store"),
     )
     if isinstance(outcome, ScopeDenial):
         raise bindings.api_error(outcome.message, status_code=outcome.status, code=outcome.code)
@@ -231,15 +244,9 @@ def _bearer_token(headers: Any) -> str | None:
     return value[7:] or None
 
 
-def _primary_role(roles: Iterable[str] | None) -> str:
-    candidates = {role for role in roles or () if isinstance(role, str) and role}
-    for role in ("owner", "admin"):
-        if role in candidates:
-            return role
-    return min(candidates) if candidates else "member"
-
-
 __all__ = [
+    "ACCOUNT_CHECK_UNAVAILABLE",
+    "ACCOUNT_CHECK_UNAVAILABLE_CODE",
     "AUTH_REQUIRED",
     "AUTH_REQUIRED_CODE",
     "NOT_FOUND_CODE",

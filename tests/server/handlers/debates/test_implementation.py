@@ -32,6 +32,7 @@ from aragora.server.handlers.debates.implementation import (
     _persist_receipt,
 )
 from aragora.tenancy.record_scope import not_found_body
+from tests.fixtures.shared.auth import sign_in_with_account
 
 pytestmark = pytest.mark.usefixtures("caller_owns_source_debate")
 
@@ -1897,8 +1898,9 @@ def _post(storage, body, caller=ORG_B_USER):
         patch("aragora.pipeline.executor.store_plan", store_plan),
         patch(f"{factory}.from_implement_plan", side_effect=new_plan),
         patch(f"{factory}.from_debate_result", side_effect=new_plan),
-        patch("aragora.billing.jwt_auth.extract_user_from_request", return_value=caller),
+        pytest.MonkeyPatch.context() as monkeypatch,
     ):
+        sign_in_with_account(monkeypatch, caller)
         result = h._create_decision_integrity(None, "debate-a")
     return result, [c[0] for c in order.mock_calls], {**sinks, "store_plan": store_plan}
 

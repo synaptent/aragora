@@ -16,6 +16,7 @@ from aragora.pipeline.decision_plan.core import ApprovalMode, PlanStatus
 from aragora.pipeline.plan_store import PlanStore
 from aragora.server.handlers.base import BaseHandler
 from aragora.server.handlers.plans import PlansHandler
+from tests.fixtures.shared.auth import sign_in_with_account
 
 PLANS = "/api/v1/plans"
 ROOT = Path(__file__).resolve().parents[3]
@@ -37,10 +38,7 @@ def plans(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PlansHandler:
         role="admin",
         token_type="access",
     )
-    monkeypatch.setattr(
-        "aragora.billing.jwt_auth.extract_user_from_request",
-        lambda handler, user_store=None: user,
-    )
+    sign_in_with_account(monkeypatch, user)
     monkeypatch.setattr(
         BaseHandler, "require_permission_or_error", lambda self, handler, permission: (user, None)
     )

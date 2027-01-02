@@ -185,6 +185,7 @@ def mock_auth_for_handler_tests(request, monkeypatch):
     # This fixes tests that use require_auth_or_error() / get_current_user()
     try:
         from aragora.billing.auth.context import UserAuthContext
+        from tests.fixtures.shared.auth import sign_in_with_account
 
         mock_user_ctx = UserAuthContext(
             authenticated=True,
@@ -204,15 +205,7 @@ def mock_auth_for_handler_tests(request, monkeypatch):
         }  # type: ignore[attr-defined]
         mock_user_ctx.roles = {"admin", "owner"}  # type: ignore[attr-defined]
 
-        def mock_extract_user(handler, user_store=None):
-            """Mock extract_user_from_request returning authenticated context."""
-            return mock_user_ctx
-
-        # Patch at the source module
-        monkeypatch.setattr(
-            "aragora.billing.jwt_auth.extract_user_from_request",
-            mock_extract_user,
-        )
+        sign_in_with_account(monkeypatch, mock_user_ctx)
     except (ImportError, AttributeError):
         pass  # UserAuthContext may not be available in all test contexts
 

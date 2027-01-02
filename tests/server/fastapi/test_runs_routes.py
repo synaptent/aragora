@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import ANY, MagicMock
 
@@ -182,6 +183,9 @@ def test_get_run_route_hides_other_org_and_unowned_runs(client) -> None:
 
 def test_runs_routes_require_org(client, monkeypatch: pytest.MonkeyPatch) -> None:
     from aragora.rbac.models import AuthorizationContext
+
+    account = SimpleNamespace(org_id=None, role="admin", is_active=True)
+    client.app.state.context["user_store"] = SimpleNamespace(get_user_by_id=lambda user_id: account)
 
     no_org = AuthorizationContext(
         user_id="user-1", org_id=None, roles={"admin"}, permissions={"orchestration:read"}

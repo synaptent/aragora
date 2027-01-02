@@ -42,6 +42,7 @@ def _org_scoped_user(request, monkeypatch):
         yield None
         return
     from aragora.billing.auth.context import UserAuthContext
+    from tests.fixtures.shared.auth import sign_in_with_account
 
     user = UserAuthContext(
         authenticated=True,
@@ -51,10 +52,7 @@ def _org_scoped_user(request, monkeypatch):
         role="admin",
         token_type="access",
     )
-    monkeypatch.setattr(
-        "aragora.billing.jwt_auth.extract_user_from_request",
-        lambda handler, user_store=None: user,
-    )
+    sign_in_with_account(monkeypatch, user)
     yield user
 
 
