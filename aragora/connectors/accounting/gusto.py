@@ -636,7 +636,6 @@ class GustoConnector:
         separator = "&" if "?" in endpoint else "?"
         first_response: Any = None
         records: list[dict[str, Any]] = []
-        previous: list[dict[str, Any]] = []
         expected_count: int | None = None
         page = 1
 
@@ -662,9 +661,6 @@ class GustoConnector:
             if page == 1:
                 first_response = response
                 expected_count = self._int_header(headers, "x-total-count")
-            elif total_pages is None and batch == previous:
-                # The endpoint ignores `page`, so the first response was already complete.
-                break
 
             if any(record in records for record in batch):
                 raise ConnectorAPIError(
@@ -681,7 +677,6 @@ class GustoConnector:
                 # certain to be the last, because Gusto may not honor `per`.
                 break
 
-            previous = batch
             page += 1
 
         if expected_count is not None and len(records) != expected_count:

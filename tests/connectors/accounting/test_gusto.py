@@ -1568,12 +1568,10 @@ class TestPaging:
         ]
 
     @pytest.mark.asyncio
-    async def test_endpoint_that_ignores_paging_is_not_duplicated(self, authenticated_connector):
+    async def test_endpoint_that_ignores_paging_raises(self, authenticated_connector):
         api = _FakeGustoAPI(_api_payrolls(130), send_headers=False, ignores_paging=True)
-        with api.patch():
-            payrolls = await authenticated_connector.list_payrolls()
-
-        assert len(payrolls) == 130
+        with api.patch(), pytest.raises(ConnectorAPIError, match=r"more than one page \(page 2\)"):
+            await authenticated_connector.list_payrolls()
 
     @pytest.mark.asyncio
     async def test_later_page_failure_raises(self, authenticated_connector):
@@ -1613,6 +1611,23 @@ class TestPaging:
         api = _FakeGustoAPI(employees[:100] + employees[99:])
         with api.patch(), pytest.raises(ConnectorAPIError, match="more than one page"):
             await authenticated_connector.list_employees()
+
+    @pytest.mark.asyncio
+    async def test_repeated_later_page_raises(self, authenticated_connector):
+        employees = _api_employees(75)
+        first, second, third = employees[:25], employees[25:50], employees[50:]
+        authenticated_connector._request = AsyncMock(side_effect=[first, second, second, third])
+
+        with pytest.raises(ConnectorAPIError, match=r"more than one page \(page 3\)"):
+            await authenticated_connector.list_employees()
+
+    @pytest.mark.asyncio
+    async def test_malformed_page_count_still_returns_every_page(self, authenticated_connector):
+        api = _FakeGustoAPI(_api_employees(130), headers={"X-Total-Pages": "many"})
+        with api.patch():
+            employees = await authenticated_connector.list_employees()
+
+        assert len(employees) == 130
 
 
 # =============================================================================

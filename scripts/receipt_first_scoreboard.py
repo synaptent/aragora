@@ -76,7 +76,7 @@ GUARDRAILS: list[tuple[str, str, int, int]] = [
     ("ci_workflows", "Workflows", 97, 97),
     ("doc_files", "Docs pages", 1119, 1119),
     ("top_level_modules", "Top-level packages", 145, 145),
-    ("openapi_operations", "OpenAPI operations", 3205, 3205),
+    ("openapi_operations", "OpenAPI operations", 3206, 3205),
 ]
 
 
