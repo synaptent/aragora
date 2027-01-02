@@ -26,7 +26,7 @@ class MockWebSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   sentMessages: string[] = [];
 
-  constructor(url: string) {
+  constructor(url: string, public protocols?: string[]) {
     this.url = url;
     MockWebSocket.instances.push(this);
   }
@@ -82,6 +82,20 @@ beforeEach(() => {
 
 describe('useGraphDebateWebSocket', () => {
   const debateId = 'graph-debate-123';
+
+  describe('sign-in', () => {
+    afterEach(() => localStorage.clear());
+
+    it('sends the stored token, and none when signed out', () => {
+      const { unmount } = renderHook(() => useGraphDebateWebSocket({ debateId, wsUrl: 'wss://test.com/ws' }));
+      expect(getLatestWs().protocols).toEqual(['aragora-v1']);
+      unmount();
+
+      localStorage.setItem('aragora_tokens', JSON.stringify({ access_token: 'stored' }));
+      renderHook(() => useGraphDebateWebSocket({ debateId, wsUrl: 'wss://test.com/ws' }));
+      expect(getLatestWs().protocols).toEqual(['aragora-v1', 'access_token.stored']);
+    });
+  });
 
   describe('initial state', () => {
     it('starts with disconnected status when no debate ID', () => {
