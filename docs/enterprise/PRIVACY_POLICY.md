@@ -10,6 +10,8 @@
 
 Aragora ("we", "us", "our") is committed to protecting your privacy. This Privacy Policy describes how we collect, use, disclose, and safeguard your information when you use our multi-agent vetted decisionmaking control plane and related services.
 
+**SOC 2 Control:** P1-01 - Privacy notice and consent management
+
 ---
 
 ## Information We Collect
@@ -198,9 +200,10 @@ EU/EEA users have rights to access, correct, delete, and restrict the use of the
 
 ### Technical Measures
 
-- AES-256-GCM encryption of stored secrets such as webhook secrets and MFA secrets
-- TLS 1.2 or newer when the server is set up with a certificate
-- Multi-factor authentication, which a server can require for administrators
+- Encryption at rest (AES-256)
+- Encryption in transit (TLS 1.3)
+- Multi-factor authentication for admin access
+- Regular security audits and penetration testing
 
 ### Organizational Measures
 

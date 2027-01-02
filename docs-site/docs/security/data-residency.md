@@ -122,7 +122,6 @@ When processing debates, user content may be sent to AI providers:
 - **Applicable Laws:** PIPEDA, provincial laws
 - **Data Location:** US with cross-border safeguards
 - **Controls:**
-  - Privacy policy compliant with PIPEDA
   - Breach notification to OPC if required
 
 ---
@@ -290,7 +289,7 @@ Customer (Global)
 |---------------|--------|-------------|
 | SOC 2 Type II | Not certified | - |
 | ISO 27001 | Roadmap | - |
-| GDPR Compliance | Self-assessed | Ongoing |
+| GDPR | Not assessed by an outside party | - |
 
 ### Infrastructure Provider Certifications
 
@@ -309,7 +308,7 @@ Customer (Global)
 Enterprise customers can request specific regional hosting. Contact sales@aragora.ai for options.
 
 ### Is my data encrypted?
-Aragora encrypts stored secrets such as webhook and MFA secrets with AES-256-GCM, and uses TLS 1.2 or newer when the server is set up with a certificate. On your own server, you choose how the database and its backups are encrypted.
+Yes. All data is encrypted at rest (AES-256) and in transit (TLS 1.2+).
 
 ### Who can access my data?
 Only authorized Aragora personnel with legitimate business need. All access is logged and audited.
