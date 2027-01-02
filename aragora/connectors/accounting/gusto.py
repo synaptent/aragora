@@ -324,6 +324,10 @@ class GustoConnector:
         "health_insurance_payable": ("2140", "Health Insurance Payable"),
     }
 
+    # https://docs.gusto.com/app-integrations/docs/pagination
+    DEFAULT_PAGE_SIZE = 25
+    MAX_PAGE_SIZE = 100
+
     def __init__(
         self,
         client_id: str | None = None,
@@ -479,8 +483,13 @@ class GustoConnector:
         endpoint: str,
         data: dict[str, Any] | None = None,
         access_token: str | None = None,
+        response_headers: dict[str, str] | None = None,
     ) -> Any:
-        """Make authenticated API request with circuit breaker protection."""
+        """Make authenticated API request with circuit breaker protection.
+
+        If ``response_headers`` is given, it is filled with the response headers of a
+        successful request, keyed by lower-case name.
+        """
         import asyncio
         import aiohttp
 
@@ -555,6 +564,11 @@ class GustoConnector:
                     if self._circuit_breaker:
                         self._circuit_breaker.record_success()
 
+                    if response_headers is not None:
+                        response_headers.update(
+                            {name.lower(): value for name, value in response.headers.items()}
+                        )
+
                     return response_data
 
         except asyncio.TimeoutError as e:
@@ -571,6 +585,84 @@ class GustoConnector:
                 f"Network error connecting to Gusto API: {e}",
                 connector_name="gusto",
             ) from e
+
+    async def _get_all_pages(
+        self,
+        endpoint: str,
+        records_key: str | None = None,
+    ) -> tuple[Any, list[dict[str, Any]]]:
+        """Fetch every page of a Gusto collection.
+
+        Args:
+            endpoint: Endpoint to read, with any filters already in its query string
+            records_key: Key holding the records, if the response is not itself a list
+
+        Returns:
+            The first page's response, and the records from all pages.
+
+        Raises:
+            ConnectorError: If any page fails or the pages are inconsistent, so that a
+                partial result is never returned.
+        """
+        separator = "&" if "?" in endpoint else "?"
+        first_response: Any = None
+        records: list[dict[str, Any]] = []
+        expected_count: int | None = None
+        page = 1
+
+        while True:
+            headers: dict[str, str] = {}
+            response = await self._request(
+                "GET",
+                f"{endpoint}{separator}page={page}&per={self.MAX_PAGE_SIZE}",
+                response_headers=headers,
+            )
+            batch = (response or {}).get(records_key) if records_key else response
+            total_pages = self._int_header(headers, "x-total-pages")
+
+            if batch is None:
+                if page == 1:
+                    # Gusto leaves the records out until a payroll has been calculated.
+                    return response, []
+                raise ConnectorAPIError(
+                    f"Gusto returned no records for page {page}",
+                    connector_name="gusto",
+                )
+
+            if page == 1:
+                first_response = response
+                expected_count = self._int_header(headers, "x-total-count")
+
+            if any(record in records for record in batch):
+                raise ConnectorAPIError(
+                    f"Gusto returned the same record on more than one page (page {page})",
+                    connector_name="gusto",
+                )
+            records.extend(batch)
+
+            if total_pages is not None:
+                if page >= total_pages:
+                    break
+            elif len(batch) < self.DEFAULT_PAGE_SIZE:
+                # Without paging headers only a page below the smallest page size is
+                # certain to be the last, because Gusto may not honor `per`.
+                break
+
+            page += 1
+
+        if expected_count is not None and len(records) != expected_count:
+            raise ConnectorAPIError(
+                f"Gusto reported {expected_count} records but returned {len(records)}",
+                connector_name="gusto",
+            )
+
+        return first_response, records
+
+    @staticmethod
+    def _int_header(headers: dict[str, str], name: str) -> int | None:
+        """Read a whole-number header, or None if it is missing or malformed."""
+        value = headers.get(name, "")
+        return int(value) if value.isdecimal() else None
 
     async def _get_current_company(self, access_token: str) -> dict[str, Any]:
         """Get current user's company."""
@@ -598,13 +690,12 @@ class GustoConnector:
         if not self._credentials:
             raise ConnectorAuthError("Not authenticated", connector_name="gusto")
 
-        response = await self._request(
-            "GET",
-            f"/v1/companies/{self._credentials.company_id}/employees",
+        _, records = await self._get_all_pages(
+            f"/v1/companies/{self._credentials.company_id}/employees"
         )
 
         employees = []
-        for item in response:
+        for item in records:
             if active_only and item.get("terminated", False):
                 continue
 
@@ -665,10 +756,10 @@ class GustoConnector:
         if query:
             endpoint += f"?{query}"
 
-        response = await self._request("GET", endpoint)
+        _, records = await self._get_all_pages(endpoint)
 
         payrolls = []
-        for item in response:
+        for item in records:
             status = PayrollStatus.PROCESSED if item.get("processed") else PayrollStatus.UNPROCESSED
             if item.get("cancelled"):
                 status = PayrollStatus.CANCELLED
@@ -704,9 +795,9 @@ class GustoConnector:
         if not self._credentials:
             raise ConnectorAuthError("Not authenticated", connector_name="gusto")
 
-        response = await self._request(
-            "GET",
+        response, compensations = await self._get_all_pages(
             f"/v1/companies/{self._credentials.company_id}/payrolls/{payroll_id}",
+            records_key="employee_compensations",
         )
 
         if not response:
@@ -728,7 +819,7 @@ class GustoConnector:
         )
 
         # Parse employee compensations
-        for emp_comp in response.get("employee_compensations", []):
+        for emp_comp in compensations:
             employee = emp_comp.get("employee", {})
             fixed_comps = emp_comp.get("fixed_compensations", [])
             hourly_comps = emp_comp.get("hourly_compensations", [])

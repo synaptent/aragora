@@ -468,7 +468,12 @@ class DebateStream:
     @property
     def is_connected(self) -> bool:
         """Check if connected."""
-        return self._ws is not None and self._ws.open
+        if self._ws is None:
+            return False
+
+        from websockets.protocol import State
+
+        return self._ws.state is State.OPEN
 
     async def _receive_loop(self) -> None:
         """Receive messages from WebSocket."""
