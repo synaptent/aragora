@@ -12,6 +12,7 @@ Tests cover:
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
 import tempfile
@@ -883,3 +884,26 @@ class TestCleanupInterval:
         blacklist = SQLiteBlacklist(db_path=db_path)
         assert blacklist._cleanup_interval == 300  # 5 minutes
         blacklist.close()
+
+
+async def test_postgres_sign_out_removes_expired_ones_on_the_same_loop(monkeypatch):
+    shared_pools_loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=shared_pools_loop.run_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr("aragora.utils.async_utils.get_pool_event_loop", lambda: shared_pools_loop)
+    ran_on = []
+
+    async def execute(statement, *_args):
+        ran_on.append((statement.split()[0], asyncio.get_running_loop()))
+        return "DELETE 1"
+
+    pool = MagicMock()
+    pool.acquire.return_value.__aenter__ = AsyncMock(return_value=MagicMock(execute=execute))
+    pool.acquire.return_value.__aexit__ = AsyncMock(return_value=None)
+    await PostgresBlacklist(pool, cleanup_interval=300).add_async("x", 1.0)
+    await PostgresBlacklist(pool, cleanup_interval=-1).add_async("x", 1.0)
+    shared_pools_loop.call_soon_threadsafe(shared_pools_loop.stop)
+    thread.join(5)
+    shared_pools_loop.close()
+    here = asyncio.get_running_loop()
+    assert ran_on == [("INSERT", here), ("INSERT", here), ("DELETE", here)]

@@ -453,7 +453,8 @@ class PostgresBlacklist(BlacklistBackend):
                 token_jti,
                 expires_at,
             )
-        self._maybe_cleanup()
+        if time.time() - self._last_cleanup > self._cleanup_interval:
+            await self.cleanup_expired_async()
 
     def contains(self, token_jti: str) -> bool:
         """Check if token is blacklisted (sync wrapper for async)."""
@@ -488,12 +489,6 @@ class PostgresBlacklist(BlacklistBackend):
             if removed > 0:
                 logger.debug("PostgresBlacklist cleanup: removed %s", removed)
             return removed
-
-    def _maybe_cleanup(self) -> None:
-        """Run cleanup if enough time has passed."""
-        now = time.time()
-        if now - self._last_cleanup > self._cleanup_interval:
-            self.cleanup_expired()
 
     def size(self) -> int:
         """Get current blacklist size (sync wrapper for async)."""
@@ -573,6 +568,18 @@ def get_blacklist_backend() -> BlacklistBackend:
     return _blacklist_backend
 
 
+def blacklist_in_postgresql() -> bool:
+    """True when the blacklist belongs in PostgreSQL, whether or not it can be reached now."""
+    from aragora.storage.connection_factory import _get_backend_override, uses_postgresql
+
+    chosen = os.environ.get("ARAGORA_BLACKLIST_BACKEND") or os.environ.get("ARAGORA_DB_BACKEND", "")
+    if chosen.lower() == "redis":
+        return False
+    if _get_backend_override("blacklist", include_global=False) == "memory":
+        return False
+    return uses_postgresql("blacklist")
+
+
 def set_blacklist_backend(backend: BlacklistBackend) -> None:
     """
     Set custom blacklist backend.
@@ -592,6 +599,7 @@ __all__ = [
     "InMemoryBlacklist",
     "SQLiteBlacklist",
     "PostgresBlacklist",
+    "blacklist_in_postgresql",
     "get_blacklist_backend",
     "set_blacklist_backend",
     "HAS_REDIS",

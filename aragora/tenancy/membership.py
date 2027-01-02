@@ -52,6 +52,16 @@ def registered_user_store() -> Any | None:
     return _registered_user_store
 
 
+def account_store() -> Any:
+    """Return the store the server registered, else the global one."""
+    store = _registered_user_store
+    if store is None:
+        store = _singleton_user_store()
+    if store is None:
+        raise MembershipLookupError("no user store is available")
+    return store
+
+
 @contextmanager
 def reading_accounts() -> Iterator[None]:
     """Turn any user store failure into :class:`MembershipLookupError`."""
@@ -79,14 +89,10 @@ def _stored_account(
 ) -> CurrentAccount | None:
     if not isinstance(user_id, str) or not user_id.strip():
         return None
-    store = user_store if user_store is not None else _registered_user_store
-    if store is None:
-        store = _singleton_user_store()
-    if store is None:
-        raise MembershipLookupError("no user store is available")
+    store = user_store if user_store is not None else account_store()
     with reading_accounts():
         user = store.get_user_by_id(user_id)
-        if user is None and _stands_in_for_postgresql(store):
+        if user is None and stands_in_for_postgresql(store):
             raise LookupError("the accounts are in PostgreSQL")
         if user is None or (require_active and getattr(user, "is_active", True) is False):
             return None
@@ -119,15 +125,17 @@ def _role_without_organization(role: str | None) -> str | None:
     return "viewer" if role in SYSTEM_ROLES else NO_ROLE
 
 
-def _stands_in_for_postgresql(store: Any) -> bool:
-    """True for the local file a server falls back to while PostgreSQL can't be reached."""
-    from aragora.storage.connection_factory import StorageBackendType, resolve_database_config
+def accounts_in_postgresql() -> bool:
+    """True when the accounts belong in PostgreSQL, whether or not it can be reached."""
+    from aragora.storage.connection_factory import uses_postgresql
 
+    return uses_postgresql("user")
+
+
+def stands_in_for_postgresql(store: Any) -> bool:
+    """True for the local file a server falls back to while PostgreSQL can't be reached."""
     # Only the SQLite store has a file path
-    return (
-        getattr(store, "db_path", None) is not None
-        and resolve_database_config("user").backend_type != StorageBackendType.SQLITE
-    )
+    return getattr(store, "db_path", None) is not None and accounts_in_postgresql()
 
 
 def _singleton_user_store() -> Any | None:
@@ -146,9 +154,12 @@ __all__ = [
     "MembershipLookupError",
     "OrgMembershipResolver",
     "account_of",
+    "account_store",
+    "accounts_in_postgresql",
     "current_account",
     "reading_accounts",
     "register_user_store",
     "registered_user_store",
+    "stands_in_for_postgresql",
     "user_org_ids",
 ]

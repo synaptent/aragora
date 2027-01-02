@@ -63,8 +63,9 @@ def get_user_store() -> UserStore | PostgresUserStore | None:
 
 
 def set_user_store(store: UserStore | PostgresUserStore) -> None:
-    """Set the global UserStore singleton instance."""
+    """Set the global UserStore singleton instance, replacing one that is already open."""
     global _user_store_instance, _postgres_user_store_instance
+    _user_store_instance = _postgres_user_store_instance = None
     if isinstance(store, PostgresUserStore):
         _postgres_user_store_instance = store
     else:

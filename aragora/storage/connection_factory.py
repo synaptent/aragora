@@ -328,6 +328,19 @@ def resolve_database_config(
     )
 
 
+def uses_postgresql(store_name: str) -> bool:
+    """True when a store belongs in PostgreSQL, whether or not it can be reached now.
+
+    Without the driver installed it belongs in its SQLite file, whatever address is set.
+    """
+    from aragora.storage.postgres_store import ASYNCPG_AVAILABLE
+
+    return (
+        ASYNCPG_AVAILABLE
+        and resolve_database_config(store_name).backend_type != StorageBackendType.SQLITE
+    )
+
+
 async def get_database_pool(
     store_name: str = "default",
     allow_sqlite: bool = True,
@@ -635,6 +648,7 @@ __all__ = [
     "StorageBackendType",
     "DatabaseConfig",
     "resolve_database_config",
+    "uses_postgresql",
     "get_database_pool",
     "get_database_pool_sync",
     "get_supabase_postgres_dsn",
