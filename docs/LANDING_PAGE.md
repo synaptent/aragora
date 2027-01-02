@@ -129,7 +129,7 @@ Dissenting view (challenger):
 
 ### Clinical Decision Support
 
-"Is this treatment protocol appropriate for this patient profile?" -- Adversarial vetting with HIPAA-compliant field-level encryption, audit trails, and vertical weight profiles tuned for healthcare.
+"Is this treatment protocol appropriate for this patient profile?" -- Adversarial vetting with audit trails and vertical weight profiles tuned for healthcare.
 
 ---
 
@@ -172,24 +172,16 @@ aragora ask "Should we use Kafka?" --agents anthropic-api,openai-api
 |------------|-------------|
 | **Authentication** | OIDC/SAML SSO, MFA (TOTP/HOTP), API keys, SCIM 2.0 provisioning |
 | **Authorization** | RBAC v2 with 390+ permissions, 7 default roles, role hierarchy |
-| **Multi-Tenancy** | Tenant isolation, resource quotas, usage metering |
-| **Encryption** | AES-256-GCM at rest, field-level encryption for PHI (HIPAA) |
-| **Compliance** | SOC 2 controls, GDPR (deletion/export/consent), EU AI Act artifact generation |
+| **Multi-Tenancy** | Organizations, resource quotas, usage metering |
+| **Encryption** | AES-256-GCM for stored secrets such as webhook and MFA secrets |
+| **Compliance** | Control mappings for SOC 2 and GDPR (not certified), EU AI Act artifact generation |
 | **Deployment** | Self-hosted, Docker Compose, Kubernetes with Helm, offline/air-gapped |
 | **Observability** | Prometheus metrics, Grafana dashboards, OpenTelemetry tracing, SLO alerting |
 | **Disaster Recovery** | Incremental backups, retention policies, DR drill framework |
 
 ---
 
-## Social Proof
-
-> [Placeholder: Customer testimonials and logos go here]
-
-> [Placeholder: "Trusted by X teams at Y companies"]
-
-> [Placeholder: GitHub stars badge, PyPI download count]
-
-### Research Validation
+## Research Validation
 
 Multi-agent debate is not a marketing claim -- it is a research-validated approach:
 

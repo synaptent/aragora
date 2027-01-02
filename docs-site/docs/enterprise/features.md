@@ -306,9 +306,8 @@ Implementation: `aragora/privacy/deletion.py`, `aragora/privacy/consent.py`, `ar
 | Access controls | RBAC enforcement on all PHI-containing resources |
 | Audit trails | Complete access logging for PHI interactions |
 | Data retention | Configurable retention periods meeting HIPAA minimums |
-| BAA compatibility | Architecture supports Business Associate Agreement requirements |
 
-**Note:** HIPAA compliance requires organizational safeguards (policies, training, BAA execution) beyond technical controls. Aragora provides the technical infrastructure.
+**Note:** No outside party has assessed Aragora against HIPAA, and Aragora offers no Business Associate Agreement.
 
 ### EU AI Act
 
@@ -622,7 +621,7 @@ Implementation: `aragora/control_plane/policy.py`, `aragora/control_plane/schedu
 |---|---|
 | Authentication | OIDC + SAML SSO, MFA (TOTP/HOTP), SCIM 2.0, API key management |
 | Authorization | 420+ permissions, 7 default roles, 4 scope levels, 15 resource types |
-| Multi-tenancy | Full isolation, resource quotas, usage metering, cost attribution |
+| Multi-tenancy | Organizations, resource quotas, usage metering, cost attribution |
 | Encryption | AES-256-GCM, field-level encryption, key rotation with versioning |
 | Compliance | SOC 2 controls, GDPR (Art. 17/20), HIPAA framework, EU AI Act artifacts |
 | Observability | Prometheus, Grafana, OpenTelemetry (6 backends), structured logging, SLO monitoring |

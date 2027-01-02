@@ -118,7 +118,6 @@ await mcp.call("aragora.verify.receipt", receipt_id="...")
 | **Cryptographic receipt format** | First-mover standard, verifiable on-chain |
 | **Hegelian debate protocol** | Novel methodology, patentable |
 | **Multi-tier memory architecture** | Requires customer data, time to train |
-| **Compliance certifications** | SOC 2, HIPAA - expensive to replicate |
 | **Industry-specific connectors** | Integration complexity, domain expertise |
 
 ### ⚠️ Requires Active Defense
@@ -216,7 +215,7 @@ await mcp.call("aragora.verify.receipt", receipt_id="...")
 | **Decision volume** | 10K/month | Network effects, data moat |
 | **Unique evidence sources** | 50+ | Integration depth |
 | **Average customer tenure** | 24+ months | Switching cost validation |
-| **Compliance certifications** | SOC 2, HIPAA, ISO 27001 | Enterprise readiness |
+| **Compliance certifications** | SOC 2, ISO 27001 (none today) | Enterprise readiness |
 | **MCP integrations** | Top 20 AI tools | Ecosystem position |
 
 ### Moat Deepening Actions
@@ -232,8 +231,7 @@ await mcp.call("aragora.verify.receipt", receipt_id="...")
    - MCP server (done)
 
 3. **Accumulate compliance credentials**
-   - SOC 2 Type II
-   - HIPAA BAA
+   - SOC 2 Type II audit
    - EU AI Act alignment
 
 4. **Create switching costs**

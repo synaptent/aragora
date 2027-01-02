@@ -55,9 +55,6 @@ Clear, predictable pricing for businesses of all sizes.
 | MFA | - | Yes | Yes |
 | Audit Logs | - | 90 days | Unlimited |
 | RBAC | - | Basic | Advanced |
-| Data Encryption | At rest | At rest + in transit | + field-level |
-| SOC 2 Type II | - | - | Yes |
-| HIPAA BAA | - | - | Yes |
 | Custom DPA | - | - | Yes |
 
 ### Support
@@ -124,7 +121,7 @@ Perfect for:
 Perfect for:
 - Large organizations (50+ people)
 - Regulated industries (healthcare, finance)
-- Companies requiring compliance certifications
+- Companies that need SSO and custom roles
 
 **Includes everything in Pro, plus:**
 - Unlimited debates and rounds
@@ -133,8 +130,6 @@ Perfect for:
 - SCIM user provisioning
 - Advanced RBAC with custom roles
 - Unlimited audit log retention
-- Field-level encryption
-- SOC 2 Type II, HIPAA BAA available
 - Custom data processing agreements
 - Dedicated customer success manager
 - Priority support (4h response)
@@ -198,7 +193,7 @@ A: 99.9% uptime guarantee, 4-hour critical issue response, and dedicated escalat
 A: Yes, Enterprise tier includes on-premises deployment options. Contact sales for details.
 
 **Q: What compliance certifications are available?**
-A: SOC 2 Type II (current), HIPAA BAA (available), ISO 27001 (in progress), GDPR compliant.
+A: None. Aragora has not been audited for SOC 2 or ISO 27001, and no outside party has assessed it against GDPR or HIPAA.
 
 ## Getting Started
 

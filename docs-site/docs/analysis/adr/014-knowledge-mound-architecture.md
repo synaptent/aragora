@@ -79,7 +79,7 @@ knowledge = await knowledge_mound.retrieve(
 - Document-level access control
 - Encryption at rest
 - Audit logging for all retrievals
-- GDPR/CCPA compliant deletion
+- Deletion on request
 
 ## Consequences
 **Positive:**

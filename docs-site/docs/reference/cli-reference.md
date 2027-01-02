@@ -28,7 +28,7 @@ This page is the canonical CLI reference. The flag-level catalog in
 | `computer-use` | Run and manage computer-use tasks via the API |
 | `deploy` | Start/stop Docker services, validate readiness, generate secrets |
 | `explain` | Show evidence chains, vote pivots, and counterfactuals for a debate |
-| `healthcare` | HIPAA-compliant clinical review pipeline with FHIR input support |
+| `healthcare` | Clinical review pipeline with FHIR input support |
 | `km` | Query, store, and inspect the Knowledge Mound |
 | `memory` | Search, store, promote entries across the multi-tier memory system |
 | `nomic` | Run or inspect autonomous self-improvement cycles |
@@ -300,7 +300,7 @@ aragora explain abc123 --format json
 
 ### `aragora healthcare`
 
-**Purpose:** Run adversarial clinical decision reviews with HIPAA-compliant PHI redaction and FHIR bundle input support.
+**Purpose:** Run adversarial clinical decision reviews with FHIR bundle input support. Named patient fields are left out of the receipt. Remove identifiers from free text before you run a review.
 
 **Usage:** `aragora healthcare review <input> [options]`
 

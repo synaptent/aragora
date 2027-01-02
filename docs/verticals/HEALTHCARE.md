@@ -10,7 +10,7 @@ Healthcare decisions carry the highest stakes of any industry. A formulary commi
 
 Single-model AI is particularly dangerous in healthcare. When one model confidently recommends a drug without flagging a contraindication, there is no adversarial check. There is no dissenting voice. There is no audit trail showing the reasoning was challenged.
 
-Aragora changes this by putting every clinical decision through adversarial multi-agent debate -- multiple independent AI models that challenge, critique, and refine each other's reasoning before a consensus recommendation is produced. The result is a HIPAA-compliant Decision Receipt documenting exactly what was considered, what was challenged, and why the final recommendation was reached.
+Aragora changes this by putting every clinical decision through adversarial multi-agent debate -- multiple independent AI models that challenge, critique, and refine each other's reasoning before a consensus recommendation is produced. The result is a Decision Receipt documenting exactly what was considered, what was challenged, and why the final recommendation was reached.
 
 ---
 
@@ -45,30 +45,32 @@ FHIR Bundle (Patient, Conditions, Medications, Labs)
    (Proposer --> Critic --> Synthesizer, 5 rounds)
          |
          v
-   HIPAA-Compliant Decision Receipt
-   (PHI redacted, SHA-256 integrity hash)
+   Decision Receipt
+   (named patient fields removed, SHA-256 integrity hash)
 ```
 
-### HIPAA Compliance
+### HIPAA Safeguards
 
-Every component of Aragora's healthcare pipeline is designed for HIPAA compliance:
+No outside party has assessed Aragora against HIPAA, and using it does not make an organization compliant. These features can support your own HIPAA program:
 
 | Safeguard | Implementation |
 |-----------|---------------|
-| **PHI Redaction** | Safe Harbor de-identification strips all 18 HIPAA identifiers from Decision Receipts before storage or export |
-| **Encryption** | AES-256-GCM field-level encryption for sensitive data at rest; TLS 1.3 in transit |
+| **PHI Redaction** | `aragora healthcare review` leaves the patient fields listed below out of its receipt |
+| **Encryption** | AES-256-GCM for stored secrets such as webhook and MFA secrets; TLS 1.2 or newer when the server has a certificate |
 | **Audit Trails** | Every debate round, every agent contribution, every vote is logged with tamper-evident SHA-256 hashing |
 | **Access Control** | RBAC v2 with 360+ permissions; role-based access to clinical debate results |
 | **Data Retention** | Configurable retention policies aligned with state and federal requirements |
 | **Breach Notification** | Built-in breach assessment workflow template with HHS notification timelines |
 | **Minimum Necessary** | Only clinical data relevant to the specific decision is included in the debate context |
 
-PHI fields that are automatically stripped from all receipts and outputs:
+Patient fields that `aragora healthcare review` leaves out of its receipt:
 
 ```
 patient_name, patient_id, mrn, ssn, date_of_birth, phone,
 email, address, ip_address, device_id, photo
 ```
+
+Fields are matched by name. Remove names, record numbers and other identifiers from questions and free text before you run a review, and read a receipt before you share it.
 
 ---
 
@@ -200,8 +202,8 @@ anthropic-api:proposer, openai-api:critic, anthropic-api:synthesizer
 
 ### HIPAA (Health Insurance Portability and Accountability Act)
 
-- **Privacy Rule**: PHI is stripped from all outputs using the Safe Harbor method; minimum necessary principle enforced by limiting debate context to relevant clinical data only
-- **Security Rule**: AES-256-GCM encryption, RBAC access controls, comprehensive audit logging
+- **Privacy Rule**: Named patient fields are left out of healthcare receipts. Limit the input to the clinical data the decision needs
+- **Security Rule**: RBAC access controls, audit logging, encryption of stored secrets
 - **Breach Notification Rule**: Pre-built assessment workflow with timelines and human checkpoints
 
 ### 21st Century Cures Act
@@ -276,7 +278,7 @@ The following illustrates the complete flow of a clinical decision through Arago
 
 ## Decision Receipt Format
 
-Every healthcare debate produces a HIPAA-compliant Decision Receipt:
+`aragora healthcare review` produces a Decision Receipt:
 
 ```json
 {
@@ -284,11 +286,6 @@ Every healthcare debate produces a HIPAA-compliant Decision Receipt:
   "timestamp": "2026-02-12T14:30:00Z",
   "schema_version": "1.0",
   "profile": "healthcare_hipaa",
-  "compliance": {
-    "hipaa_compliant": true,
-    "phi_redacted": true,
-    "safe_harbor_method": true
-  },
   "input": {
     "input_hash": "a3f8c2...",
     "has_fhir_data": true,

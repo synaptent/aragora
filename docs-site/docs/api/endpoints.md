@@ -3428,7 +3428,7 @@ Get compliance statistics
 
 ## Privacy
 
-Privacy Handler - GDPR/CCPA Compliant Data Export and Account Deletion.
+Privacy Handler - Data Export and Account Deletion.
 
 ### `GET` `/api/privacy/export`
 

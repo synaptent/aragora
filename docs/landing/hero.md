@@ -18,15 +18,6 @@ Orchestrate dozens of agent types to debate your documents, data, and APIs, then
 
 ---
 
-## Social Proof Strip
-
-```
-Trusted by CTOs at:    [Logo] [Logo] [Logo] [Logo]
-                       Series B+ startups | Fortune 1000 enterprises
-```
-
----
-
 ## Value Props (3 columns)
 
 ### 1. Vetted Decisionmaking Control Plane
@@ -36,16 +27,7 @@ Trusted by CTOs at:    [Logo] [Logo] [Logo] [Logo]
 **25+ formats, 24 connectors** — docs, databases, email, and voice.
 
 ### 3. Audit-Ready Receipts
-**Evidence trails and dissent** with compliance-grade Decision Receipts.
-
----
-
-## The "Holy Sh*t" Moment
-
-> "Aragora found a distributed tracing bottleneck that would have cost us $500K
-to fix 6 months later. It paid for itself in one session."
->
-> — CTO, Series C FinTech (Name available on request)
+**Evidence trails and dissent** with Decision Receipts.
 
 ---
 

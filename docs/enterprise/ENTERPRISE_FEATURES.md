@@ -122,10 +122,9 @@ SCIM_BASE_URL=https://api.example.com  # Optional: Base URL for resource locatio
 ### Tenant Isolation
 **Location**: `aragora/tenancy/isolation.py`
 
-Complete data isolation between tenants:
-- SQL query auto-filtering by tenant ID
-- Tenant context injection into all operations
-- Cross-tenant access prevention
+Tools for scoping work to a tenant:
+- SQL query filtering by tenant ID
+- Tenant context for the code that runs inside it
 
 ```python
 from aragora.tenancy import TenantContext
@@ -261,10 +260,10 @@ await logger.log_event(
 )
 ```
 
-### SOC 2 Compliance
+### SOC 2 Control Mapping
 **Location**: `docs/COMPLIANCE.md`
 
-SOC 2 Type II controls documentation:
+Aragora is not SOC 2 certified and has not been audited. The documentation maps features to the criteria:
 - Access control policies
 - Change management procedures
 - Incident response plans
@@ -430,7 +429,7 @@ Service Level Objective tracking:
 Healthcare system integration:
 - HL7v2 message parsing
 - FHIR resource queries
-- Patient data handling (HIPAA-compliant)
+- Redaction of patient identifiers in imported records
 - Clinical document support
 
 ---

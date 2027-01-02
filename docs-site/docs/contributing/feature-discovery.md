@@ -418,7 +418,7 @@ Based on [arXiv:2512.24601](https://arxiv.org/abs/2512.24601) - Context stored a
 | **Twilio Voice** | Stable | Phone-triggered debates, TwiML, HMAC-SHA1 | `aragora/integrations/twilio_voice.py` |
 | **Generic SMTP** | Stable | Send/receive email | `aragora/connectors/email/` |
 
-### Healthcare (HIPAA-compliant)
+### Healthcare
 
 | System | Status | Features | Key Files |
 |--------|--------|----------|-----------|

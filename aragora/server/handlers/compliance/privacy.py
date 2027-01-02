@@ -1,5 +1,5 @@
 """
-Privacy Handler - GDPR/CCPA Compliant Data Export and Account Deletion.
+Privacy Handler - Data Export and Account Deletion.
 
 Endpoints:
 - GET /api/privacy/export - Export all user data (GDPR Article 15, CCPA Right to Know)

@@ -441,7 +441,7 @@ tracked openly, not hidden *(docs/FEATURE_GAP_LIST.md dormant table)*:
 ### Vertical specialists *(docs/verticals/, 🔄 guides exist; packaged offerings 🔮)*
 
 - **Healthcare** — FHIR R4 (Epic/Cerner via SMART-on-FHIR), drug-interaction and
-  contraindication analysis, treatment-pathway debate, HIPAA-compliant receipts.
+  contraindication analysis, treatment-pathway debate, decision receipts.
 - **Financial services** — credit underwriting, fraud investigation, investment-committee
   review, stress-testing, audit-grade dissent trails (SOX/SOC 2 workflows).
 - **Legal** — clause-by-clause adversarial contract analysis, counterparty modeling,

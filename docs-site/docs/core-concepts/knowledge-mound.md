@@ -937,7 +937,7 @@ audit_logs = await mound.get_audit_log(
 )
 ```
 
-### GDPR/CCPA Compliant Deletion
+### Deletion on Request
 
 ```python
 # Right to erasure

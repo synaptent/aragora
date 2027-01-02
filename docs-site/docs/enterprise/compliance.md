@@ -26,13 +26,15 @@ Aragora is designed with privacy and security as core principles. This document 
 
 ### Compliance Summary
 
+Aragora has no certification for any of these, and no outside party has assessed it against them. The status says how far this document maps features to the framework.
+
 | Framework | Status | Notes |
 |-----------|--------|-------|
-| GDPR | Supported | Full data subject rights |
-| SOC 2 Type II | Mappable | Controls documented below |
-| HIPAA | Partial | Requires BAA and additional config |
+| GDPR | Mappable | See the article mapping below |
+| SOC 2 Type II | Mappable, not certified | Controls documented below |
+| HIPAA | Partial | Technical safeguards below. Aragora offers no Business Associate Agreement |
 | EU AI Act | Supported | Risk assessment available |
-| CCPA | Supported | Full consumer rights |
+| CCPA | Mappable | See the consumer rights below |
 | ISO 27001 | Mappable | Controls align with Annex A |
 
 ---
@@ -171,7 +173,7 @@ consent_record = {
 | Security monitoring | CC7.2 | Audit logs, Prometheus alerts |
 | Incident response | CC7.3 | Documented procedures |
 | Incident recovery | CC7.4 | Backup/restore tested |
-| Security testing | CC7.5 | Penetration testing (annual) |
+| Security testing | CC7.5 | Static analysis and dependency scanning in CI. No penetration test yet |
 
 #### Availability
 
@@ -228,7 +230,7 @@ python scripts/compliance_report.py --framework soc2 --output soc2_evidence.json
 
 ## HIPAA Considerations
 
-> **Note:** Aragora is not HIPAA-certified by default. Additional configuration and a Business Associate Agreement (BAA) are required for PHI handling.
+> **Note:** No outside party has assessed Aragora against HIPAA, and Aragora offers no Business Associate Agreement (BAA). Get advice before you use it with PHI.
 
 ### Technical Safeguards
 
@@ -248,7 +250,7 @@ python scripts/compliance_report.py --framework soc2 --output soc2_evidence.json
 | Workforce training | 164.308(a)(5) | Customer responsibility |
 | Incident procedures | 164.308(a)(6) | ✅ Documented |
 | Contingency plan | 164.308(a)(7) | ✅ DR runbook |
-| BAA requirements | 164.308(b)(1) | Contact sales |
+| BAA requirements | 164.308(b)(1) | Aragora offers no BAA |
 
 ### Physical Safeguards
 

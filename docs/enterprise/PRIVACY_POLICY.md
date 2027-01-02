@@ -10,8 +10,6 @@
 
 Aragora ("we", "us", "our") is committed to protecting your privacy. This Privacy Policy describes how we collect, use, disclose, and safeguard your information when you use our multi-agent vetted decisionmaking control plane and related services.
 
-**SOC 2 Control:** P1-01 - Privacy notice and consent management
-
 ---
 
 ## Information We Collect
@@ -192,11 +190,7 @@ For users outside the US, we rely on:
 
 ### EU/EEA Users
 
-We comply with GDPR requirements including:
-- Lawful basis for processing
-- Data subject rights
-- Data protection impact assessments
-- Breach notification (72-hour requirement)
+EU/EEA users have rights to access, correct, delete, and restrict the use of their data.
 
 ---
 
@@ -204,10 +198,9 @@ We comply with GDPR requirements including:
 
 ### Technical Measures
 
-- Encryption at rest (AES-256)
-- Encryption in transit (TLS 1.3)
-- Multi-factor authentication for admin access
-- Regular security audits and penetration testing
+- AES-256-GCM encryption of stored secrets such as webhook secrets and MFA secrets
+- TLS 1.2 or newer when the server is set up with a certificate
+- Multi-factor authentication, which a server can require for administrators
 
 ### Organizational Measures
 
@@ -216,13 +209,9 @@ We comply with GDPR requirements including:
 - Incident response procedures
 - Vendor security assessments
 
-### SOC 2 Certification
+### SOC 2
 
-We maintain SOC 2 Type II certification covering:
-- Security
-- Availability
-- Processing Integrity
-- Confidentiality
+Not certified. Aragora has not been audited for SOC 2.
 
 ---
 

@@ -316,7 +316,7 @@ See [CLI_REFERENCE](./CLI_REFERENCE.md) for full documentation and the
 
 | Document | Description |
 |----------|-------------|
-| [case-studies/README](./case-studies/README.md) | Real-world applications and audits |
+| [case-studies/README](./case-studies/README.md) | Worked examples with fictional companies |
 
 ---
 
