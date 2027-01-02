@@ -338,6 +338,8 @@ class VoteCollector:
         ctx: DebateContext,
         proposals: dict[str, str],
         permutation_idx: int,
+        *,
+        voters: list[int] | None = None,
     ) -> list[Vote]:
         """Collect votes for a single proposal permutation.
 
@@ -345,6 +347,8 @@ class VoteCollector:
             ctx: The debate context with agents
             proposals: Shuffled proposals dict for this permutation
             permutation_idx: Index of this permutation (for logging)
+            voters: Optional list that receives, for each returned vote, the
+                position in ctx.agents of the agent that cast it
 
         Returns:
             List of Vote objects from agents
@@ -383,6 +387,7 @@ class VoteCollector:
                 return (agent, e)
 
         vote_tasks = [asyncio.create_task(cast_vote(agent)) for agent in ctx.agents]
+        task_positions = {vote_task: i for i, vote_task in enumerate(vote_tasks)}
         owner = _VoteTaskOwner(vote_tasks)
 
         def consume_vote(completed_task: asyncio.Task[Any]) -> None:
@@ -406,12 +411,16 @@ class VoteCollector:
                     )
             else:
                 votes.append(vote_result)
+                if voters is not None:
+                    voters.append(task_positions[completed_task])
 
         await owner.run(consume_vote)
 
         return votes
 
-    async def _collect_votes_with_shuffling(self, ctx: DebateContext) -> list[Vote]:
+    async def _collect_votes_with_shuffling(
+        self, ctx: DebateContext, *, failed_agents: list[str] | None = None
+    ) -> list[Vote]:
         """Collect votes using position shuffling to mitigate position bias.
 
         Generates multiple permutations of the proposal order, collects votes
@@ -420,11 +429,15 @@ class VoteCollector:
 
         Args:
             ctx: The debate context with agents and proposals
+            failed_agents: Optional list that receives the name of every agent
+                that returned no usable vote on any permutation
 
         Returns:
             List of averaged Vote objects
         """
         if not ctx.proposals:
+            if failed_agents is not None:
+                failed_agents.extend(agent.name for agent in ctx.agents)
             return []
 
         num_permutations = self.config.position_shuffling_permutations
@@ -445,25 +458,29 @@ class VoteCollector:
         )
 
         # Collect votes on each permutation
-        votes_by_agent: dict[str, list[Vote]] = {}
+        # Keyed by position in ctx.agents, because agents can share a name.
+        votes_by_agent: dict[int, list[Vote]] = {}
 
         for perm_idx, shuffled_proposals in enumerate(permutations):
+            voters: list[int] = []
             perm_votes = await self._collect_single_permutation_votes(
-                ctx, shuffled_proposals, perm_idx
+                ctx, shuffled_proposals, perm_idx, voters=voters
             )
 
-            for vote in perm_votes:
-                agent_name = vote.agent if hasattr(vote, "agent") else "unknown"
-                if agent_name not in votes_by_agent:
-                    votes_by_agent[agent_name] = []
-                votes_by_agent[agent_name].append(vote)
+            for position, vote in zip(voters, perm_votes):
+                votes_by_agent.setdefault(position, []).append(vote)
 
             logger.debug(
                 "position_shuffling_permutation_done perm=%s votes=%s", perm_idx, len(perm_votes)
             )
 
         # Average votes across permutations
-        averaged_votes = average_permutation_votes(votes_by_agent, ctx.proposals)
+        averaged_votes: list[Vote] = []
+        for position, agent_votes in votes_by_agent.items():
+            agent = ctx.agents[position]
+            for vote in average_permutation_votes({agent.name: agent_votes}, ctx.proposals):
+                averaged_votes.append(vote)
+                self._handle_vote_success(ctx, agent, vote)
 
         logger.info(
             "position_shuffling_complete permutations=%s agents_voted=%s averaged_votes=%s",
@@ -472,12 +489,12 @@ class VoteCollector:
             len(averaged_votes),
         )
 
-        # Handle success callbacks for averaged votes
-        for vote in averaged_votes:
-            averaged_agent_name = vote.agent if hasattr(vote, "agent") else None
-            agent = next((a for a in ctx.agents if a.name == averaged_agent_name), None)
-            if agent:
-                self._handle_vote_success(ctx, agent, vote)
+        if failed_agents is not None:
+            failed_agents.extend(
+                agent.name
+                for position, agent in enumerate(ctx.agents)
+                if position not in votes_by_agent
+            )
 
         return averaged_votes
 
@@ -511,15 +528,11 @@ class VoteCollector:
         if self.config.enable_position_shuffling:
             logger.info("position_shuffling_enabled - using multi-permutation voting")
             try:
-                shuffled_votes = await asyncio.wait_for(
-                    self._collect_votes_with_shuffling(ctx),
+                return await asyncio.wait_for(
+                    self._collect_votes_with_shuffling(ctx, failed_agents=failed_agents),
                     timeout=self.VOTE_COLLECTION_TIMEOUT
                     * self.config.position_shuffling_permutations,
                 )
-                if failed_agents is not None:
-                    voted = {vote.agent for vote in shuffled_votes}
-                    failed_agents.extend(a.name for a in ctx.agents if a.name not in voted)
-                return shuffled_votes
             except asyncio.TimeoutError:
                 logger.warning(
                     "position_shuffling_timeout timeout=%ss",
@@ -530,8 +543,9 @@ class VoteCollector:
                 return []
 
         votes: list[Vote] = []
-        voted_names: set[str] = set()
-        failed_names: set[str] = set()
+        # Positions in ctx.agents, because agents can share a name.
+        voted: set[int] = set()
+        failed: set[int] = set()
         stopped_early = False
         task = ctx.env.task if ctx.env else ""
         vote_with_agent = self._vote_with_agent
@@ -566,18 +580,19 @@ class VoteCollector:
             nonlocal stopped_early
             total_agents = len(ctx.agents)
             vote_tasks = [asyncio.create_task(cast_vote(agent)) for agent in ctx.agents]
-            task_agents = dict(zip(vote_tasks, ctx.agents))
+            task_positions = {vote_task: i for i, vote_task in enumerate(vote_tasks)}
             owner = _VoteTaskOwner(vote_tasks)
             early_leader: str | None = None
 
             def consume_vote(completed_task: asyncio.Task[Any]) -> None:
+                position = task_positions[completed_task]
                 try:
                     agent, vote_result = completed_task.result()
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:  # noqa: BLE001 - phase isolation
                     logger.error("task_exception phase=vote error=%s", e)
-                    failed_names.add(task_agents[completed_task].name)
+                    failed.add(position)
                     return
 
                 if isinstance(vote_result, BaseException) and not isinstance(
@@ -586,7 +601,7 @@ class VoteCollector:
                     raise vote_result
 
                 if vote_result is None or isinstance(vote_result, Exception):
-                    failed_names.add(agent.name)
+                    failed.add(position)
                     if isinstance(vote_result, Exception):
                         logger.error("vote_error agent=%s error=%s", agent.name, vote_result)
                     else:
@@ -600,7 +615,7 @@ class VoteCollector:
                         )
                 else:
                     votes.append(vote_result)
-                    voted_names.add(agent.name)
+                    voted.add(position)
                     self._handle_vote_success(ctx, agent, vote_result)
 
             def should_stop() -> bool:
@@ -653,9 +668,8 @@ class VoteCollector:
         if failed_agents is not None:
             failed_agents.extend(
                 agent.name
-                for agent in ctx.agents
-                if agent.name in failed_names
-                or (not stopped_early and agent.name not in voted_names)
+                for position, agent in enumerate(ctx.agents)
+                if position in failed or (not stopped_early and position not in voted)
             )
 
         return votes

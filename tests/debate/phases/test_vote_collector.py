@@ -617,6 +617,23 @@ class TestFailedAgentsReporting:
         assert failed == ["a1", "a2", "a3"]
 
     @pytest.mark.asyncio
+    async def test_agents_sharing_a_name_are_reported_separately(self):
+        agents = [MockAgent(name="twin"), MockAgent(name="twin"), MockAgent(name="other")]
+
+        async def mock_vote(agent, proposals, task):
+            if agent is agents[1]:
+                raise RuntimeError("model unavailable")
+            return make_vote(agent=agent.name, choice="twin")
+
+        collector = VoteCollector(VoteCollectorConfig(vote_with_agent=mock_vote))
+        failed: list[str] = []
+
+        votes = await collector.collect_votes(make_context(agents=agents), failed_agents=failed)
+
+        assert sorted(v.agent for v in votes) == ["other", "twin"]
+        assert failed == ["twin"]
+
+    @pytest.mark.asyncio
     async def test_overall_timeout_names_the_missing_agents(self):
         async def mock_vote(agent, proposals, task):
             if agent.name == "slow":
@@ -676,6 +693,34 @@ class TestFailedAgentsReporting:
 
         assert [v.agent for v in votes] == ["agent1"]
         assert failed == ["agent2"]
+
+    @pytest.mark.asyncio
+    async def test_position_shuffling_keeps_agents_sharing_a_name_apart(self):
+        agents = [MockAgent(name=name) for name in ("twin", "twin", "twin", "other")]
+        choices = {id(agents[0]): "twin", id(agents[1]): "other", id(agents[3]): "twin"}
+
+        async def mock_vote(agent, proposals, task):
+            if id(agent) not in choices:
+                return None
+            return make_vote(agent=agent.name, choice=choices[id(agent)])
+
+        collector = VoteCollector(
+            VoteCollectorConfig(
+                vote_with_agent=mock_vote,
+                enable_position_shuffling=True,
+                position_shuffling_permutations=2,
+            )
+        )
+        failed: list[str] = []
+
+        votes = await collector.collect_votes(make_context(agents=agents), failed_agents=failed)
+
+        assert sorted((v.agent, v.choice) for v in votes) == [
+            ("other", "twin"),
+            ("twin", "other"),
+            ("twin", "twin"),
+        ]
+        assert failed == ["twin"]
 
 
 # =============================================================================

@@ -1246,6 +1246,32 @@ class TestMajorityConsensusWithFailedVoters:
         assert result.confidence == pytest.approx(0.75)
         assert result.consensus_reached is True
 
+    @pytest.mark.parametrize("shuffling", [False, True])
+    @pytest.mark.asyncio
+    async def test_agents_sharing_a_name_each_count_once(self, shuffling):
+        agents = [MockAgent(name="twin"), MockAgent(name="twin"), MockAgent(name="other")]
+        ctx, protocol = make_context(
+            proposals={"twin": "Proposal A", "other": "Proposal B"},
+            agents=agents,
+            consensus_mode="majority",
+        )
+        protocol.consensus_threshold = 0.6
+        protocol.enable_position_shuffling = shuffling
+
+        async def vote_with_agent(agent, proposals, task):
+            if agent is agents[1]:
+                raise RuntimeError("model unavailable")
+            return make_vote(agent=agent.name, choice="twin")
+
+        phase = ConsensusPhase(
+            deps=ConsensusDependencies(protocol=protocol),
+            callbacks=ConsensusCallbacks(vote_with_agent=vote_with_agent),
+        )
+        await phase._handle_majority_consensus(ctx)
+
+        assert ctx.result.confidence == pytest.approx(2 / 3)
+        assert ctx.result.consensus_reached is True
+
     @pytest.mark.asyncio
     async def test_full_participation_is_unchanged(self):
         result = await self._run({"a1": "a1", "a2": "a1", "a3": "a1", "a4": "a2"})
