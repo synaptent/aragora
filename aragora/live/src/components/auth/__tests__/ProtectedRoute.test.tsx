@@ -6,7 +6,7 @@
  * - Redirect when not authenticated
  * - Render children when authenticated
  * - Custom redirect path
- * - Tier requirements and upgrade prompt
+ * - Tier requirements and the message when the plan is too low
  */
 
 import React from 'react';
@@ -191,7 +191,7 @@ describe('ProtectedRoute', () => {
     });
 
     describe('when user does not meet tier requirement', () => {
-      it('shows upgrade required message for lower tier', () => {
+      it('says the page is not part of the plan for a lower tier', () => {
         mockUseAuth.mockReturnValue({
           isAuthenticated: true,
           isLoading: false,
@@ -204,14 +204,13 @@ describe('ProtectedRoute', () => {
           </ProtectedRoute>
         );
 
-        expect(screen.getByText('UPGRADE REQUIRED')).toBeInTheDocument();
-        expect(
-          screen.getByText(/This feature requires the PROFESSIONAL tier or higher/)
-        ).toBeInTheDocument();
+        expect(screen.getByText('NOT PART OF YOUR PLAN')).toBeInTheDocument();
+        expect(screen.getByText("This page isn't part of your current plan.")).toBeInTheDocument();
+        expect(screen.queryByText(/professional/i)).not.toBeInTheDocument();
         expect(screen.getByText(/Your current tier: STARTER/)).toBeInTheDocument();
       });
 
-      it('shows upgrade required for free tier', () => {
+      it('says the page is not part of the plan for the free tier', () => {
         mockUseAuth.mockReturnValue({
           isAuthenticated: true,
           isLoading: false,
@@ -224,7 +223,7 @@ describe('ProtectedRoute', () => {
           </ProtectedRoute>
         );
 
-        expect(screen.getByText('UPGRADE REQUIRED')).toBeInTheDocument();
+        expect(screen.getByText('NOT PART OF YOUR PLAN')).toBeInTheDocument();
       });
 
       it('renders view plans button', () => {

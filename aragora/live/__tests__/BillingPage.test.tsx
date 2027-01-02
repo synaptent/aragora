@@ -264,7 +264,7 @@ describe('BillingPage', () => {
     });
   });
 
-  it('shows warning when forecast will hit limit', async () => {
+  it('warns when the forecast will hit the limit, without offering a plan', async () => {
     const limitForecast = {
       ...mockForecast,
       will_hit_limit: true,
@@ -307,8 +307,9 @@ describe('BillingPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/may exceed your limit/i)).toBeInTheDocument();
-      expect(screen.getByText(/upgrade to professional/i)).toBeInTheDocument();
     });
+    expect(screen.queryByText(/upgrade/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$99/)).not.toBeInTheDocument();
   });
 
   it('opens billing portal on manage subscription', async () => {

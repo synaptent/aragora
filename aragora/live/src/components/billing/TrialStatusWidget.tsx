@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
-import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { API_BASE_URL } from '@/config';
 import { logger } from '@/utils/logger';
@@ -67,7 +66,6 @@ export function TrialStatusWidget() {
         : 'border-[var(--acid-cyan)]/30'
     } p-4`}>
       <div className="flex items-center justify-between flex-wrap gap-4">
-        {/* Left: Status info */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-3 mb-2">
             <span className="text-xs font-theme-data text-[var(--text-muted)]">
@@ -108,28 +106,20 @@ export function TrialStatusWidget() {
             )}
           </div>
         </div>
-
-        {/* Right: Upgrade CTA */}
-        <Link
-          href="/pricing"
-          className="px-4 py-2 text-xs font-theme-data font-bold bg-[var(--acid-green)] text-[var(--bg)] hover:brightness-110 transition-all whitespace-nowrap"
-        >
-          UPGRADE TO PRO
-        </Link>
       </div>
 
       {/* Warning messages */}
       {plan.is_expired && (
         <div className="mt-3 pt-3 border-t border-red-500/20">
           <p className="text-xs font-theme-data text-red-400">
-            Your trial has expired. Upgrade to continue using Aragora with full features.
+            Your trial has ended.
           </p>
         </div>
       )}
       {isAtLimit && !plan.is_expired && (
         <div className="mt-3 pt-3 border-t border-red-500/20">
           <p className="text-xs font-theme-data text-red-400">
-            You&apos;ve reached your monthly debate limit. Upgrade for more debates.
+            You&apos;ve reached your monthly debate limit.
           </p>
         </div>
       )}

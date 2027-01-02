@@ -8,7 +8,6 @@ import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
 import { API_BASE_URL } from '@/config';
 import {
-  BillingPlan,
   BillingUsage,
   BillingSubscription,
   BillingInvoice,
@@ -29,12 +28,10 @@ export default function BillingPage() {
   const [subscription, setSubscription] = useState<SubscriptionData | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [forecast, setForecast] = useState<UsageForecast | null>(null);
-  const [plans, setPlans] = useState<BillingPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [portalLoading, setPortalLoading] = useState(false);
-  const [upgradeLoading, setUpgradeLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'plans' | 'invoices'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'invoices'>('overview');
   const accessToken = tokens?.access_token;
 
   const fetchBillingData = useCallback(async () => {
@@ -44,12 +41,11 @@ export default function BillingPage() {
         'Authorization': `Bearer ${accessToken}`,
       };
 
-      const [usageRes, subRes, invoicesRes, forecastRes, plansRes] = await Promise.all([
+      const [usageRes, subRes, invoicesRes, forecastRes] = await Promise.all([
         fetch(`${API_BASE}/api/billing/usage`, { headers }),
         fetch(`${API_BASE}/api/billing/subscription`, { headers }),
         fetch(`${API_BASE}/api/billing/invoices?limit=10`, { headers }),
         fetch(`${API_BASE}/api/billing/usage/forecast`, { headers }),
-        fetch(`${API_BASE}/api/billing/plans`, { headers }),
       ]);
 
       if (usageRes.ok) {
@@ -70,11 +66,6 @@ export default function BillingPage() {
       if (forecastRes.ok) {
         const forecastData = await forecastRes.json();
         setForecast(forecastData.forecast);
-      }
-
-      if (plansRes.ok) {
-        const plansData = await plansRes.json();
-        setPlans(plansData.plans || []);
       }
     } catch {
       setError('Failed to load billing data');
@@ -113,35 +104,6 @@ export default function BillingPage() {
       setError('Failed to open billing portal');
     } finally {
       setPortalLoading(false);
-    }
-  };
-
-  const handleUpgrade = async (tier: string) => {
-    setUpgradeLoading(tier);
-    try {
-      const response = await fetch(`${API_BASE}/api/billing/checkout`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${tokens?.access_token}`,
-        },
-        body: JSON.stringify({
-          tier,
-          success_url: window.location.href,
-          cancel_url: window.location.href,
-        }),
-      });
-
-      const data = await response.json();
-      if (data.checkout?.url) {
-        window.location.href = data.checkout.url;
-      } else {
-        setError('Failed to start checkout');
-      }
-    } catch {
-      setError('Failed to start checkout');
-    } finally {
-      setUpgradeLoading(null);
     }
   };
 
@@ -184,16 +146,6 @@ export default function BillingPage() {
               OVERVIEW
             </button>
             <button
-              onClick={() => setActiveTab('plans')}
-              className={`pb-2 font-theme-data text-sm transition-colors ${
-                activeTab === 'plans'
-                  ? 'text-[var(--accent)] border-b-2 border-[var(--accent)]'
-                  : 'text-text-muted hover:text-text'
-              }`}
-            >
-              PLANS
-            </button>
-            <button
               onClick={() => setActiveTab('invoices')}
               className={`pb-2 font-theme-data text-sm transition-colors ${
                 activeTab === 'invoices'
@@ -214,25 +166,10 @@ export default function BillingPage() {
           {/* Trial Banner */}
           {isInTrial && (
             <div className="mb-6 p-4 border border-[var(--acid-cyan)]/50 bg-[var(--acid-cyan)]/10 text-[var(--acid-cyan)] text-sm font-theme-data">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="font-bold">TRIAL PERIOD ACTIVE</span>
-                  <span className="ml-2">
-                    {trialDaysRemaining} {trialDaysRemaining === 1 ? 'day' : 'days'} remaining
-                  </span>
-                </div>
-                <Link
-                  href="/pricing"
-                  className="px-3 py-1 bg-[var(--acid-cyan)]/20 hover:bg-[var(--acid-cyan)]/30 border border-[var(--acid-cyan)]/50 transition-colors"
-                >
-                  UPGRADE NOW
-                </Link>
-              </div>
-              {trialDaysRemaining <= 3 && (
-                <div className="mt-2 text-xs text-warning">
-                  Your trial is ending soon. Upgrade to keep your full access.
-                </div>
-              )}
+              <span className="font-bold">TRIAL PERIOD ACTIVE</span>
+              <span className="ml-2">
+                {trialDaysRemaining} {trialDaysRemaining === 1 ? 'day' : 'days'} remaining
+              </span>
             </div>
           )}
 
@@ -329,7 +266,7 @@ export default function BillingPage() {
                     href="/pricing"
                     className="block w-full py-2 font-theme-data text-sm text-center border border-[var(--acid-cyan)]/50 text-[var(--acid-cyan)] hover:bg-[var(--acid-cyan)]/10 transition-colors"
                   >
-                    {subscription?.tier === 'free' ? 'UPGRADE PLAN' : 'CHANGE PLAN'}
+                    VIEW PLANS
                   </Link>
                 </div>
               </div>
@@ -396,11 +333,6 @@ export default function BillingPage() {
                     {forecast.will_hit_limit && (
                       <div className="mt-3 p-2 border border-warning/50 bg-warning/10 text-warning text-xs">
                         You may exceed your limit before the cycle ends.
-                        {forecast.tier_recommendation && (
-                          <span className="block mt-1">
-                            Recommended: Upgrade to {forecast.tier_recommendation.recommended_tier}
-                          </span>
-                        )}
                       </div>
                     )}
                   </div>
@@ -439,109 +371,6 @@ export default function BillingPage() {
                   </div>
                 </div>
               )}
-            </div>
-          ) : activeTab === 'plans' ? (
-            /* Plans Tab */
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-              {plans.map((plan) => {
-                const isCurrentPlan = subscription?.tier === plan.id;
-                const isLoading = upgradeLoading === plan.id;
-
-                return (
-                  <div
-                    key={plan.id}
-                    className={`border bg-surface/30 p-6 ${
-                      isCurrentPlan
-                        ? 'border-[var(--accent)] ring-1 ring-acid-green'
-                        : 'border-[var(--accent)]/30'
-                    }`}
-                  >
-                    <div className="text-center mb-4">
-                      <h3 className="text-lg font-theme-data text-[var(--acid-cyan)] uppercase">
-                        {plan.name}
-                      </h3>
-                      <div className="mt-2">
-                        <span className="text-2xl font-theme-data text-[var(--accent)]">
-                          {plan.price_monthly}
-                        </span>
-                        <span className="text-text-muted font-theme-data text-sm">/mo</span>
-                      </div>
-                    </div>
-
-                    <ul className="space-y-2 mb-6 text-sm font-theme-data">
-                      <li className="flex items-center gap-2">
-                        <span className="text-[var(--accent)]">[+]</span>
-                        <span className="text-text">
-                          {plan.features.debates_per_month === -1
-                            ? 'Unlimited'
-                            : plan.features.debates_per_month}{' '}
-                          debates/mo
-                        </span>
-                      </li>
-                      <li className="flex items-center gap-2">
-                        <span className="text-[var(--accent)]">[+]</span>
-                        <span className="text-text">
-                          {plan.features.users_per_org} team members
-                        </span>
-                      </li>
-                      {plan.features.api_access && (
-                        <li className="flex items-center gap-2">
-                          <span className="text-[var(--accent)]">[+]</span>
-                          <span className="text-text">API access</span>
-                        </li>
-                      )}
-                      {plan.features.all_agents && (
-                        <li className="flex items-center gap-2">
-                          <span className="text-[var(--accent)]">[+]</span>
-                          <span className="text-text">All AI agents</span>
-                        </li>
-                      )}
-                      {plan.features.sso_enabled && (
-                        <li className="flex items-center gap-2">
-                          <span className="text-[var(--accent)]">[+]</span>
-                          <span className="text-text">SSO/SAML</span>
-                        </li>
-                      )}
-                      {plan.features.audit_logs && (
-                        <li className="flex items-center gap-2">
-                          <span className="text-[var(--accent)]">[+]</span>
-                          <span className="text-text">Audit logs</span>
-                        </li>
-                      )}
-                      {plan.features.priority_support && (
-                        <li className="flex items-center gap-2">
-                          <span className="text-[var(--accent)]">[+]</span>
-                          <span className="text-text">Priority support</span>
-                        </li>
-                      )}
-                    </ul>
-
-                    {isCurrentPlan ? (
-                      <button
-                        disabled
-                        className="w-full py-2 font-theme-data text-sm border border-[var(--accent)]/30 text-text-muted cursor-not-allowed"
-                      >
-                        CURRENT PLAN
-                      </button>
-                    ) : plan.id === 'free' ? (
-                      <button
-                        disabled
-                        className="w-full py-2 font-theme-data text-sm border border-[var(--accent)]/30 text-text-muted cursor-not-allowed"
-                      >
-                        FREE TIER
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => handleUpgrade(plan.id)}
-                        disabled={isLoading}
-                        className="w-full py-2 font-theme-data text-sm border border-[var(--acid-cyan)]/50 text-[var(--acid-cyan)] hover:bg-[var(--acid-cyan)]/10 transition-colors disabled:opacity-50"
-                      >
-                        {isLoading ? 'LOADING...' : 'UPGRADE'}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
             </div>
           ) : (
             /* Invoices Tab */

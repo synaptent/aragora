@@ -10,8 +10,8 @@ interface Tier {
   period: string;
   highlight?: boolean;
   features: string[];
-  cta: string;
-  href: string;
+  /** Left out while a plan can't be bought. */
+  action?: { label: string; href: string };
 }
 
 const TIERS: Tier[] = [
@@ -19,20 +19,19 @@ const TIERS: Tier[] = [
     name: 'Free',
     price: '$0',
     period: '/month',
+    highlight: true,
     features: [
       '10 debates per month',
       '3 AI models per debate',
       'Exportable verdicts',
       'No signup required',
     ],
-    cta: 'Try it now',
-    href: '/playground',
+    action: { label: 'Try it now', href: '/playground' },
   },
   {
     name: 'Pro',
     price: '$49',
     period: '/seat/mo',
-    highlight: true,
     features: [
       'Unlimited debates',
       '10 AI models per debate',
@@ -41,8 +40,6 @@ const TIERS: Tier[] = [
       'Learns from past decisions',
       'API and CI/CD integration',
     ],
-    cta: 'Start free trial',
-    href: '/signup?plan=pro',
   },
   {
     name: 'Enterprise',
@@ -54,8 +51,7 @@ const TIERS: Tier[] = [
       'Self-hosted option',
       'Dedicated support + SLA',
     ],
-    cta: 'Contact sales',
-    href: 'mailto:sales@aragora.ai?subject=Enterprise%20Inquiry',
+    action: { label: 'Contact sales', href: 'mailto:sales@aragora.ai?subject=Enterprise%20Inquiry' },
   },
 ];
 
@@ -101,7 +97,7 @@ export function PricingSection() {
             letterSpacing: isDark ? '0' : '-0.02em',
           }}
         >
-          Start free. Scale when ready.
+          Start free.
         </h2>
 
         {/* Tier cards */}
@@ -175,22 +171,38 @@ export function PricingSection() {
                 </ul>
 
                 {/* CTA */}
-                <Link
-                  href={tier.href}
-                  className="block text-center font-semibold transition-opacity hover:opacity-80"
-                  style={{
-                    fontFamily: 'var(--font-landing)',
-                    fontSize: '14px',
-                    borderRadius: 'var(--radius-button)',
-                    backgroundColor: isHighlighted ? 'var(--accent)' : 'transparent',
-                    color: isHighlighted ? 'var(--bg)' : 'var(--accent)',
-                    border: isHighlighted ? 'none' : '1px solid var(--accent)',
-                    boxShadow: isDark && isHighlighted ? '0 0 20px var(--accent-glow)' : 'none',
-                    padding: '14px 24px',
-                  }}
-                >
-                  {tier.cta}
-                </Link>
+                {tier.action ? (
+                  <Link
+                    href={tier.action.href}
+                    className="block text-center font-semibold transition-opacity hover:opacity-80"
+                    style={{
+                      fontFamily: 'var(--font-landing)',
+                      fontSize: '14px',
+                      borderRadius: 'var(--radius-button)',
+                      backgroundColor: isHighlighted ? 'var(--accent)' : 'transparent',
+                      color: isHighlighted ? 'var(--bg)' : 'var(--accent)',
+                      border: isHighlighted ? 'none' : '1px solid var(--accent)',
+                      boxShadow: isDark && isHighlighted ? '0 0 20px var(--accent-glow)' : 'none',
+                      padding: '14px 24px',
+                    }}
+                  >
+                    {tier.action.label}
+                  </Link>
+                ) : (
+                  <p
+                    className="text-center"
+                    style={{
+                      fontFamily: 'var(--font-landing)',
+                      fontSize: '14px',
+                      color: 'var(--text-muted)',
+                      border: '1px dashed var(--border)',
+                      borderRadius: 'var(--radius-button)',
+                      padding: '14px 24px',
+                    }}
+                  >
+                    Not available yet
+                  </p>
+                )}
               </div>
             );
           })}

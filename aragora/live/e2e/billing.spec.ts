@@ -7,7 +7,6 @@ import { test, expect, mockApiResponse } from './fixtures';
  * - Usage display and limits
  * - Subscription status
  * - Invoice history
- * - Plan upgrade flow
  * - Billing portal access
  * - Authentication requirements
  */
@@ -100,33 +99,6 @@ const mockForecast = {
   },
 };
 
-// Mock plans
-const mockPlans = {
-  plans: [
-    {
-      id: 'free',
-      name: 'Free',
-      price: 0,
-      debates_limit: 10,
-      features: ['10 debates/month', 'Basic agents'],
-    },
-    {
-      id: 'pro',
-      name: 'Pro',
-      price: 4900,
-      debates_limit: 100,
-      features: ['100 debates/month', 'All agents', 'Priority support'],
-    },
-    {
-      id: 'enterprise',
-      name: 'Enterprise',
-      price: null,
-      debates_limit: -1,
-      features: ['Unlimited debates', 'Custom agents', 'SLA', 'Dedicated support'],
-    },
-  ],
-};
-
 test.describe('Billing Page', () => {
   test.describe('Page Load and Navigation', () => {
     test('should redirect to login when not authenticated', async ({ page }) => {
@@ -143,7 +115,6 @@ test.describe('Billing Page', () => {
       await mockApiResponse(page, '**/api/billing/subscription', mockSubscription);
       await mockApiResponse(page, '**/api/billing/invoices*', mockInvoices);
       await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
 
       // Mock authentication
       await page.addInitScript(() => {
@@ -173,7 +144,6 @@ test.describe('Billing Page', () => {
       await mockApiResponse(page, '**/api/billing/subscription', mockSubscription);
       await mockApiResponse(page, '**/api/billing/invoices*', mockInvoices);
       await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
 
       await page.addInitScript(() => {
         localStorage.setItem('auth_tokens', JSON.stringify({
@@ -200,7 +170,6 @@ test.describe('Billing Page', () => {
       await mockApiResponse(page, '**/api/billing/subscription', mockSubscription);
       await mockApiResponse(page, '**/api/billing/invoices*', mockInvoices);
       await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
 
       await page.addInitScript(() => {
         localStorage.setItem('auth_tokens', JSON.stringify({
@@ -229,7 +198,6 @@ test.describe('Billing Page', () => {
       await mockApiResponse(page, '**/api/billing/subscription', mockSubscription);
       await mockApiResponse(page, '**/api/billing/invoices*', mockInvoices);
       await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
 
       await page.addInitScript(() => {
         localStorage.setItem('auth_tokens', JSON.stringify({
@@ -255,7 +223,6 @@ test.describe('Billing Page', () => {
       await mockApiResponse(page, '**/api/billing/subscription', mockFreeSubscription);
       await mockApiResponse(page, '**/api/billing/invoices*', mockNoInvoices);
       await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
 
       await page.addInitScript(() => {
         localStorage.setItem('auth_tokens', JSON.stringify({
@@ -277,47 +244,12 @@ test.describe('Billing Page', () => {
     });
   });
 
-  test.describe('Plans Tab', () => {
-    test('should display available plans', async ({ page, aragoraPage }) => {
-      await mockApiResponse(page, '**/api/billing/usage', mockUsage);
-      await mockApiResponse(page, '**/api/billing/subscription', mockSubscription);
-      await mockApiResponse(page, '**/api/billing/invoices*', mockInvoices);
-      await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
-
-      await page.addInitScript(() => {
-        localStorage.setItem('auth_tokens', JSON.stringify({
-          access_token: 'mock-token',
-          refresh_token: 'mock-refresh',
-          expires_at: Date.now() + 3600000,
-        }));
-        localStorage.setItem('auth_user', JSON.stringify({
-          id: 'user-123',
-          email: 'test@example.com',
-        }));
-      });
-
-      await page.goto('/billing');
-      await aragoraPage.dismissAllOverlays();
-
-      // Click on Plans tab if available
-      const plansTab = page.locator('text=Plans').first();
-      if (await plansTab.isVisible()) {
-        await plansTab.click();
-      }
-
-      // Should show plan options
-      await expect(page.locator('text=/Enterprise|Pro|Business/i').first()).toBeVisible({ timeout: 10000 });
-    });
-  });
-
   test.describe('Invoices Tab', () => {
     test('should display invoice history', async ({ page, aragoraPage }) => {
       await mockApiResponse(page, '**/api/billing/usage', mockUsage);
       await mockApiResponse(page, '**/api/billing/subscription', mockSubscription);
       await mockApiResponse(page, '**/api/billing/invoices*', mockInvoices);
       await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
 
       await page.addInitScript(() => {
         localStorage.setItem('auth_tokens', JSON.stringify({
@@ -349,7 +281,6 @@ test.describe('Billing Page', () => {
       await mockApiResponse(page, '**/api/billing/subscription', mockFreeSubscription);
       await mockApiResponse(page, '**/api/billing/invoices*', mockNoInvoices);
       await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
 
       await page.addInitScript(() => {
         localStorage.setItem('auth_tokens', JSON.stringify({
@@ -385,7 +316,6 @@ test.describe('Billing Page', () => {
       await mockApiResponse(page, '**/api/billing/subscription', mockSubscription);
       await mockApiResponse(page, '**/api/billing/invoices*', mockInvoices);
       await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
 
       await page.addInitScript(() => {
         localStorage.setItem('auth_tokens', JSON.stringify({
@@ -412,7 +342,6 @@ test.describe('Billing Page', () => {
       await mockApiResponse(page, '**/api/billing/subscription', mockSubscription);
       await mockApiResponse(page, '**/api/billing/invoices*', mockInvoices);
       await mockApiResponse(page, '**/api/billing/usage/forecast', mockForecast);
-      await mockApiResponse(page, '**/api/billing/plans', mockPlans);
 
       // Mock the portal endpoint
       let portalCalled = false;

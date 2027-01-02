@@ -40,13 +40,6 @@ interface PlanInfo {
   next_billing_date?: string;
 }
 
-const TIER_PRICES: Record<string, { monthly: number; features: string[] }> = {
-  free: { monthly: 0, features: ['10 debates/month', '3 agents', 'Community support'] },
-  starter: { monthly: 29, features: ['100 debates/month', '10 agents', 'Email support', 'API access'] },
-  professional: { monthly: 99, features: ['1,000 debates/month', 'All agents', 'Priority support', 'Advanced analytics', 'Full API access'] },
-  enterprise: { monthly: 0, features: ['Unlimited debates', 'SSO/SCIM', 'Dedicated support', 'SLA guarantee', 'On-prem option', 'Compliance'] },
-};
-
 function formatCurrency(cents: number, currency = 'USD'): string {
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
@@ -70,43 +63,6 @@ function StatusBadge({ status }: { status: Invoice['status'] }) {
   );
 }
 
-function TierCard({ tier, current, onUpgrade }: { tier: string; current: boolean; onUpgrade: (tier: string) => void }) {
-  const info = TIER_PRICES[tier];
-  if (!info) return null;
-
-  return (
-    <div className={`card p-4 ${current ? 'border-[var(--accent)]' : ''}`}>
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="font-theme-data text-lg text-text capitalize">{tier.replace('_', ' ')}</h3>
-        {current && (
-          <span className="px-2 py-0.5 text-xs font-theme-data rounded border bg-[var(--accent)]/20 text-[var(--accent)] border-[var(--accent)]/40">
-            CURRENT
-          </span>
-        )}
-      </div>
-      <div className="font-theme-data text-2xl text-[var(--acid-cyan)] mb-4">
-        ${info.monthly}<span className="text-sm text-text-muted">/mo</span>
-      </div>
-      <ul className="space-y-2 mb-4">
-        {info.features.map((feature, idx) => (
-          <li key={idx} className="font-theme-data text-xs text-text-muted flex items-center gap-2">
-            <span className="text-[var(--accent)]">*</span>
-            {feature}
-          </li>
-        ))}
-      </ul>
-      {!current && (
-        <button
-          onClick={() => onUpgrade(tier)}
-          className="w-full px-4 py-2 bg-[var(--accent)]/20 border border-[var(--accent)]/40 text-[var(--accent)] font-theme-data text-sm rounded hover:bg-[var(--accent)]/30 transition-colors"
-        >
-          {info.monthly > (TIER_PRICES[tier]?.monthly || 0) ? 'Upgrade' : 'Change Plan'}
-        </button>
-      )}
-    </div>
-  );
-}
-
 export default function BillingPage() {
   const { config: backendConfig } = useBackend();
   const { isAuthenticated, tokens } = useAuth();
@@ -121,7 +77,7 @@ export default function BillingPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState<TimeRange>('30d');
-  const [activeTab, setActiveTab] = useState<'usage' | 'invoices' | 'plans'>('usage');
+  const [activeTab, setActiveTab] = useState<'usage' | 'invoices'>('usage');
 
   const fetchData = useCallback(async () => {
     if (!token) return;
@@ -221,32 +177,6 @@ export default function BillingPage() {
     setTimeRange(range);
   };
 
-  const handleUpgrade = async (tier: string) => {
-    if (!token) return;
-
-    try {
-      const res = await fetch(`${backendConfig.api}/api/billing/checkout`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ tier }),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.checkout_url) {
-          window.location.href = data.checkout_url;
-        }
-      } else {
-        throw new Error('Failed to create checkout session');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start upgrade');
-    }
-  };
-
   const usagePercent = planInfo
     ? Math.min(100, (planInfo.debates_used / planInfo.debates_limit) * 100)
     : 0;
@@ -254,7 +184,7 @@ export default function BillingPage() {
   return (
     <AdminLayout
       title="Usage & Billing"
-      description="Monitor usage metrics, view invoices, and manage your subscription."
+      description="Monitor usage metrics and view invoices."
       actions={
         <button
           onClick={fetchData}
@@ -321,7 +251,7 @@ export default function BillingPage() {
 
       {/* Tab Navigation */}
       <div className="flex gap-2 border-b border-[var(--accent)]/20 pb-2 mb-6">
-        {(['usage', 'invoices', 'plans'] as const).map((tab) => (
+        {(['usage', 'invoices'] as const).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -481,47 +411,6 @@ export default function BillingPage() {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
-      {/* Plans Tab */}
-      {activeTab === 'plans' && (
-        <div>
-          <div className="mb-6">
-            <p className="font-theme-data text-sm text-text-muted">
-              Choose the plan that best fits your needs. Upgrade or downgrade anytime.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {Object.keys(TIER_PRICES).map((tier) => (
-              <TierCard
-                key={tier}
-                tier={tier}
-                current={planInfo?.current_tier === tier}
-                onUpgrade={handleUpgrade}
-              />
-            ))}
-          </div>
-
-          {/* Upgrade CTA */}
-          {planInfo?.current_tier && planInfo.current_tier !== 'enterprise' && (
-            <div className="mt-8 card p-6 border-acid-yellow/40 bg-acid-yellow/5">
-              <div className="flex items-center justify-between flex-wrap gap-4">
-                <div>
-                  <h3 className="font-theme-data text-lg text-[var(--acid-yellow)] mb-1">Need more power?</h3>
-                  <p className="font-theme-data text-sm text-text-muted">
-                    Contact sales for Enterprise pricing with unlimited debates, SSO, and dedicated support.
-                  </p>
-                </div>
-                <a
-                  href="mailto:sales@aragora.ai?subject=Enterprise%20Inquiry"
-                  className="px-6 py-3 bg-acid-yellow/20 border border-acid-yellow/40 text-[var(--acid-yellow)] font-theme-data text-sm rounded hover:bg-acid-yellow/30 transition-colors"
-                >
-                  Contact Sales
-                </a>
-              </div>
-            </div>
-          )}
         </div>
       )}
     </AdminLayout>
