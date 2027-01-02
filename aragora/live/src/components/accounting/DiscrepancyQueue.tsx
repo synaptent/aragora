@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { useBackend } from '@/components/BackendSelector';
+import { unavailableReason } from '@/components/shared/ServerValue';
 import { useAuth } from '@/context/AuthContext';
+import { AccountingUnavailable, useAccountingData } from './accountingData';
 
 type DiscrepancyType = 'amount_mismatch' | 'missing_bank' | 'missing_book' | 'date_mismatch' | 'duplicate';
 type ResolutionStatus = 'pending' | 'investigating' | 'resolved' | 'rejected';
@@ -42,90 +44,10 @@ const TYPE_LABELS: Record<DiscrepancyType, { label: string; icon: string; color:
 export function DiscrepancyQueue() {
   const { config: backendConfig } = useBackend();
   const { tokens } = useAuth();
-  const [discrepancies, setDiscrepancies] = useState<Discrepancy[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, loading, unavailable, reload } = useAccountingData<{ discrepancies?: Discrepancy[] }>('/api/accounting/discrepancies');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [investigating, setInvestigating] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'pending' | 'resolved'>('pending');
-
-  const fetchDiscrepancies = useCallback(async () => {
-    try {
-      const response = await fetch(`${backendConfig.api}/api/accounting/discrepancies`, {
-        headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setDiscrepancies(data.discrepancies || []);
-      } else {
-        // Use mock data for demo
-        setDiscrepancies([
-          {
-            id: 'disc_1',
-            type: 'amount_mismatch',
-            bankTransaction: {
-              id: 'bank_tx_1',
-              date: '2025-01-15',
-              description: 'PAYMENT TO VENDOR XYZ',
-              amount: -1250.00,
-            },
-            bookTransaction: {
-              id: 'book_tx_1',
-              date: '2025-01-15',
-              description: 'Vendor XYZ - Invoice #1234',
-              amount: -1245.00,
-            },
-            difference: 5.00,
-            status: 'pending',
-            aiSuggestion: 'The $5.00 difference appears to be a bank fee. Recommend recording as "Bank Service Charges" expense.',
-            aiConfidence: 0.87,
-          },
-          {
-            id: 'disc_2',
-            type: 'missing_book',
-            bankTransaction: {
-              id: 'bank_tx_2',
-              date: '2025-01-18',
-              description: 'WIRE TRANSFER FROM ACME CORP',
-              amount: 3500.00,
-            },
-            status: 'investigating',
-            aiSuggestion: 'This appears to be a customer payment from Acme Corporation. Match with open Invoice #1087 ($3,500.00).',
-            aiConfidence: 0.94,
-          },
-          {
-            id: 'disc_3',
-            type: 'duplicate',
-            bankTransaction: {
-              id: 'bank_tx_3',
-              date: '2025-01-12',
-              description: 'PAYROLL - ADP',
-              amount: -15420.50,
-            },
-            bookTransaction: {
-              id: 'book_tx_3',
-              date: '2025-01-12',
-              description: 'Payroll - January 1st',
-              amount: -15420.50,
-            },
-            status: 'resolved',
-            aiSuggestion: 'Transaction appears to be recorded twice in books. Recommend removing duplicate entry.',
-            aiConfidence: 0.91,
-            resolvedBy: 'AI Assistant',
-            resolvedAt: '2025-01-20T14:30:00Z',
-            resolution: 'Duplicate removed from books',
-          },
-        ]);
-      }
-    } catch {
-      // Silently fail
-    } finally {
-      setLoading(false);
-    }
-  }, [backendConfig.api, tokens?.access_token]);
-
-  useEffect(() => {
-    fetchDiscrepancies();
-  }, [fetchDiscrepancies]);
 
   const handleInvestigate = useCallback(async (id: string) => {
     setInvestigating(id);
@@ -138,14 +60,14 @@ export function DiscrepancyQueue() {
         },
       });
       if (response.ok) {
-        fetchDiscrepancies();
+        reload();
       }
     } catch {
       // Handle error
     } finally {
       setInvestigating(null);
     }
-  }, [backendConfig.api, tokens?.access_token, fetchDiscrepancies]);
+  }, [backendConfig.api, tokens?.access_token, reload]);
 
   const handleResolve = useCallback(async (id: string, action: 'accept' | 'reject') => {
     try {
@@ -158,22 +80,15 @@ export function DiscrepancyQueue() {
         body: JSON.stringify({ action }),
       });
       if (response.ok) {
-        fetchDiscrepancies();
+        reload();
         setSelectedId(null);
       }
     } catch {
       // Handle error
     }
-  }, [backendConfig.api, tokens?.access_token, fetchDiscrepancies]);
+  }, [backendConfig.api, tokens?.access_token, reload]);
 
-  const filteredDiscrepancies = discrepancies.filter(d => {
-    if (filter === 'pending') return d.status === 'pending' || d.status === 'investigating';
-    if (filter === 'resolved') return d.status === 'resolved' || d.status === 'rejected';
-    return true;
-  });
-
-  const pendingCount = discrepancies.filter(d => d.status === 'pending' || d.status === 'investigating').length;
-  const resolvedCount = discrepancies.filter(d => d.status === 'resolved' || d.status === 'rejected').length;
+  if (unavailable) return <AccountingUnavailable title="Discrepancies" reason={unavailable} />;
 
   if (loading) {
     return (
@@ -187,6 +102,18 @@ export function DiscrepancyQueue() {
       </div>
     );
   }
+
+  const discrepancies = data?.discrepancies;
+  if (!discrepancies) return <AccountingUnavailable title="Discrepancies" reason={unavailableReason(null)} />;
+
+  const filteredDiscrepancies = discrepancies.filter(d => {
+    if (filter === 'pending') return d.status === 'pending' || d.status === 'investigating';
+    if (filter === 'resolved') return d.status === 'resolved' || d.status === 'rejected';
+    return true;
+  });
+
+  const pendingCount = discrepancies.filter(d => d.status === 'pending' || d.status === 'investigating').length;
+  const resolvedCount = discrepancies.filter(d => d.status === 'resolved' || d.status === 'rejected').length;
 
   return (
     <div className="bg-[var(--surface)] border border-[var(--border)] rounded">

@@ -1,15 +1,9 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { API_BASE_URL } from '@/config';
+import { useState } from 'react';
+import { unavailableReason } from '@/components/shared/ServerValue';
 import { TransactionList } from './TransactionList';
-import { useAuth } from '@/context/AuthContext';
-import {
-  DEMO_COMPANY,
-  DEMO_DASHBOARD_STATS,
-  DEMO_CUSTOMERS,
-  DEMO_TRANSACTIONS,
-} from '@/fixtures';
+import { AccountingUnavailable, useAccountingData } from './accountingData';
 
 type DashboardTab = 'overview' | 'transactions' | 'customers' | 'reports';
 
@@ -22,10 +16,6 @@ interface CompanyInfo {
 
 interface DashboardStats {
   receivables: number;
-  payables: number;
-  revenue: number;
-  expenses: number;
-  netIncome: number;
   openInvoices: number;
   overdueInvoices: number;
 }
@@ -52,78 +42,31 @@ interface Transaction {
   status: string;
 }
 
-// Demo data imported from @/fixtures - see DEMO_COMPANY, DEMO_DASHBOARD_STATS, etc.
+interface AccountingStatus {
+  connected?: boolean;
+  company?: CompanyInfo;
+  stats?: DashboardStats;
+  customers?: Customer[];
+  transactions?: Transaction[];
+}
+
+const REFRESH_INTERVAL_MS = 300000;
+
+/** A server without a QuickBooks connection can answer as this connected company, without saying that it's an example. */
+const SERVER_EXAMPLE_COMPANY = 'Demo Company LLC';
 
 export function QBODashboard() {
-  const { tokens, isAuthenticated, isLoading: authLoading } = useAuth();
-  const apiBase = API_BASE_URL;
-  const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
-  const [connected, setConnected] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [company, setCompany] = useState<CompanyInfo | null>(null);
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-
-  const fetchData = useCallback(async () => {
-    // Skip API call if not authenticated - use mock data instead
-    if (!isAuthenticated || authLoading) {
-      setConnected(true);
-      setCompany(DEMO_COMPANY);
-      setStats(DEMO_DASHBOARD_STATS);
-      setCustomers(DEMO_CUSTOMERS);
-      setTransactions(DEMO_TRANSACTIONS);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const headers: HeadersInit = { 'Content-Type': 'application/json' };
-      if (tokens?.access_token) {
-        headers['Authorization'] = `Bearer ${tokens.access_token}`;
-      }
-      const response = await fetch(`${apiBase}/api/accounting/status`, { headers });
-      if (response.ok) {
-        const data = await response.json();
-        setConnected(data.connected);
-        if (data.connected) {
-          setCompany(data.company);
-          setStats(data.stats);
-          setCustomers(data.customers || []);
-          setTransactions(data.transactions || []);
-        }
-      } else {
-        // Use mock data for demo
-        setConnected(true);
-        setCompany(DEMO_COMPANY);
-        setStats(DEMO_DASHBOARD_STATS);
-        setCustomers(DEMO_CUSTOMERS);
-        setTransactions(DEMO_TRANSACTIONS);
-      }
-    } catch {
-      // Use mock data on error
-      setConnected(true);
-      setCompany(DEMO_COMPANY);
-      setStats(DEMO_DASHBOARD_STATS);
-      setCustomers(DEMO_CUSTOMERS);
-      setTransactions(DEMO_TRANSACTIONS);
-    } finally {
-      setLoading(false);
-    }
-  }, [tokens?.access_token, isAuthenticated, authLoading, apiBase]);
-
-  useEffect(() => {
-    fetchData();
-    // Refresh every 5 minutes
-    const interval = setInterval(fetchData, 300000);
-    return () => clearInterval(interval);
-  }, [fetchData]);
+  const { data, loading, unavailable, reload } = useAccountingData<AccountingStatus>(
+    '/api/accounting/status',
+    REFRESH_INTERVAL_MS,
+  );
 
   const handleConnect = () => {
     // In production, this would redirect to OAuth flow
     window.open('/api/accounting/connect', '_blank');
   };
+
+  if (unavailable) return <AccountingUnavailable title="QuickBooks" reason={unavailable} />;
 
   if (loading) {
     return (
@@ -138,7 +81,15 @@ export function QBODashboard() {
     );
   }
 
-  if (!connected) {
+  if (typeof data?.connected !== 'boolean' || (data.connected && !data.stats)) {
+    return <AccountingUnavailable title="QuickBooks" reason={unavailableReason(null)} />;
+  }
+
+  if (data.company?.legalName === SERVER_EXAMPLE_COMPANY) {
+    return <AccountingUnavailable title="QuickBooks" reason="The server only has its built-in example company." />;
+  }
+
+  if (!data.connected) {
     return (
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded p-8 text-center">
         <div className="text-4xl mb-4">📊</div>
@@ -160,6 +111,13 @@ export function QBODashboard() {
       </div>
     );
   }
+
+  return <ConnectedDashboard status={data} onSync={reload} />;
+}
+
+function ConnectedDashboard({ status, onSync }: { status: AccountingStatus; onSync: () => void }) {
+  const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
+  const { company, stats, customers = [], transactions = [] } = status;
 
   const tabs: Array<{ id: DashboardTab; label: string }> = [
     { id: 'overview', label: 'Overview' },
@@ -188,7 +146,7 @@ export function QBODashboard() {
             Connected
           </span>
           <button
-            onClick={fetchData}
+            onClick={onSync}
             className="px-3 py-2 text-sm font-theme-data text-[var(--text-muted)] hover:text-[var(--text)] border border-[var(--border)] rounded hover:border-[var(--acid-green)]/30 transition-colors"
           >
             Sync
@@ -217,28 +175,14 @@ export function QBODashboard() {
       {activeTab === 'overview' && stats && (
         <div className="space-y-6">
           {/* Stats Grid */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <StatCard
               label="Receivables"
               value={`$${stats.receivables.toLocaleString()}`}
               color="text-[var(--acid-green)]"
-              sublabel={`${stats.openInvoices} open invoices`}
             />
-            <StatCard
-              label="Payables"
-              value={`$${stats.payables.toLocaleString()}`}
-              color="text-red-400"
-            />
-            <StatCard
-              label="Revenue (MTD)"
-              value={`$${stats.revenue.toLocaleString()}`}
-              color="text-[var(--acid-cyan)]"
-            />
-            <StatCard
-              label="Net Income"
-              value={`$${stats.netIncome.toLocaleString()}`}
-              color={stats.netIncome >= 0 ? 'text-green-400' : 'text-red-400'}
-            />
+            <StatCard label="Open Invoices" value={String(stats.openInvoices)} color="text-[var(--acid-cyan)]" />
+            <StatCard label="Overdue Invoices" value={String(stats.overdueInvoices)} color="text-red-400" />
           </div>
 
           {/* Alerts */}
@@ -353,17 +297,13 @@ interface StatCardProps {
   label: string;
   value: string;
   color: string;
-  sublabel?: string;
 }
 
-function StatCard({ label, value, color, sublabel }: StatCardProps) {
+function StatCard({ label, value, color }: StatCardProps) {
   return (
     <div className="bg-[var(--surface)] border border-[var(--border)] rounded p-4">
       <div className={`text-2xl font-theme-data font-bold ${color}`}>{value}</div>
       <div className="text-xs text-[var(--text-muted)] mt-1">{label}</div>
-      {sublabel && (
-        <div className="text-xs text-[var(--text-muted)] opacity-70">{sublabel}</div>
-      )}
     </div>
   );
 }

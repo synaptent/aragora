@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { useBackend } from '@/components/BackendSelector';
+import { unavailableReason } from '@/components/shared/ServerValue';
 import { useAuth } from '@/context/AuthContext';
+import { AccountingUnavailable, useAccountingData } from './accountingData';
 
 interface PayrollRun {
   id: string;
@@ -30,66 +32,9 @@ interface PayrollStatus {
 export function PayrollStatusPanel() {
   const { config: backendConfig } = useBackend();
   const { tokens } = useAuth();
-  const [status, setStatus] = useState<PayrollStatus | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { data: status, loading, unavailable, reload } = useAccountingData<PayrollStatus>('/api/accounting/payroll/status');
   const [syncing, setSyncing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const fetchStatus = useCallback(async () => {
-    try {
-      const response = await fetch(`${backendConfig.api}/api/accounting/payroll/status`, {
-        headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setStatus(data);
-      } else {
-        // Use mock data for demo
-        setStatus({
-          connected: true,
-          companyName: 'Demo Company',
-          lastSync: new Date(Date.now() - 7200000).toISOString(),
-          recentRuns: [
-            {
-              id: 'pr_1',
-              payPeriodStart: '2025-01-01',
-              payPeriodEnd: '2025-01-15',
-              checkDate: '2025-01-17',
-              status: 'synced',
-              totalGross: 45250.00,
-              totalNet: 32175.50,
-              totalTaxes: 13074.50,
-              employeeCount: 12,
-              qboSynced: true,
-              journalEntryId: 'JE-1234',
-            },
-            {
-              id: 'pr_2',
-              payPeriodStart: '2025-01-16',
-              payPeriodEnd: '2025-01-31',
-              checkDate: '2025-02-01',
-              status: 'processed',
-              totalGross: 46100.00,
-              totalNet: 32780.25,
-              totalTaxes: 13319.75,
-              employeeCount: 12,
-              qboSynced: false,
-            },
-          ],
-          ytdGross: 91350.00,
-          ytdTaxes: 26394.25,
-        });
-      }
-    } catch {
-      setError('Failed to fetch payroll status');
-    } finally {
-      setLoading(false);
-    }
-  }, [backendConfig.api, tokens?.access_token]);
-
-  useEffect(() => {
-    fetchStatus();
-  }, [fetchStatus]);
 
   const handleConnect = useCallback(async () => {
     try {
@@ -123,7 +68,7 @@ export function PayrollStatusPanel() {
         body: JSON.stringify({ payroll_run_id: runId }),
       });
       if (response.ok) {
-        fetchStatus();
+        reload();
       } else {
         setError('Failed to sync payroll to QuickBooks');
       }
@@ -132,7 +77,9 @@ export function PayrollStatusPanel() {
     } finally {
       setSyncing(null);
     }
-  }, [backendConfig.api, tokens?.access_token, fetchStatus]);
+  }, [backendConfig.api, tokens?.access_token, reload]);
+
+  if (unavailable) return <AccountingUnavailable title="Payroll (Gusto)" reason={unavailable} />;
 
   if (loading) {
     return (
@@ -143,7 +90,11 @@ export function PayrollStatusPanel() {
     );
   }
 
-  if (!status?.connected) {
+  if (typeof status?.connected !== 'boolean' || (status.connected && !status.recentRuns)) {
+    return <AccountingUnavailable title="Payroll (Gusto)" reason={unavailableReason(null)} />;
+  }
+
+  if (!status.connected) {
     return (
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded p-6 text-center">
         <div className="text-3xl mb-3">💰</div>

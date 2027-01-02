@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { useBackend } from '@/components/BackendSelector';
+import { unavailableReason } from '@/components/shared/ServerValue';
 import { useAuth } from '@/context/AuthContext';
+import { AccountingUnavailable, useAccountingData } from './accountingData';
 
 interface ReconciliationStatus {
   status: 'idle' | 'running' | 'completed' | 'failed';
@@ -25,79 +27,22 @@ interface ReconciliationSummary {
   status: 'reconciled' | 'pending' | 'issues';
 }
 
+interface ReconciliationAnswer {
+  status?: ReconciliationStatus;
+  summaries?: ReconciliationSummary[];
+}
+
+/** Ask again every two seconds while a run is in progress. */
+const pollWhileRunning = (latest?: ReconciliationAnswer) => (latest?.status?.status === 'running' ? 2000 : 0);
+
 export function ReconciliationProgress() {
   const { config: backendConfig } = useBackend();
   const { tokens } = useAuth();
-  const [status, setStatus] = useState<ReconciliationStatus | null>(null);
-  const [summaries, setSummaries] = useState<ReconciliationSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, loading, unavailable, reload } = useAccountingData<ReconciliationAnswer>(
+    '/api/accounting/reconciliation/status',
+    pollWhileRunning,
+  );
   const [running, setRunning] = useState(false);
-
-  const fetchStatus = useCallback(async () => {
-    try {
-      const response = await fetch(`${backendConfig.api}/api/accounting/reconciliation/status`, {
-        headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setStatus(data.status);
-        setSummaries(data.summaries || []);
-      } else {
-        // Use mock data for demo
-        setStatus({
-          status: 'completed',
-          progress: 100,
-          totalTransactions: 156,
-          matchedTransactions: 142,
-          unmatchedBank: 8,
-          unmatchedBook: 6,
-          discrepancies: 3,
-          lastRun: new Date(Date.now() - 3600000).toISOString(),
-        });
-        setSummaries([
-          {
-            period: 'January 2025',
-            bankBalance: 45672.89,
-            bookBalance: 45680.50,
-            difference: -7.61,
-            matchRate: 97.2,
-            status: 'issues',
-          },
-          {
-            period: 'December 2024',
-            bankBalance: 52340.00,
-            bookBalance: 52340.00,
-            difference: 0,
-            matchRate: 100,
-            status: 'reconciled',
-          },
-          {
-            period: 'November 2024',
-            bankBalance: 48750.25,
-            bookBalance: 48750.25,
-            difference: 0,
-            matchRate: 100,
-            status: 'reconciled',
-          },
-        ]);
-      }
-    } catch {
-      // Silently fail
-    } finally {
-      setLoading(false);
-    }
-  }, [backendConfig.api, tokens?.access_token]);
-
-  useEffect(() => {
-    fetchStatus();
-    // Poll while running
-    const interval = setInterval(() => {
-      if (status?.status === 'running') {
-        fetchStatus();
-      }
-    }, 2000);
-    return () => clearInterval(interval);
-  }, [fetchStatus, status?.status]);
 
   const handleRunReconciliation = useCallback(async () => {
     setRunning(true);
@@ -110,14 +55,16 @@ export function ReconciliationProgress() {
         },
       });
       if (response.ok) {
-        fetchStatus();
+        reload();
       }
     } catch {
       // Handle error
     } finally {
       setRunning(false);
     }
-  }, [backendConfig.api, tokens?.access_token, fetchStatus]);
+  }, [backendConfig.api, tokens?.access_token, reload]);
+
+  if (unavailable) return <AccountingUnavailable title="Bank Reconciliation" reason={unavailable} />;
 
   if (loading) {
     return (
@@ -128,6 +75,10 @@ export function ReconciliationProgress() {
     );
   }
 
+  const status = data?.status;
+  const summaries = data?.summaries ?? [];
+  if (!status) return <AccountingUnavailable title="Bank Reconciliation" reason={unavailableReason(null)} />;
+
   return (
     <div className="bg-[var(--surface)] border border-[var(--border)] rounded">
       {/* Header */}
@@ -136,7 +87,7 @@ export function ReconciliationProgress() {
           <h3 className="text-sm font-theme-data text-[var(--acid-green)]">
             {'>'} BANK RECONCILIATION
           </h3>
-          {status?.lastRun && (
+          {status.lastRun && (
             <p className="text-xs text-[var(--text-muted)] mt-1">
               Last run: {new Date(status.lastRun).toLocaleString()}
             </p>
@@ -144,15 +95,15 @@ export function ReconciliationProgress() {
         </div>
         <button
           onClick={handleRunReconciliation}
-          disabled={running || status?.status === 'running'}
+          disabled={running || status.status === 'running'}
           className="px-4 py-2 text-xs font-theme-data bg-[var(--acid-green)]/10 border border-[var(--acid-green)]/40 text-[var(--acid-green)] rounded hover:bg-[var(--acid-green)]/20 transition-colors disabled:opacity-50"
         >
-          {running || status?.status === 'running' ? 'Running...' : 'Run Reconciliation'}
+          {running || status.status === 'running' ? 'Running...' : 'Run Reconciliation'}
         </button>
       </div>
 
       {/* Progress Bar (when running) */}
-      {status?.status === 'running' && (
+      {status.status === 'running' && (
         <div className="p-4 bg-[var(--bg)] border-b border-[var(--border)]">
           <div className="flex items-center justify-between text-xs mb-2">
             <span className="text-[var(--text-muted)]">Processing transactions...</span>
@@ -168,7 +119,7 @@ export function ReconciliationProgress() {
       )}
 
       {/* Stats Grid */}
-      {status?.status === 'completed' && (
+      {status.status === 'completed' && (
         <div className="grid grid-cols-4 gap-4 p-4 border-b border-[var(--border)]">
           <div className="text-center">
             <div className="text-2xl font-theme-data text-[var(--acid-green)]">
@@ -248,7 +199,7 @@ export function ReconciliationProgress() {
       </div>
 
       {/* AI Assist */}
-      {status?.discrepancies && status.discrepancies > 0 && (
+      {status.discrepancies > 0 && (
         <div className="p-4 bg-[var(--acid-green)]/5 border-t border-[var(--acid-green)]/20">
           <div className="flex items-center gap-3">
             <span className="text-xl">🤖</span>

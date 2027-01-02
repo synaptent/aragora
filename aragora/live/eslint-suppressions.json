@@ -908,11 +908,6 @@
       "count": 1
     }
   },
-  "src/components/accounting/ReconciliationProgress.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/components/action-canvas/ActionNode.tsx": {
     "complexity": {
       "count": 1
