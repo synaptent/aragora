@@ -29,7 +29,12 @@ export function useAccountingData<T>(
   const { data, error, isLoading, mutate } = useSWR<T, Error>(
     isAuthenticated ? [url, user?.id] : null,
     () => swrFetcher<T>(url),
-    { revalidateOnFocus: false, refreshInterval, shouldRetryOnError: isNotRefusal },
+    {
+      revalidateOnFocus: false,
+      // SWR reads the interval from the latest answer only when it gets a new function.
+      refreshInterval: typeof refreshInterval === 'number' ? refreshInterval : latest => refreshInterval(latest),
+      shouldRetryOnError: isNotRefusal,
+    },
   );
 
   let unavailable: string | null = null;

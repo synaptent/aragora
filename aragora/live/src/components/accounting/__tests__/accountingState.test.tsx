@@ -28,10 +28,7 @@ const BANK_ANSWER = {
 const PAYROLL_ANSWER = { connected: true, companyName: 'Example Bakery', recentRuns: [], ytdGross: 400, ytdTaxes: 90 };
 
 const RECONCILIATION_ANSWER = {
-  status: {
-    status: 'completed', progress: 100, totalTransactions: 9, matchedTransactions: 9,
-    unmatchedBank: 0, unmatchedBook: 0, discrepancies: 0,
-  },
+  status: { status: 'completed', progress: 100, totalTransactions: 9, matchedTransactions: 9, unmatchedBank: 0, unmatchedBook: 0, discrepancies: 0 },
   summaries: [{ period: 'Example period', bankBalance: 75, bookBalance: 75, difference: 0, matchRate: 100, status: 'reconciled' }],
 };
 
@@ -95,32 +92,18 @@ describe.each(PANELS)('%s', (title, panel, body, shown) => {
   });
 
   it.each([
-    [403, "Your account doesn't have access to this."],
-    [404, "The server doesn't provide this."],
-    [503, "The server couldn't answer this request."],
-  ])('shows nothing invented when the server answers %i', async (status, reason) => {
-    mockFetch.mockResolvedValue(answer({ error: 'refused' }, status));
+    ['refuses access', () => answer({ error: 'refused' }, 403), "Your account doesn't have access to this."],
+    ["doesn't know the address", () => answer({ error: 'refused' }, 404), "The server doesn't provide this."],
+    ['fails', () => answer({ error: 'refused' }, 503), "The server couldn't answer this request."],
+    ['is offline', () => Promise.reject(new TypeError('Failed to fetch')), "Couldn't reach the server."],
+    ['answers nothing', () => answer({}), "The server's answer didn't include this."],
+    ['answers only that it is connected', () => answer({ connected: true }), "The server's answer didn't include this."],
+  ])('shows nothing invented when the server %s', async (_case, reply, reason) => {
+    mockFetch.mockImplementation(async () => reply());
     await show(panel);
 
     expect(screen.getByText(title)).toBeInTheDocument();
     expectNothingShown(reason);
-  });
-
-  it('shows nothing invented when the server is offline', async () => {
-    mockFetch.mockRejectedValue(new TypeError('Failed to fetch'));
-    await show(panel);
-
-    expectNothingShown("Couldn't reach the server.");
-  });
-
-  it.each([
-    ['nothing', {}],
-    ['only that it is connected', { connected: true }],
-  ])('shows nothing invented when the answer has %s', async (_case, incomplete) => {
-    mockFetch.mockResolvedValue(answer(incomplete));
-    await show(panel);
-
-    expectNothingShown("The server's answer didn't include this.");
   });
 
   it('asks for a sign-in without calling the server', async () => {
@@ -181,4 +164,16 @@ it.each([
   await act(() => jest.advanceTimersByTimeAsync(60000));
 
   expect(mockFetch).toHaveBeenCalledTimes(requests);
+});
+
+it('asks again every two seconds while a reconciliation is running, and then stops', async () => {
+  jest.useFakeTimers();
+  const running = { status: { ...RECONCILIATION_ANSWER.status, status: 'running', progress: 40 } };
+  mockFetch.mockResolvedValueOnce(answer(running)).mockResolvedValueOnce(answer(running)).mockResolvedValue(answer(RECONCILIATION_ANSWER));
+  await show(<ReconciliationProgress />);
+  expect(screen.getByText('40%')).toBeInTheDocument();
+  await act(() => jest.advanceTimersByTimeAsync(4100));
+  expect(screen.getByText('Example period')).toBeInTheDocument();
+  await act(() => jest.advanceTimersByTimeAsync(60000));
+  expect(mockFetch).toHaveBeenCalledTimes(3);
 });
