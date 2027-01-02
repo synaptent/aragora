@@ -30,9 +30,11 @@ async def combined_feed(folder):
     app.router.add_get("/", AiohttpUnifiedServer(port=0, nomic_dir=folder)._websocket_handler)
     runner = web.AppRunner(app)
     await runner.setup()
-    await web.TCPSite(runner, "127.0.0.1", 0).start()
-    yield runner.addresses[0][1]
-    await runner.cleanup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        yield runner.addresses[0][1]
+    finally:
+        await runner.cleanup()
 
 
 @pytest.fixture(params=[main_feed, combined_feed], ids=["main", "combined"])

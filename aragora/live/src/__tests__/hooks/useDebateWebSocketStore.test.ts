@@ -121,6 +121,20 @@ describe('useDebateWebSocketStore', () => {
       const { connectionStatus, error } = useDebateStore.getState().current;
       expect([connectionStatus, error]).toEqual(['error', 'Debate not found']);
     });
+
+    it('keeps showing the refusal when the connection closes afterwards', () => {
+      renderHook(() => useDebateWebSocketStore({ debateId, wsUrl: 'wss://test.com/ws' }));
+      const ws = getLatestWs();
+      act(() => {
+        ws.simulateOpen();
+        ws.simulateMessage({ type: 'error', data: { code: 404, message: 'Debate not found', fatal: true } });
+        ws.simulateClose(1006);
+        jest.advanceTimersByTime(60_000);
+      });
+      const { connectionStatus, error } = useDebateStore.getState().current;
+      expect([connectionStatus, error]).toEqual(['error', 'Debate not found']);
+      expect(getLatestWs()).toBe(ws);
+    });
   });
 
   describe('connection lifecycle', () => {

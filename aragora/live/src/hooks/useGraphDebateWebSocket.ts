@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { logger } from '@/utils/logger';
+import { WS_URL } from '@/config';
 import { debateFeedProtocols } from '@/lib/api';
 
-const DEFAULT_WS_URL = process.env.NEXT_PUBLIC_WS_URL || 'wss://api.aragora.ai/ws';
+const DEFAULT_WS_URL = WS_URL;
 
 // Reconnection configuration
 const MAX_RECONNECT_ATTEMPTS = 15;
