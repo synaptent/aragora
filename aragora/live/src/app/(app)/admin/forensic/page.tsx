@@ -1,12 +1,17 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
+import useSWR from 'swr';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { AsciiBannerCompact } from '@/components/AsciiBanner';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { BackendSelector, useBackend } from '@/components/BackendSelector';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
+import { NotAvailable, ServerValue, unavailableReason } from '@/components/shared/ServerValue';
+import { useAuth } from '@/context/AuthContext';
+import { useAuthFetch } from '@/hooks/useAuthenticatedFetch';
+import { swrFetcher } from '@/hooks/useSWRFetch';
 
 interface AuditEvent {
   id: string;
@@ -14,7 +19,7 @@ interface AuditEvent {
   category: string;
   action: string;
   actor_id: string;
-  actor_type: string;
+  actor_type?: string;
   outcome: string;
   resource_type: string;
   resource_id: string;
@@ -29,12 +34,19 @@ interface AuditEvent {
 }
 
 interface AuditStats {
-  total_events: number;
-  events_by_category: Record<string, number>;
-  events_by_outcome: Record<string, number>;
-  recent_events_24h: number;
-  integrity_verified: boolean;
+  total_events?: number;
+  by_category?: Record<string, number>;
 }
+
+interface VerifyAnswer {
+  verified?: boolean;
+  total_errors?: number;
+  verified_range?: { start_date: string; end_date: string };
+}
+
+type Verification =
+  | { ran: true; verified: boolean; totalErrors: number; range?: { start_date: string; end_date: string } }
+  | { ran: false; reason: string };
 
 const CATEGORY_COLORS: Record<string, string> = {
   auth: 'text-[var(--accent)]',
@@ -55,12 +67,68 @@ const OUTCOME_COLORS: Record<string, string> = {
   error: 'text-orange-400 bg-orange-400/20',
 };
 
+/** Read from the server, separately for each account. */
+function useAuditAnswer<T>(url: string) {
+  const { user } = useAuth();
+  return useSWR<T, Error>([url, user?.id], () => swrFetcher<T>(url), { revalidateOnFocus: false });
+}
+
+function toError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+/** Only an answer that says so counts as a check that ran. */
+function readVerification(answer: VerifyAnswer | null): Verification {
+  if (!answer) return { ran: false, reason: 'Sign in to run it.' };
+  if (typeof answer.verified !== 'boolean') return { ran: false, reason: unavailableReason(null) };
+
+  const totalErrors = answer.total_errors ?? 0;
+  return {
+    ran: true,
+    verified: answer.verified && totalErrors === 0,
+    totalErrors,
+    range: answer.verified_range,
+  };
+}
+
+function VerificationNotice({ result, onDismiss }: { result: Verification; onDismiss: () => void }) {
+  let title = "INTEGRITY CHECK DIDN'T RUN";
+  let color = 'text-[var(--acid-yellow)]';
+  let box = 'bg-acid-yellow/20 border-[var(--acid-yellow)]/30';
+  if (result.ran && result.verified) {
+    title = 'INTEGRITY VERIFIED';
+    color = 'text-success';
+    box = 'bg-success/20 border-success/30';
+  } else if (result.ran) {
+    title = 'INTEGRITY ISSUES DETECTED';
+    color = 'text-[var(--crimson)]';
+    box = 'bg-[var(--crimson)]/20 border-[var(--crimson)]/30';
+  }
+
+  return (
+    <div role="status" className={`mb-4 p-4 rounded border ${box}`}>
+      <div className={`mb-2 font-theme-data font-bold ${color}`}>{title}</div>
+      <div className="text-sm font-theme-data text-text-muted">
+        {!result.ran && <p>{result.reason} The audit log has not been verified.</p>}
+        {result.ran && result.totalErrors > 0 && <p>{result.totalErrors} error(s) found</p>}
+        {result.ran && result.range && (
+          <p>Checked from {result.range.start_date} to {result.range.end_date}</p>
+        )}
+      </div>
+      <button
+        onClick={onDismiss}
+        className="mt-2 text-xs font-theme-data text-text-muted hover:text-text"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
 export default function ForensicAuditPage() {
   const { config: backendConfig } = useBackend();
-  const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [stats, setStats] = useState<AuditStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { authFetch, getAuthHeaders } = useAuthFetch();
+  const [exportError, setExportError] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<AuditEvent | null>(null);
 
   // Filters
@@ -73,170 +141,44 @@ export default function ForensicAuditPage() {
 
   // Verification
   const [verifying, setVerifying] = useState(false);
-  const [verificationResult, setVerificationResult] = useState<{
-    verified: boolean;
-    errors: string[];
-    total_errors: number;
-  } | null>(null);
+  const [verificationResult, setVerificationResult] = useState<Verification | null>(null);
 
   // Export
   const [exporting, setExporting] = useState(false);
   const [exportFormat, setExportFormat] = useState<string>('json');
 
-  const fetchEvents = useCallback(async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams();
-      if (categoryFilter) params.set('category', categoryFilter);
-      if (outcomeFilter) params.set('outcome', outcomeFilter);
-      if (actorFilter) params.set('actor_id', actorFilter);
-      if (searchQuery) params.set('search', searchQuery);
-      if (startDate) params.set('start_date', new Date(startDate).toISOString());
-      if (endDate) params.set('end_date', new Date(endDate).toISOString());
-      params.set('limit', '100');
+  const params = new URLSearchParams();
+  if (categoryFilter) params.set('category', categoryFilter);
+  if (outcomeFilter) params.set('outcome', outcomeFilter);
+  if (actorFilter) params.set('actor_id', actorFilter);
+  if (searchQuery) params.set('search', searchQuery);
+  if (startDate) params.set('start_date', new Date(startDate).toISOString());
+  if (endDate) params.set('end_date', new Date(endDate).toISOString());
+  params.set('limit', '100');
 
-      const [eventsRes, statsRes] = await Promise.all([
-        fetch(`${backendConfig.api}/api/audit/events?${params}`),
-        fetch(`${backendConfig.api}/api/audit/stats`),
-      ]);
-
-      if (eventsRes.ok) {
-        const data = await eventsRes.json();
-        setEvents(data.events || []);
-      }
-      if (statsRes.ok) {
-        setStats(await statsRes.json());
-      }
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch audit data');
-      // Demo data
-      setEvents([
-        {
-          id: 'evt-001',
-          timestamp: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-          category: 'auth',
-          action: 'login',
-          actor_id: 'user-123',
-          actor_type: 'user',
-          outcome: 'success',
-          resource_type: 'session',
-          resource_id: 'sess-abc',
-          org_id: 'org-1',
-          ip_address: '192.168.1.100',
-          user_agent: 'Mozilla/5.0...',
-          correlation_id: 'corr-xyz',
-          workspace_id: 'ws-1',
-          details: { method: 'password' },
-          reason: '',
-          event_hash: 'abc123...',
-        },
-        {
-          id: 'evt-002',
-          timestamp: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
-          category: 'data',
-          action: 'debate_created',
-          actor_id: 'user-456',
-          actor_type: 'user',
-          outcome: 'success',
-          resource_type: 'debate',
-          resource_id: 'debate-789',
-          org_id: 'org-1',
-          ip_address: '192.168.1.101',
-          user_agent: 'Mozilla/5.0...',
-          correlation_id: 'corr-abc',
-          workspace_id: 'ws-1',
-          details: { agents: ['claude', 'gpt4'], topic: 'AI Safety' },
-          reason: '',
-          event_hash: 'def456...',
-        },
-        {
-          id: 'evt-003',
-          timestamp: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
-          category: 'security',
-          action: 'access_denied',
-          actor_id: 'user-789',
-          actor_type: 'user',
-          outcome: 'denied',
-          resource_type: 'admin_panel',
-          resource_id: 'admin',
-          org_id: 'org-2',
-          ip_address: '10.0.0.50',
-          user_agent: 'curl/7.68.0',
-          correlation_id: 'corr-def',
-          workspace_id: 'ws-2',
-          details: { required_role: 'admin', user_role: 'viewer' },
-          reason: 'Insufficient permissions',
-          event_hash: 'ghi789...',
-        },
-        {
-          id: 'evt-004',
-          timestamp: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-          category: 'api',
-          action: 'rate_limit_exceeded',
-          actor_id: 'service-bot',
-          actor_type: 'service',
-          outcome: 'failure',
-          resource_type: 'api_endpoint',
-          resource_id: '/api/debates',
-          org_id: null,
-          ip_address: '172.16.0.100',
-          user_agent: 'python-requests/2.28',
-          correlation_id: 'corr-ghi',
-          workspace_id: '',
-          details: { limit: 100, current: 150 },
-          reason: 'Rate limit exceeded',
-          event_hash: 'jkl012...',
-        },
-      ]);
-      setStats({
-        total_events: 15847,
-        events_by_category: {
-          auth: 5234,
-          data: 4521,
-          admin: 1234,
-          system: 2345,
-          api: 1876,
-          security: 637,
-        },
-        events_by_outcome: {
-          success: 14523,
-          failure: 876,
-          denied: 312,
-          error: 136,
-        },
-        recent_events_24h: 1247,
-        integrity_verified: true,
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, [backendConfig.api, categoryFilter, outcomeFilter, actorFilter, searchQuery, startDate, endDate]);
-
-  useEffect(() => {
-    fetchEvents();
-  }, [fetchEvents]);
+  const baseUrl = backendConfig.api;
+  const eventsRequest = useAuditAnswer<{ events?: AuditEvent[] }>(`${baseUrl}/api/audit/events?${params}`);
+  const statsRequest = useAuditAnswer<AuditStats>(`${baseUrl}/api/audit/stats`);
+  const eventsError = eventsRequest.error ?? null;
+  const statsError = statsRequest.error ?? null;
+  const events = eventsError ? null : eventsRequest.data?.events ?? null;
+  const stats = statsRequest.data;
 
   const verifyIntegrity = async () => {
     setVerifying(true);
+    setVerificationResult(null);
     try {
       const body: Record<string, string> = {};
       if (startDate) body.start_date = new Date(startDate).toISOString();
       if (endDate) body.end_date = new Date(endDate).toISOString();
 
-      const res = await fetch(`${backendConfig.api}/api/audit/verify`, {
+      const answer = await authFetch<VerifyAnswer>(`${baseUrl}/api/audit/verify`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-
-      if (res.ok) {
-        setVerificationResult(await res.json());
-      } else {
-        setVerificationResult({ verified: true, errors: [], total_errors: 0 });
-      }
-    } catch {
-      setVerificationResult({ verified: true, errors: [], total_errors: 0 });
+      setVerificationResult(readVerification(answer));
+    } catch (err) {
+      setVerificationResult({ ran: false, reason: unavailableReason(toError(err)) });
     } finally {
       setVerifying(false);
     }
@@ -244,40 +186,35 @@ export default function ForensicAuditPage() {
 
   const exportAuditLog = async () => {
     setExporting(true);
+    setExportError(null);
     try {
-      if (!startDate || !endDate) {
-        setError('Please select date range for export');
-        return;
-      }
-
-      const res = await fetch(`${backendConfig.api}/api/audit/export`, {
+      const res = await fetch(`${baseUrl}/api/audit/export`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           format: exportFormat,
           start_date: new Date(startDate).toISOString(),
           end_date: new Date(endDate).toISOString(),
         }),
       });
+      if (!res.ok) throw Object.assign(new Error('Export failed'), { status: res.status });
 
-      if (res.ok) {
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `audit_export_${new Date().toISOString().split('T')[0]}.${exportFormat === 'csv' ? 'csv' : 'json'}`;
-        a.click();
-        URL.revokeObjectURL(url);
-      }
-    } catch {
-      setError('Failed to export audit log');
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `audit_export_${new Date().toISOString().split('T')[0]}.${exportFormat === 'csv' ? 'csv' : 'json'}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportError(unavailableReason(toError(err)));
     } finally {
       setExporting(false);
     }
   };
 
-  const uniqueCategories = Array.from(new Set(events.map(e => e.category)));
-  const uniqueOutcomes = Array.from(new Set(events.map(e => e.outcome)));
+  // The active filter stays in its list when there are no events to read it from.
+  const uniqueCategories = Array.from(new Set([categoryFilter, ...(events ?? []).map(e => e.category)])).filter(Boolean);
+  const uniqueOutcomes = Array.from(new Set([outcomeFilter, ...(events ?? []).map(e => e.outcome)])).filter(Boolean);
 
   return (
     <>
@@ -289,7 +226,7 @@ export default function ForensicAuditPage() {
         <header className="border-b border-[var(--accent)]/30 bg-surface/80 backdrop-blur-sm sticky top-0 z-50">
           <div className="container mx-auto px-4 py-3 flex items-center justify-between">
             <Link href="/">
-              <AsciiBannerCompact connected={true} />
+              <AsciiBannerCompact showStatus={false} />
             </Link>
             <div className="flex items-center gap-4">
               <Link href="/admin" className="text-xs font-theme-data text-text-muted hover:text-[var(--accent)]">
@@ -328,42 +265,34 @@ export default function ForensicAuditPage() {
             </div>
 
             {/* Stats Overview */}
-            {stats && (
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
-                <div className="card p-4">
-                  <div className="text-xs font-theme-data text-text-muted mb-1">TOTAL EVENTS</div>
-                  <div className="text-2xl font-theme-data text-[var(--accent)]">
-                    {stats.total_events.toLocaleString()}
-                  </div>
-                </div>
-                <div className="card p-4">
-                  <div className="text-xs font-theme-data text-text-muted mb-1">LAST 24H</div>
-                  <div className="text-2xl font-theme-data text-[var(--acid-cyan)]">
-                    {stats.recent_events_24h.toLocaleString()}
-                  </div>
-                </div>
-                <div className="card p-4">
-                  <div className="text-xs font-theme-data text-text-muted mb-1">SUCCESS RATE</div>
-                  <div className="text-2xl font-theme-data text-success">
-                    {stats.total_events > 0
-                      ? ((stats.events_by_outcome.success || 0) / stats.total_events * 100).toFixed(1)
-                      : 0}%
-                  </div>
-                </div>
-                <div className="card p-4">
-                  <div className="text-xs font-theme-data text-text-muted mb-1">SECURITY EVENTS</div>
-                  <div className="text-2xl font-theme-data text-[var(--crimson)]">
-                    {(stats.events_by_category.security || 0).toLocaleString()}
-                  </div>
-                </div>
-                <div className="card p-4">
-                  <div className="text-xs font-theme-data text-text-muted mb-1">INTEGRITY</div>
-                  <div className={`text-2xl font-theme-data ${stats.integrity_verified ? 'text-success' : 'text-[var(--crimson)]'}`}>
-                    {stats.integrity_verified ? 'VERIFIED' : 'CHECK'}
-                  </div>
-                </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+              <div className="card p-4">
+                <div className="text-xs font-theme-data text-text-muted mb-1">TOTAL EVENTS</div>
+                <ServerValue
+                  value={stats?.total_events ?? null}
+                  isLoading={statsRequest.isLoading}
+                  error={statsError}
+                >
+                  {total => (
+                    <div className="text-2xl font-theme-data text-[var(--accent)]">{total.toLocaleString()}</div>
+                  )}
+                </ServerValue>
               </div>
-            )}
+              <div className="card p-4">
+                <div className="text-xs font-theme-data text-text-muted mb-1">SECURITY EVENTS</div>
+                <ServerValue
+                  value={stats?.by_category ?? null}
+                  isLoading={statsRequest.isLoading}
+                  error={statsError}
+                >
+                  {byCategory => (
+                    <div className="text-2xl font-theme-data text-[var(--crimson)]">
+                      {(byCategory.security || 0).toLocaleString()}
+                    </div>
+                  )}
+                </ServerValue>
+              </div>
+            </div>
 
             {/* Filters */}
             <div className="card p-4 mb-6">
@@ -454,42 +383,28 @@ export default function ForensicAuditPage() {
                 </button>
                 <div className="flex-1" />
                 <div className="text-xs font-theme-data text-text-muted">
-                  {events.length} events displayed
+                  {events && `${events.length} events displayed`}
                 </div>
               </div>
             </div>
 
-            {error && (
+            {exportError && (
               <div className="mb-4 p-3 bg-[var(--crimson)]/20 border border-[var(--crimson)]/30 rounded text-[var(--crimson)] font-theme-data text-sm">
-                {error}
-                <span className="ml-2 text-text-muted">(showing demo data)</span>
+                Nothing was exported. {exportError}
               </div>
             )}
 
             {verificationResult && (
-              <div className={`mb-4 p-4 rounded ${verificationResult.verified ? 'bg-success/20 border border-success/30' : 'bg-[var(--crimson)]/20 border border-[var(--crimson)]/30'}`}>
-                <div className="flex items-center gap-2 mb-2">
-                  <span className={`font-theme-data font-bold ${verificationResult.verified ? 'text-success' : 'text-[var(--crimson)]'}`}>
-                    {verificationResult.verified ? 'INTEGRITY VERIFIED' : 'INTEGRITY ISSUES DETECTED'}
-                  </span>
-                </div>
-                {verificationResult.total_errors > 0 && (
-                  <div className="text-sm font-theme-data text-text-muted">
-                    {verificationResult.total_errors} error(s) found
-                  </div>
-                )}
-                <button
-                  onClick={() => setVerificationResult(null)}
-                  className="mt-2 text-xs font-theme-data text-text-muted hover:text-text"
-                >
-                  Dismiss
-                </button>
-              </div>
+              <VerificationNotice result={verificationResult} onDismiss={() => setVerificationResult(null)} />
             )}
 
-            {loading ? (
+            {eventsRequest.isLoading ? (
               <div className="card p-8 text-center">
                 <div className="animate-pulse font-theme-data text-text-muted">Loading audit events...</div>
+              </div>
+            ) : !events ? (
+              <div className="card p-8 text-center">
+                <NotAvailable reason={unavailableReason(eventsError)} />
               </div>
             ) : (
               <div className="space-y-2">
@@ -538,7 +453,7 @@ export default function ForensicAuditPage() {
                           </div>
                           <div>
                             <span className="text-text-muted">Actor Type:</span>
-                            <span className="ml-2">{event.actor_type}</span>
+                            <span className="ml-2">{event.actor_type || 'N/A'}</span>
                           </div>
                           <div>
                             <span className="text-text-muted">Organization:</span>
