@@ -76,21 +76,9 @@ export default function AccountingPage() {
           )}
 
           {activeTab === 'banking' && (
-            <div className="space-y-6">
-              <PanelErrorBoundary panelName="Bank Connection">
-                <BankConnectionCard />
-              </PanelErrorBoundary>
-
-              {/* Bank Transaction Summary */}
-              <div className="bg-[var(--surface)] border border-[var(--border)] rounded p-4">
-                <h3 className="text-sm font-theme-data text-[var(--acid-green)] mb-4">
-                  {'>'} RECENT BANK TRANSACTIONS
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Connect a bank account to view transactions and enable automatic reconciliation.
-                </p>
-              </div>
-            </div>
+            <PanelErrorBoundary panelName="Bank Connection">
+              <BankConnectionCard />
+            </PanelErrorBoundary>
           )}
 
           {activeTab === 'reconciliation' && (
@@ -106,121 +94,12 @@ export default function AccountingPage() {
           )}
 
           {activeTab === 'payroll' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <PanelErrorBoundary panelName="Payroll Status">
-                <PayrollStatusPanel />
-              </PanelErrorBoundary>
-
-              {/* Payroll-to-QBO Mapping */}
-              <div className="bg-[var(--surface)] border border-[var(--border)] rounded">
-                <div className="p-4 border-b border-[var(--border)]">
-                  <h3 className="text-sm font-theme-data text-[var(--acid-green)]">
-                    {'>'} QBO ACCOUNT MAPPING
-                  </h3>
-                  <p className="text-xs text-[var(--text-muted)] mt-1">
-                    Configure how payroll data maps to QuickBooks accounts
-                  </p>
-                </div>
-                <div className="p-4 space-y-3">
-                  <AccountMappingRow
-                    label="Gross Wages"
-                    account="6000 - Wages Expense"
-                    type="expense"
-                  />
-                  <AccountMappingRow
-                    label="Employer Taxes"
-                    account="6100 - Payroll Tax Expense"
-                    type="expense"
-                  />
-                  <AccountMappingRow
-                    label="Employee Taxes Withheld"
-                    account="2100 - Payroll Liabilities"
-                    type="liability"
-                  />
-                  <AccountMappingRow
-                    label="Net Pay"
-                    account="1000 - Checking Account"
-                    type="asset"
-                  />
-                </div>
-                <div className="p-4 border-t border-[var(--border)]">
-                  <button className="w-full px-4 py-2 text-xs font-theme-data text-[var(--text-muted)] border border-dashed border-[var(--border)] rounded hover:border-[var(--acid-green)]/30 hover:text-[var(--acid-green)] transition-colors">
-                    Configure Mapping
-                  </button>
-                </div>
-              </div>
-            </div>
+            <PanelErrorBoundary panelName="Payroll Status">
+              <PayrollStatusPanel />
+            </PanelErrorBoundary>
           )}
         </Suspense>
-
-        {/* Integration Status Footer */}
-        <div className="mt-8 p-4 bg-[var(--surface)] border border-[var(--border)] rounded">
-          <h4 className="text-xs text-[var(--text-muted)] mb-3">Connected Services</h4>
-          <div className="flex flex-wrap gap-4">
-            <IntegrationBadge name="QuickBooks Online" status="connected" />
-            <IntegrationBadge name="Plaid (Banking)" status="connected" />
-            <IntegrationBadge name="Gusto (Payroll)" status="connected" />
-          </div>
-        </div>
       </div>
-    </div>
-  );
-}
-
-interface AccountMappingRowProps {
-  label: string;
-  account: string;
-  type: 'expense' | 'liability' | 'asset';
-}
-
-function AccountMappingRow({ label, account, type }: AccountMappingRowProps) {
-  const typeColors = {
-    expense: 'text-red-400',
-    liability: 'text-yellow-400',
-    asset: 'text-[var(--acid-green)]',
-  };
-
-  return (
-    <div className="flex items-center justify-between p-3 bg-[var(--bg)] rounded">
-      <span className="text-sm font-theme-data">{label}</span>
-      <span className={`text-xs font-theme-data ${typeColors[type]}`}>{account}</span>
-    </div>
-  );
-}
-
-interface IntegrationBadgeProps {
-  name: string;
-  status: 'connected' | 'disconnected' | 'error';
-}
-
-function IntegrationBadge({ name, status }: IntegrationBadgeProps) {
-  const statusConfig = {
-    connected: {
-      bg: 'bg-green-500/10',
-      border: 'border-green-500/30',
-      text: 'text-green-400',
-      dot: 'bg-green-400',
-    },
-    disconnected: {
-      bg: 'bg-[var(--bg)]',
-      border: 'border-[var(--border)]',
-      text: 'text-[var(--text-muted)]',
-      dot: 'bg-[var(--text-muted)]',
-    },
-    error: {
-      bg: 'bg-red-500/10',
-      border: 'border-red-500/30',
-      text: 'text-red-400',
-      dot: 'bg-red-400',
-    },
-  };
-
-  const config = statusConfig[status];
-
-  return (
-    <div className={`flex items-center gap-2 px-3 py-2 rounded border ${config.bg} ${config.border}`}>
-      <span className={`w-2 h-2 rounded-full ${config.dot}`} />
-      <span className={`text-xs font-theme-data ${config.text}`}>{name}</span>
     </div>
   );
 }
