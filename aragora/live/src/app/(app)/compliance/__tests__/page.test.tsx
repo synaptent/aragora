@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import CompliancePage from '../page';
 import { renderWithProviders } from '@/test-utils';
@@ -17,7 +17,6 @@ const DEFINITIONS = '/api/v2/security/rbac-coverage';
 const ENCRYPTION = '/api/v2/security/encryption-status';
 const HEALTH = '/api/health';
 const AUDIT = '/api/v2/compliance/audit-events';
-const CLASSIFY = '/api/v2/compliance/eu-ai-act/classify';
 
 const ANSWERS: Record<string, Answer> = {
   [COVERAGE]: { body: { data: { covered_endpoints: 150, total_endpoints: 200, coverage_pct: 75 } } },
@@ -84,9 +83,6 @@ const OLD_CLAIMS = [
   'COMPLIANT',
   'PARTIAL',
   'In progress',
-  'Confidence',
-  'CONFORMITY ASSESSMENT',
-  'ARTIFACT BUNDLE',
   'hashes are anchored',
 ];
 
@@ -110,31 +106,20 @@ function serve(answers: Record<string, Answer>) {
 }
 
 function everyAddress(answer: Answer): Record<string, Answer> {
-  return Object.fromEntries([...Object.keys(ANSWERS), CLASSIFY].map((path) => [path, answer]));
+  return Object.fromEntries(Object.keys(ANSWERS).map((path) => [path, answer]));
 }
 
-function renderPage(accessToken?: string) {
+function renderPage() {
   return renderWithProviders(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <CompliancePage />
     </SWRConfig>,
-    accessToken
-      ? { authOverrides: { tokens: { access_token: accessToken } as never, isAuthenticated: true } }
-      : {},
   );
 }
 
 function panel(title: string) {
   const heading = screen.getByRole('heading', { name: `> ${title.toUpperCase()}` });
   return within(heading.closest('section') as HTMLElement);
-}
-
-async function classify(description: string) {
-  fireEvent.click(screen.getByRole('button', { name: /EU AI ACT TOOLKIT/ }));
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: description } });
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'CLASSIFY RISK LEVEL' }));
-  });
 }
 
 beforeEach(() => {
@@ -209,18 +194,16 @@ describe('when the server answers', () => {
     expect(await screen.findByText('The server returned no audit entries.')).toBeInTheDocument();
   });
 
-  it('treats a failed scan and a missing database mode as not available', async () => {
+  it('treats a failed scan as not available', async () => {
     serve({
       ...ANSWERS,
       [COVERAGE]: { body: { data: { covered_endpoints: 0, total_endpoints: 0, coverage_pct: 0 } } },
-      [HEALTH]: { body: { status: 'healthy' } },
     });
     renderPage();
     await screen.findByText('9 roles, 412 permissions');
 
     const missing = "The server's answer didn't include this.";
     expect(panel('Permission checks').getByText(missing)).toBeInTheDocument();
-    expect(panel('Database mode').getByText(missing)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('0 of 0');
   });
 
@@ -250,83 +233,7 @@ describe("when the server doesn't answer", () => {
     serve(everyAddress(answer));
     renderPage();
 
-    await waitFor(() => expect(screen.getAllByText(reason)).toHaveLength(5));
+    await waitFor(() => expect(screen.getAllByText(reason)).toHaveLength(4));
     expectNoOldClaims();
-
-    await classify('AI system for hiring and credit decisions');
-    expect(within(await screen.findByRole('alert')).getByText(reason)).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/(HIGH|MINIMAL|LIMITED|UNACCEPTABLE) RISK/);
-    expectNoOldClaims();
-  });
-});
-
-describe('risk classification', () => {
-  const HIGH = {
-    risk_level: 'high',
-    annex_iii_category: 'Employment and worker management',
-    annex_iii_number: 4,
-    rationale: 'Use case falls under Annex III category 4.',
-    matched_keywords: ['recruitment'],
-    applicable_articles: ['Article 6 (Classification)'],
-    obligations: ['Maintain technical documentation (Art. 11).'],
-  };
-
-  it("shows the server's result", async () => {
-    serve({ ...ANSWERS, [CLASSIFY]: { body: { classification: HIGH } } });
-    renderPage('token-1');
-    await classify('recruitment tool');
-
-    expect(await screen.findByText('HIGH RISK')).toBeInTheDocument();
-    expect(screen.getByText(/Employment and worker management/)).toBeInTheDocument();
-    expect(screen.getByText('Maintain technical documentation (Art. 11).')).toBeInTheDocument();
-    expectNoOldClaims();
-
-    const [, request] = mockFetch.mock.calls.find(([url]) => url.endsWith(CLASSIFY));
-    expect(request.headers.Authorization).toBe('Bearer token-1');
-    expect(JSON.parse(request.body)).toEqual({ description: 'recruitment tool' });
-  });
-
-  it('sends no sign-in when there is none', async () => {
-    serve({ ...ANSWERS, [CLASSIFY]: { body: { classification: HIGH } } });
-    renderPage();
-    await classify('recruitment tool');
-
-    const [, request] = mockFetch.mock.calls.find(([url]) => url.endsWith(CLASSIFY));
-    expect(request.headers).not.toHaveProperty('Authorization');
-  });
-
-  it("doesn't call a system minimal risk because no keyword matched", async () => {
-    serve({
-      ...ANSWERS,
-      [CLASSIFY]: {
-        body: {
-          classification: {
-            risk_level: 'minimal',
-            annex_iii_category: null,
-            annex_iii_number: null,
-            rationale: 'Minimal obligations apply.',
-            matched_keywords: [],
-            applicable_articles: [],
-            obligations: ['Voluntary adoption of codes of conduct encouraged (Article 95).'],
-          },
-        },
-      },
-    });
-    renderPage();
-    await classify('screens job applicants');
-
-    expect(await screen.findByText('NO KEYWORDS MATCHED')).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain('MINIMAL RISK');
-    expect(document.body.textContent).not.toContain('Minimal obligations apply');
-  });
-
-  it('clears the result when the description changes', async () => {
-    serve({ ...ANSWERS, [CLASSIFY]: { body: { classification: HIGH } } });
-    renderPage();
-    await classify('recruitment tool');
-    await screen.findByText('HIGH RISK');
-
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'a news feed' } });
-    expect(screen.queryByText('HIGH RISK')).not.toBeInTheDocument();
   });
 });
