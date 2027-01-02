@@ -17,6 +17,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import type { StreamEvent } from '@/types/events';
 import { logger } from '@/utils/logger';
+import { debateFeedProtocols, getAccessToken } from '@/lib/api';
 import { getRuntimeBackendConfig } from '@/lib/runtimeBackend';
 
 // Import types from local module
@@ -79,6 +80,12 @@ function normalizeSettlementMetadata(raw: unknown): SettlementMetadata | null {
   if (typeof obj.sla_reason === 'string') settlement.sla_reason = obj.sla_reason;
 
   return Object.keys(settlement).length > 0 ? settlement : null;
+}
+
+/** Like fetch, with the sign-in when there is one: a private debate answers only its own organization. */
+function fetchSignedIn(url: string, accessToken: string | null): Promise<Response> {
+  const token = accessToken ?? getAccessToken();
+  return token ? fetch(url, { headers: { Authorization: `Bearer ${token}` } }) : fetch(url);
 }
 
 export function useDebateWebSocket({
@@ -295,7 +302,7 @@ export function useDebateWebSocket({
   // Fetch debate status from HTTP API
   const fetchDebateStatus = useCallback(async (): Promise<DebateStatus | null> => {
     try {
-      const response = await fetch(`${apiBase}/api/debates/${debateId}`);
+      const response = await fetchSignedIn(`${apiBase}/api/debates/${debateId}`, accessToken);
       if (response.ok) {
         const data = await response.json();
         return {
@@ -314,7 +321,7 @@ export function useDebateWebSocket({
       logger.debug('Failed to fetch debate status:', e);
       return null;
     }
-  }, [apiBase, debateId]);
+  }, [apiBase, debateId, accessToken]);
 
   // Helper to add message with deduplication
   const addMessageIfNew = useCallback((msg: TranscriptMessage) => {
@@ -451,7 +458,7 @@ export function useDebateWebSocket({
       try {
         const sinceSeq = lastSeqRef.current;
         const url = `${apiBase}/api/debates/${debateId}/events?since=${sinceSeq}`;
-        const response = await fetch(url);
+        const response = await fetchSignedIn(url, accessToken);
         if (!response.ok) {
           // If 404 the endpoint does not exist -- stop polling gracefully
           if (response.status === 404) {
@@ -485,7 +492,7 @@ export function useDebateWebSocket({
     // Initial poll immediately
     poll();
     pollingIntervalRef.current = setInterval(poll, POLLING_INTERVAL_MS);
-  }, [apiBase, debateId, fetchDebateStatus, processEvent, stopPolling]);
+  }, [apiBase, debateId, accessToken, fetchDebateStatus, processEvent, stopPolling]);
 
   // Keep startPollingFallback ref updated
   useEffect(() => {
@@ -624,13 +631,7 @@ export function useDebateWebSocket({
     let ws: WebSocket;
 
     try {
-      // Build subprotocols array for WebSocket connection
-      // Browser WebSocket API can't set custom headers, so we pass token via subprotocol
-      const protocols: string[] = ['aragora-v1'];
-      if (accessToken) {
-        protocols.push(`access_token.${accessToken}`);
-      }
-      ws = new WebSocket(resolvedWsUrl, protocols);
+      ws = new WebSocket(resolvedWsUrl, debateFeedProtocols(accessToken ?? undefined));
       wsRef.current = ws;
     } catch (e) {
       logger.error('[WebSocket] Failed to create connection:', e);

@@ -9,7 +9,7 @@ import { getRuntimeBackendConfig } from '@/lib/runtimeBackend';
 const TOKENS_KEY = 'aragora_tokens';
 
 /** Read the access token from localStorage (same key used by AuthContext). */
-function getAccessToken(): string | null {
+export function getAccessToken(): string | null {
   if (typeof window === 'undefined') return null;
   const stored = localStorage.getItem(TOKENS_KEY);
   if (!stored) return null;
@@ -18,6 +18,11 @@ function getAccessToken(): string | null {
   } catch {
     return null;
   }
+}
+
+/** Subprotocols for the debate feed: a browser can't set headers on a WebSocket, so the sign-in goes here. */
+export function debateFeedProtocols(token: string | null = getAccessToken()): string[] {
+  return token ? ['aragora-v1', `access_token.${token}`] : ['aragora-v1'];
 }
 
 interface ApiFetchOptions extends RequestInit {

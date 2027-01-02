@@ -17,7 +17,7 @@ class MockWebSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   sentMessages: string[] = [];
 
-  constructor(url: string) {
+  constructor(url: string, public protocols?: string[]) {
     this.url = url;
     MockWebSocket.instances.push(this);
   }
@@ -701,6 +701,55 @@ describe('useDebateWebSocket', () => {
       });
 
       expect(result.current.streamEvents.length).toBe(0);
+    });
+  });
+
+  describe('sign-in', () => {
+    const signIn = (token: string) =>
+      localStorage.setItem('aragora_tokens', JSON.stringify({ access_token: token }));
+
+    it('sends no token when signed out', () => {
+      renderHook(() => useDebateWebSocket({ debateId: 'test-debate-1' }));
+      expect(getLatestWs().protocols).toEqual(['aragora-v1']);
+    });
+
+    it('sends the stored token to the feed and to the status page', async () => {
+      localStorage.setItem('aragora-backend', 'production');
+      signIn('stored');
+      mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ status: 'running' }) } as Response);
+      renderHook(() => useDebateWebSocket({ debateId: 'test-debate-1' }));
+      expect(getLatestWs().protocols).toEqual(['aragora-v1', 'access_token.stored']);
+
+      act(() => {
+        getLatestWs().simulateOpen();
+        jest.advanceTimersByTime(180000);
+      });
+      await waitFor(() => {
+        expect(mockFetch).toHaveBeenCalledWith('https://api.aragora.ai/api/debates/test-debate-1', {
+          headers: { Authorization: 'Bearer stored' },
+        });
+      });
+    });
+
+    it('prefers a token it is given', () => {
+      signIn('stored');
+      renderHook(() => useDebateWebSocket({ debateId: 'test-debate-1', accessToken: 'given' }));
+      expect(getLatestWs().protocols).toEqual(['aragora-v1', 'access_token.given']);
+    });
+
+    it('reconnects with the newest token after the server closes the connection', () => {
+      signIn('old');
+      renderHook(() => useDebateWebSocket({ debateId: 'test-debate-1' }));
+      act(() => getLatestWs().simulateOpen());
+      signIn('renewed');
+      act(() => {
+        getLatestWs().simulateClose(1008, 'Token expired');
+      });
+      act(() => {
+        jest.advanceTimersByTime(1500);
+      });
+      expect(MockWebSocket.instances).toHaveLength(2);
+      expect(getLatestWs().protocols).toEqual(['aragora-v1', 'access_token.renewed']);
     });
   });
 

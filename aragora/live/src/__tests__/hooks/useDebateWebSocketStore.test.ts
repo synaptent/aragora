@@ -27,7 +27,7 @@ class MockWebSocket {
   onmessage: ((event: { data: string }) => void) | null = null;
   sentMessages: string[] = [];
 
-  constructor(url: string) {
+  constructor(url: string, public protocols?: string[]) {
     this.url = url;
     MockWebSocket.instances.push(this);
   }
@@ -103,6 +103,37 @@ describe('useDebateWebSocketStore', () => {
       );
 
       expect(MockWebSocket.instances).toHaveLength(0);
+    });
+  });
+
+  describe('sign-in', () => {
+    afterEach(() => localStorage.clear());
+
+    it('sends the stored token and shows a refusal', () => {
+      localStorage.setItem('aragora_tokens', JSON.stringify({ access_token: 'stored' }));
+      renderHook(() => useDebateWebSocketStore({ debateId, wsUrl: 'wss://test.com/ws' }));
+      expect(getLatestWs().protocols).toEqual(['aragora-v1', 'access_token.stored']);
+
+      act(() => {
+        getLatestWs().simulateOpen();
+        getLatestWs().simulateMessage({ type: 'error', data: { code: 404, message: 'Debate not found', fatal: true } });
+      });
+      const { connectionStatus, error } = useDebateStore.getState().current;
+      expect([connectionStatus, error]).toEqual(['error', 'Debate not found']);
+    });
+
+    it('keeps showing the refusal when the connection closes afterwards', () => {
+      renderHook(() => useDebateWebSocketStore({ debateId, wsUrl: 'wss://test.com/ws' }));
+      const ws = getLatestWs();
+      act(() => {
+        ws.simulateOpen();
+        ws.simulateMessage({ type: 'error', data: { code: 404, message: 'Debate not found', fatal: true } });
+        ws.simulateClose(1006);
+        jest.advanceTimersByTime(60_000);
+      });
+      const { connectionStatus, error } = useDebateStore.getState().current;
+      expect([connectionStatus, error]).toEqual(['error', 'Debate not found']);
+      expect(getLatestWs()).toBe(ws);
     });
   });
 
