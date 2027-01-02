@@ -98,6 +98,13 @@ def get_active_debates_lock() -> threading.Lock:
     return _active_debates_lock
 
 
+def active_debate_org(debate_id: str) -> str | None:
+    """The organization of an active debate: "" without one, None when it isn't active."""
+    with _active_debates_lock:
+        debate = _active_debates.get(debate_id)
+    return None if debate is None else debate.get("org_id") or ""
+
+
 def get_debate_executor() -> ThreadPoolExecutor | None:
     """Get the global debate executor."""
     global _debate_executor

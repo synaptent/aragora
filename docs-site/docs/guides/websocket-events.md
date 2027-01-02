@@ -26,19 +26,52 @@ that have not subscribed receive connection messages and loop notices
 
 ### Authentication
 
-If `ARAGORA_API_TOKEN` is set, include an `Authorization: Bearer` header during
-the handshake:
+To watch an organization's private debate, send your personal sign-in during the
+handshake: an access token or your user API key.
 
 ```bash
-wscat -c ws://localhost:8765/ws -H "Authorization: Bearer $ARAGORA_API_TOKEN"
+wscat -c ws://localhost:8765/ws -s aragora-v1 -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
-Browser clients cannot set custom headers; the server accepts a `token` query
-parameter for WebSocket authentication (e.g. `wss://.../ws?token=...`).
+Browsers cannot set headers on a WebSocket, so they send it as a subprotocol:
 
-**SDK note:** The Python streaming client (`AragoraWebSocket`) appends the API
-key as a `token` query parameter. Header-based auth is still supported for
-proxies or non-browser clients.
+```js
+new WebSocket(url, ['aragora-v1', `access_token.${accessToken}`]);
+```
+
+The server on port 8765 does not read a `token` query parameter. Only the
+combined HTTP and WebSocket server does.
+
+### Who can watch a debate
+
+With `subscribe`:
+
+- Public debates, debates without an organization and registered loops are open
+  to everyone.
+- An organization's private debate is open only to its current members. The
+  server's own `ARAGORA_API_TOKEN` names no person, so it does not open one.
+
+A refused `subscribe` is answered with an `error` message. The connection stays
+open, but any earlier subscription on it ends:
+
+```json
+{
+  "type": "error",
+  "data": { "message": "Debate not found", "code": 404, "error_code": "not_found", "fatal": true }
+}
+```
+
+| `code` | Meaning |
+|---|---|
+| 400 | The `debate_id` is not valid |
+| 401 | No valid sign-in |
+| 403 | The sign-in has no organization, or it is the server's own `ARAGORA_API_TOKEN` |
+| 404 | No such debate, it belongs to another organization, or its owner is not known, as with gauntlet runs and graph debates |
+| 503 | The check could not be made. The connection closes with code 1013; connect again shortly |
+
+The server repeats the check every five minutes. If you may no longer watch the
+debate, it closes the connection with code 1008. It uses 1013 when the check
+could not be made, and you can reconnect.
 
 ### Initial Messages
 
@@ -46,7 +79,8 @@ On connection, the server sends:
 
 - `connection_info` (auth and client metadata)
 - `loop_list` (active loops/debates)
-- `sync` for each cached loop state (DebateStreamServer on port 8765 only)
+
+The state of a debate (`sync`) is sent after you subscribe to it.
 
 Example:
 

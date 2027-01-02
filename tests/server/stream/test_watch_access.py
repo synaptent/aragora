@@ -1,4 +1,4 @@
-"""Who may watch a debate on the live feed, over real connections."""
+"""Who may watch a debate on the live feed, over real connections to both servers."""
 
 import asyncio
 import contextlib
@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import websockets
+from aiohttp import web
 
 from aragora.billing.auth.blacklist import get_token_blacklist
 from aragora.billing.auth.tokens import JWTPayload, _encode_jwt, create_access_token
@@ -21,11 +22,14 @@ from aragora.server.state import get_state_manager
 from aragora.server.storage import DebateStorage
 from aragora.server.stream import watch_access
 from aragora.server.stream.debate_stream_server import DebateStreamServer
+from aragora.server.stream.servers import AiohttpUnifiedServer
+from aragora.server.stream.state_manager import get_active_debates
 from aragora.server.stream.watch_access import DebateWatch
 from tests.server.stream.test_stream_sign_in import (  # noqa: F401
     API_KEY,
     _no_leftover_stores,
     accounts,
+    start_debate,
 )
 
 SECRET = "made-up private answer"
@@ -52,6 +56,31 @@ class MainFeed:
         get_state_manager().unregister_debate(debate_id)
 
 
+class CombinedFeed:
+    """The feed of the combined HTTP and WebSocket server."""
+
+    def __init__(self, folder):
+        self.server = AiohttpUnifiedServer(port=0, nomic_dir=folder)
+
+    @contextlib.asynccontextmanager
+    async def listening(self):
+        app = web.Application()
+        app.router.add_get("/", self.server._websocket_handler)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "127.0.0.1", 0).start()
+            yield runner.addresses[0][1]
+        finally:
+            await runner.cleanup()
+
+    def run_debate(self, debate_id, org_id):
+        get_active_debates()[debate_id] = {"id": debate_id, "org_id": org_id}
+
+    def forget_debate(self, debate_id):
+        get_active_debates().pop(debate_id, None)
+
+
 @contextlib.asynccontextmanager
 async def running(feed):
     async with feed.listening() as port:
@@ -65,7 +94,7 @@ async def running(feed):
         feed.forget_debate(debate_id)
 
 
-@pytest.fixture(params=[MainFeed], ids=["main"])
+@pytest.fixture(params=[MainFeed, CombinedFeed], ids=["main", "combined"])
 async def feed(request, tmp_path):
     async with running(request.param(tmp_path)) as feed:
         yield feed
@@ -413,3 +442,25 @@ class TestWhileConnected:
             assert await member.hears(feed, "private")
             accounts.store.remove_user_from_org(accounts.user_id)
             assert await member.closed() == 1008
+
+
+async def test_combined_feed_reads_the_sign_in_from_the_address(
+    tmp_path,
+    accounts,  # noqa: F811
+    server_token,
+):
+    async with running(CombinedFeed(tmp_path)) as feed:
+        start_private_debate(feed, accounts)
+        address = feed.url
+        for token, answer in ((accounts.sign_ins["jwt"], "sync"), ("made.up.token", "error")):
+            feed.url = f"{address}?token={token}"
+            async with viewer(feed) as someone:
+                assert (await someone.ask("private"))["type"] == answer
+
+
+async def test_combined_server_records_the_organization(tmp_path, accounts):  # noqa: F811
+    debates = get_active_debates()
+    before = set(debates)
+    await start_debate(tmp_path, accounts.sign_ins["jwt"])
+    (started,) = set(debates) - before
+    assert debates.pop(started)["org_id"] == accounts.org_id
