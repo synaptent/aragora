@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
+import { fetchStatusAnswer } from '@/lib/statusAnswer';
 
 /**
  * Public Status Page (Standalone).
@@ -42,19 +43,19 @@ interface SLAErrorRate {
 }
 
 interface StatusData {
-  status: string;          // operational | degraded | down | maintenance
-  status_detail: string;
-  message: string;
+  status: string;          // operational | degraded | partial_outage | major_outage | maintenance
+  message?: string;
   uptime_seconds: number;
   uptime_formatted: string;
   timestamp: string;
-  components_summary: {
+  components?: Pick<ComponentStatus, 'status'>[];
+  components_summary?: {
     total: number;
     operational: number;
     degraded: number;
     down: number;
   };
-  sla: {
+  sla?: {
     latency: SLALatency;
     error_rate: SLAErrorRate;
   };
@@ -142,8 +143,15 @@ const STATUS_COLORS: Record<string, { bg: string; text: string; dot: string; bor
   },
 };
 
-function getStatusStyle(status: string) {
-  return STATUS_COLORS[status] || STATUS_COLORS.operational;
+const UNKNOWN_STYLE = {
+  bg: 'bg-slate-500/10',
+  text: 'text-slate-300',
+  dot: 'bg-slate-400',
+  border: 'border-slate-500/30',
+};
+
+function getStatusStyle(status: string | undefined) {
+  return (status && STATUS_COLORS[status]) || UNKNOWN_STYLE;
 }
 
 function getApiBase(): string {
@@ -157,53 +165,40 @@ function getApiBase(): string {
 // Component
 // ---------------------------------------------------------------------------
 
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="mb-8">
+      <h2 className="text-lg font-theme-data text-slate-300 mb-4">{title}</h2>
+      {children || (
+        <p className="text-sm font-theme-data text-slate-400">The server didn&apos;t send this.</p>
+      )}
+    </section>
+  );
+}
+
 export default function PublicStatusPage() {
   const [statusData, setStatusData] = useState<StatusData | null>(null);
-  const [components, setComponents] = useState<ComponentStatus[]>([]);
-  const [uptime, setUptime] = useState<UptimeData | null>(null);
+  const [components, setComponents] = useState<ComponentStatus[] | null>(null);
+  const [uptime, setUptime] = useState<UptimeData['periods'] | null>(null);
   const [incidents, setIncidents] = useState<IncidentsData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+  const [lastCheck, setLastCheck] = useState<Date | null>(null);
 
   const apiBase = getApiBase();
 
+  // A part without an answer becomes null, so an old answer never stands in for a new one.
   const fetchAll = useCallback(async () => {
-    try {
-      const [statusRes, componentsRes, uptimeRes, incidentsRes] = await Promise.allSettled([
-        fetch(`${apiBase}/api/v1/status`),
-        fetch(`${apiBase}/api/v1/status/components`),
-        fetch(`${apiBase}/api/v1/status/uptime`),
-        fetch(`${apiBase}/api/v1/status/incidents`),
-      ]);
+    const [status, parts, uptimeAnswer, incidentAnswer] = await Promise.all([
+      fetchStatusAnswer<StatusData>(`${apiBase}/api/v1/status`),
+      fetchStatusAnswer<{ components: ComponentStatus[] }>(`${apiBase}/api/v1/status/components`),
+      fetchStatusAnswer<UptimeData>(`${apiBase}/api/v1/status/uptime`),
+      fetchStatusAnswer<IncidentsData>(`${apiBase}/api/v1/status/incidents`),
+    ]);
 
-      if (statusRes.status === 'fulfilled' && statusRes.value.ok) {
-        const json = await statusRes.value.json();
-        setStatusData(json.data);
-      }
-
-      if (componentsRes.status === 'fulfilled' && componentsRes.value.ok) {
-        const json = await componentsRes.value.json();
-        setComponents(json.data?.components || []);
-      }
-
-      if (uptimeRes.status === 'fulfilled' && uptimeRes.value.ok) {
-        const json = await uptimeRes.value.json();
-        setUptime(json.data);
-      }
-
-      if (incidentsRes.status === 'fulfilled' && incidentsRes.value.ok) {
-        const json = await incidentsRes.value.json();
-        setIncidents(json.data);
-      }
-
-      setError(null);
-      setLastRefresh(new Date());
-    } catch {
-      setError('Failed to fetch status data');
-    } finally {
-      setLoading(false);
-    }
+    setStatusData(status?.status ? (status as StatusData) : null);
+    setComponents(parts?.components ?? null);
+    setUptime(uptimeAnswer?.periods ?? null);
+    setIncidents(incidentAnswer?.active ? { recent: [], ...incidentAnswer } as IncidentsData : null);
+    setLastCheck(new Date());
   }, [apiBase]);
 
   // Load on mount, auto-refresh every 30 seconds
@@ -213,10 +208,13 @@ export default function PublicStatusPage() {
     return () => clearInterval(interval);
   }, [fetchAll]);
 
-  const overallStatus = statusData?.status || 'operational';
-  const style = getStatusStyle(overallStatus);
+  const style = getStatusStyle(statusData?.status);
+  const summary = statusData?.components_summary ?? (statusData?.components && {
+    total: statusData.components.length,
+    operational: statusData.components.filter((c) => c.status === 'operational').length,
+  });
 
-  if (loading && !statusData) {
+  if (!lastCheck) {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center">
         <div className="text-green-400 font-theme-data animate-pulse text-lg">
@@ -240,37 +238,40 @@ export default function PublicStatusPage() {
         </header>
 
         {/* Overall Status Banner */}
-        <div className={`p-6 rounded-lg border mb-8 ${style.bg} ${style.border}`}>
+        <div
+          data-testid="overall-status"
+          className={`p-6 rounded-lg border mb-8 ${style.bg} ${style.border}`}
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className={`w-3 h-3 rounded-full animate-pulse ${style.dot}`} />
-              <span className={`text-xl font-theme-data font-bold ${style.text}`}>
-                {statusData?.message || 'All Systems Operational'}
+              <span className={`text-xl font-theme-data font-bold first-letter:uppercase ${style.text}`}>
+                {statusData
+                  ? statusData.message || statusData.status.replace(/_/g, ' ')
+                  : 'Status unknown'}
               </span>
             </div>
             <div className="text-right font-theme-data text-sm text-slate-400">
               {statusData && (
                 <div>Uptime: <span className="text-slate-200">{statusData.uptime_formatted}</span></div>
               )}
-              {statusData && (
+              {summary && (
                 <div className="text-xs mt-1">
-                  {statusData.components_summary.operational}/{statusData.components_summary.total} operational
+                  {summary.operational}/{summary.total} operational
                 </div>
               )}
             </div>
           </div>
+          {!statusData && (
+            <p className="mt-3 font-theme-data text-sm text-slate-300">
+              Aragora&apos;s server didn&apos;t say how it is doing. It may be offline.
+            </p>
+          )}
         </div>
 
-        {error && (
-          <div className="p-4 border border-red-500/30 rounded-lg bg-red-500/5 mb-6 text-center font-theme-data text-red-400 text-sm">
-            {error}
-          </div>
-        )}
-
         {/* Component Status Grid */}
-        <section className="mb-8">
-          <h2 className="text-lg font-theme-data text-slate-300 mb-4">Components</h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Section title="Components">
+          {components && <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {components.map((c) => {
               const cs = getStatusStyle(c.status);
               return (
@@ -295,16 +296,23 @@ export default function PublicStatusPage() {
                 </div>
               );
             })}
-          </div>
-        </section>
+          </div>}
+        </Section>
 
         {/* Uptime Chart */}
-        {uptime && (
-          <section className="mb-8">
-            <h2 className="text-lg font-theme-data text-slate-300 mb-4">Uptime</h2>
+        <Section title="Uptime">
+          {uptime && <>
             <div className="grid grid-cols-3 gap-4">
-              {Object.entries(uptime.periods).map(([period, data]) => {
+              {Object.entries(uptime).map(([period, data]) => {
                 const pct = data.uptime_percent;
+                if (!(data.total_requests > 0)) {
+                  return (
+                    <div key={period} className="p-4 border border-slate-700 rounded-lg bg-slate-900/50 text-center font-theme-data text-xs text-slate-500">
+                      <div className="mb-2 uppercase">{period}</div>
+                      No data yet
+                    </div>
+                  );
+                }
                 const color = pct >= 99.9 ? 'text-green-400' : pct >= 99.0 ? 'text-yellow-400' : 'text-red-400';
                 const barColor = pct >= 99.9 ? 'bg-green-400' : pct >= 99.0 ? 'bg-yellow-400' : 'bg-red-400';
 
@@ -315,9 +323,7 @@ export default function PublicStatusPage() {
                       {pct.toFixed(2)}%
                     </div>
                     <div className="font-theme-data text-xs text-slate-500 mt-1">
-                      {data.total_requests > 0
-                        ? `${data.total_requests.toLocaleString()} requests`
-                        : 'No data yet'}
+                      {data.total_requests.toLocaleString()} requests
                     </div>
                     {/* Uptime bar */}
                     <div className="mt-3 h-1.5 bg-slate-800 rounded-full overflow-hidden">
@@ -349,8 +355,8 @@ export default function PublicStatusPage() {
                 </div>
               </div>
             </div>
-          </section>
-        )}
+          </>}
+        </Section>
 
         {/* SLA Metrics */}
         {statusData?.sla && statusData.sla.latency.count > 0 && (
@@ -390,10 +396,8 @@ export default function PublicStatusPage() {
         )}
 
         {/* Incidents Timeline */}
-        {incidents && (
-          <section className="mb-8">
-            <h2 className="text-lg font-theme-data text-slate-300 mb-4">Incidents</h2>
-
+        <Section title="Incidents">
+          {incidents && <>
             {/* Active Incidents */}
             {incidents.active.length > 0 ? (
               <div className="space-y-3 mb-6">
@@ -436,7 +440,6 @@ export default function PublicStatusPage() {
             ) : (
               <div className="p-6 border border-green-500/20 rounded-lg bg-green-500/5 text-center mb-6">
                 <div className="text-green-400 font-theme-data text-sm">No active incidents</div>
-                <div className="text-slate-500 font-theme-data text-xs mt-1">All systems operating normally.</div>
               </div>
             )}
 
@@ -462,13 +465,13 @@ export default function PublicStatusPage() {
                 </div>
               </div>
             )}
-          </section>
-        )}
+          </>}
+        </Section>
 
         {/* Footer */}
         <footer className="text-center font-theme-data text-xs text-slate-600 py-8 border-t border-slate-800 mt-8">
           <p>
-            Last updated: {lastRefresh.toLocaleTimeString()} | Auto-refreshes every 30s
+            Last checked: {lastCheck.toLocaleTimeString()} | Auto-refreshes every 30s
           </p>
           <p className="mt-2">
             <a href="/api/v1/status" className="text-blue-400 hover:text-blue-300">JSON API</a>

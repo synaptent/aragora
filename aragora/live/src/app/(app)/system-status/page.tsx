@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { useBackend } from '@/components/BackendSelector';
-import { logger } from '@/utils/logger';
+import { fetchStatusAnswer } from '@/lib/statusAnswer';
 
 interface ComponentStatus {
   id: string;
@@ -27,6 +27,7 @@ interface StatusSummary {
 interface UptimePeriod {
   uptime_percent: number;
   incidents: number;
+  total_requests?: number;
 }
 
 interface UptimeHistory {
@@ -62,6 +63,7 @@ interface IncidentsData {
 type TabType = 'overview' | 'components' | 'uptime' | 'incidents';
 
 const STATUS_COLORS: Record<string, string> = {
+  unknown: 'text-text-muted',
   operational: 'text-[var(--accent)]',
   degraded: 'text-yellow-400',
   partial_outage: 'text-orange-400',
@@ -70,6 +72,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const STATUS_BG: Record<string, string> = {
+  unknown: 'border-[var(--border)] bg-surface/30',
   operational: 'border-[var(--accent)]/30 bg-[var(--accent)]/5',
   degraded: 'border-yellow-500/30 bg-yellow-500/5',
   partial_outage: 'border-orange-500/30 bg-orange-500/5',
@@ -78,6 +81,7 @@ const STATUS_BG: Record<string, string> = {
 };
 
 const STATUS_DOT: Record<string, string> = {
+  unknown: 'bg-gray-400',
   operational: 'bg-[var(--accent)]',
   degraded: 'bg-yellow-400',
   partial_outage: 'bg-orange-400',
@@ -98,52 +102,29 @@ export default function StatusPage() {
   const [incidents, setIncidents] = useState<IncidentsData | null>(null);
   const [incidentsLoading, setIncidentsLoading] = useState(false);
 
-  const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+  const [lastCheck, setLastCheck] = useState<Date | null>(null);
 
+  // A failed request clears the earlier answer, so it can't be taken for the current state.
   const fetchSummary = useCallback(async () => {
     setSummaryLoading(true);
-    try {
-      const res = await fetch(`${backendConfig.api}/api/status`);
-      if (res.ok) {
-        const data = await res.json();
-        setSummary(data);
-        setLastRefresh(new Date());
-      }
-    } catch (err) {
-      logger.error('Failed to fetch status summary:', err);
-    } finally {
-      setSummaryLoading(false);
-    }
+    const answer = await fetchStatusAnswer<StatusSummary>(`${backendConfig.api}/api/status`);
+    setSummary(answer?.status && answer.components ? (answer as StatusSummary) : null);
+    setLastCheck(new Date());
+    setSummaryLoading(false);
   }, [backendConfig.api]);
 
   const fetchUptime = useCallback(async () => {
     setUptimeLoading(true);
-    try {
-      const res = await fetch(`${backendConfig.api}/api/status/history`);
-      if (res.ok) {
-        const data = await res.json();
-        setUptime(data);
-      }
-    } catch (err) {
-      logger.error('Failed to fetch uptime history:', err);
-    } finally {
-      setUptimeLoading(false);
-    }
+    const answer = await fetchStatusAnswer<UptimeHistory>(`${backendConfig.api}/api/status/history`);
+    setUptime(answer?.periods ? (answer as UptimeHistory) : null);
+    setUptimeLoading(false);
   }, [backendConfig.api]);
 
   const fetchIncidents = useCallback(async () => {
     setIncidentsLoading(true);
-    try {
-      const res = await fetch(`${backendConfig.api}/api/status/incidents`);
-      if (res.ok) {
-        const data = await res.json();
-        setIncidents(data);
-      }
-    } catch (err) {
-      logger.error('Failed to fetch incidents:', err);
-    } finally {
-      setIncidentsLoading(false);
-    }
+    const answer = await fetchStatusAnswer<IncidentsData>(`${backendConfig.api}/api/status/incidents`);
+    setIncidents(answer?.active ? { recent: [], scheduled_maintenance: [], ...answer } as IncidentsData : null);
+    setIncidentsLoading(false);
   }, [backendConfig.api]);
 
   // Load summary on mount and auto-refresh every 30s
@@ -159,7 +140,7 @@ export default function StatusPage() {
     if (activeTab === 'incidents') fetchIncidents();
   }, [activeTab, fetchUptime, fetchIncidents]);
 
-  const overallStatus = summary?.status || 'operational';
+  const overallStatus = summary?.status || 'unknown';
   const operationalCount = summary?.components.filter(c => c.status === 'operational').length || 0;
   const totalCount = summary?.components.length || 0;
 
@@ -181,12 +162,15 @@ export default function StatusPage() {
           </div>
 
           {/* Overall Status Banner */}
-          <div className={`p-6 border rounded mb-6 ${STATUS_BG[overallStatus] || STATUS_BG.operational}`}>
+          <div
+            data-testid="overall-status"
+            className={`p-6 border rounded mb-6 ${STATUS_BG[overallStatus] || STATUS_BG.unknown}`}
+          >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className={`w-3 h-3 rounded-full animate-pulse ${STATUS_DOT[overallStatus] || STATUS_DOT.operational}`} />
-                <span className={`text-xl font-theme-data font-bold ${STATUS_COLORS[overallStatus] || STATUS_COLORS.operational}`}>
-                  {summary?.message || 'Checking...'}
+                <div className={`w-3 h-3 rounded-full animate-pulse ${STATUS_DOT[overallStatus] || STATUS_DOT.unknown}`} />
+                <span className={`text-xl font-theme-data font-bold first-letter:uppercase ${STATUS_COLORS[overallStatus] || STATUS_COLORS.unknown}`}>
+                  {lastCheck ? summary?.message || `Status ${overallStatus.replace(/_/g, ' ')}` : 'Checking...'}
                 </span>
               </div>
               <div className="text-right">
@@ -195,11 +179,18 @@ export default function StatusPage() {
                     Uptime: <span className="text-text">{summary.uptime_formatted}</span>
                   </div>
                 )}
-                <div className="font-theme-data text-xs text-text-muted/60 mt-1">
-                  {operationalCount}/{totalCount} components operational
-                </div>
+                {summary && (
+                  <div className="font-theme-data text-xs text-text-muted/60 mt-1">
+                    {operationalCount}/{totalCount} components operational
+                  </div>
+                )}
               </div>
             </div>
+            {lastCheck && !summary && (
+              <p className="mt-3 font-theme-data text-sm text-text">
+                Aragora&apos;s server didn&apos;t say how it is doing. It may be offline.
+              </p>
+            )}
           </div>
 
           {/* Quick Component Status Grid */}
@@ -208,14 +199,14 @@ export default function StatusPage() {
               {summary.components.map((c) => (
                 <div
                   key={c.id}
-                  className={`p-3 border rounded ${STATUS_BG[c.status] || STATUS_BG.operational}`}
+                  className={`p-3 border rounded ${STATUS_BG[c.status] || STATUS_BG.unknown}`}
                 >
                   <div className="flex items-center gap-2 mb-1">
-                    <div className={`w-2 h-2 rounded-full ${STATUS_DOT[c.status] || STATUS_DOT.operational}`} />
+                    <div className={`w-2 h-2 rounded-full ${STATUS_DOT[c.status] || STATUS_DOT.unknown}`} />
                     <span className="font-theme-data text-sm text-text truncate">{c.name}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className={`text-xs font-theme-data capitalize ${STATUS_COLORS[c.status] || STATUS_COLORS.operational}`}>
+                    <span className={`text-xs font-theme-data capitalize ${STATUS_COLORS[c.status] || STATUS_COLORS.unknown}`}>
                       {c.status.replace(/_/g, ' ')}
                     </span>
                     {c.response_time_ms !== null && (
@@ -267,7 +258,7 @@ export default function StatusPage() {
                   {summary.components.map((c) => (
                     <div key={c.id} className="flex items-center justify-between p-4">
                       <div className="flex items-center gap-3">
-                        <div className={`w-2.5 h-2.5 rounded-full ${STATUS_DOT[c.status] || STATUS_DOT.operational}`} />
+                        <div className={`w-2.5 h-2.5 rounded-full ${STATUS_DOT[c.status] || STATUS_DOT.unknown}`} />
                         <div>
                           <span className="font-theme-data text-sm text-text">{c.name}</span>
                           {c.message && (
@@ -279,7 +270,7 @@ export default function StatusPage() {
                         {c.response_time_ms !== null && (
                           <span className="font-theme-data text-xs text-text-muted">{c.response_time_ms.toFixed(1)}ms</span>
                         )}
-                        <span className={`font-theme-data text-xs capitalize ${STATUS_COLORS[c.status] || STATUS_COLORS.operational}`}>
+                        <span className={`font-theme-data text-xs capitalize ${STATUS_COLORS[c.status] || STATUS_COLORS.unknown}`}>
                           {c.status.replace(/_/g, ' ')}
                         </span>
                       </div>
@@ -296,7 +287,7 @@ export default function StatusPage() {
                 </div>
                 <div className="p-4 border border-[var(--accent)]/20 rounded bg-surface/30">
                   <div className="font-theme-data text-xs text-text-muted mb-1">Last Check</div>
-                  <div className="font-theme-data text-lg text-text">{lastRefresh.toLocaleTimeString()}</div>
+                  <div className="font-theme-data text-lg text-text">{lastCheck?.toLocaleTimeString()}</div>
                 </div>
                 <div className="p-4 border border-[var(--accent)]/20 rounded bg-surface/30">
                   <div className="font-theme-data text-xs text-text-muted mb-1">Components</div>
@@ -313,11 +304,11 @@ export default function StatusPage() {
           {activeTab === 'components' && summary && (
             <div className="space-y-4">
               {summary.components.map((c) => (
-                <div key={c.id} className={`p-5 border rounded ${STATUS_BG[c.status] || STATUS_BG.operational}`}>
+                <div key={c.id} className={`p-5 border rounded ${STATUS_BG[c.status] || STATUS_BG.unknown}`}>
                   <div className="flex items-start justify-between">
                     <div>
                       <div className="flex items-center gap-2 mb-2">
-                        <div className={`w-2.5 h-2.5 rounded-full ${STATUS_DOT[c.status] || STATUS_DOT.operational}`} />
+                        <div className={`w-2.5 h-2.5 rounded-full ${STATUS_DOT[c.status] || STATUS_DOT.unknown}`} />
                         <h3 className="font-theme-data text-text font-bold">{c.name}</h3>
                       </div>
                       <p className="font-theme-data text-xs text-text-muted">{c.description || `Component: ${c.id}`}</p>
@@ -326,7 +317,7 @@ export default function StatusPage() {
                       )}
                     </div>
                     <div className="text-right">
-                      <span className={`font-theme-data text-sm capitalize font-bold ${STATUS_COLORS[c.status] || STATUS_COLORS.operational}`}>
+                      <span className={`font-theme-data text-sm capitalize font-bold ${STATUS_COLORS[c.status] || STATUS_COLORS.unknown}`}>
                         {c.status.replace(/_/g, ' ')}
                       </span>
                       {c.response_time_ms !== null && (
@@ -350,27 +341,31 @@ export default function StatusPage() {
                     {Object.entries(uptime.periods).map(([period, data]) => (
                       <div key={period} className="p-4 border border-[var(--accent)]/20 rounded bg-surface/30 text-center">
                         <div className="font-theme-data text-xs text-text-muted mb-2 uppercase">{period}</div>
-                        <div className={`font-theme-data text-2xl font-bold ${
-                          data.uptime_percent >= 99.9 ? 'text-[var(--accent)]' :
-                          data.uptime_percent >= 99.0 ? 'text-yellow-400' :
-                          'text-red-400'
-                        }`}>
-                          {data.uptime_percent.toFixed(2)}%
-                        </div>
-                        <div className="font-theme-data text-xs text-text-muted mt-1">
-                          {data.incidents} incident{data.incidents !== 1 ? 's' : ''}
-                        </div>
-                        {/* Visual uptime bar */}
-                        <div className="mt-3 h-2 bg-bg rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              data.uptime_percent >= 99.9 ? 'bg-[var(--accent)]' :
-                              data.uptime_percent >= 99.0 ? 'bg-yellow-400' :
-                              'bg-red-400'
-                            }`}
-                            style={{ width: `${Math.max(0, data.uptime_percent)}%` }}
-                          />
-                        </div>
+                        {!data.total_requests ? (
+                          <div className="font-theme-data text-sm text-text-muted">Not measured</div>
+                        ) : <>
+                          <div className={`font-theme-data text-2xl font-bold ${
+                            data.uptime_percent >= 99.9 ? 'text-[var(--accent)]' :
+                            data.uptime_percent >= 99.0 ? 'text-yellow-400' :
+                            'text-red-400'
+                          }`}>
+                            {data.uptime_percent.toFixed(2)}%
+                          </div>
+                          <div className="font-theme-data text-xs text-text-muted mt-1">
+                            {data.incidents} incident{data.incidents !== 1 ? 's' : ''}
+                          </div>
+                          {/* Visual uptime bar */}
+                          <div className="mt-3 h-2 bg-bg rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                data.uptime_percent >= 99.9 ? 'bg-[var(--accent)]' :
+                                data.uptime_percent >= 99.0 ? 'bg-yellow-400' :
+                                'bg-red-400'
+                              }`}
+                              style={{ width: `${Math.max(0, data.uptime_percent)}%` }}
+                            />
+                          </div>
+                        </>}
                       </div>
                     ))}
                   </div>
@@ -415,7 +410,6 @@ export default function StatusPage() {
                     {incidents.active.length === 0 ? (
                       <div className="p-6 border border-[var(--accent)]/20 rounded text-center">
                         <div className="text-[var(--accent)] font-theme-data text-sm">No active incidents</div>
-                        <div className="text-text-muted font-theme-data text-xs mt-1">All systems operating normally.</div>
                       </div>
                     ) : (
                       <div className="space-y-3">
