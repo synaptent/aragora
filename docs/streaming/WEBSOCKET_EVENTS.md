@@ -60,7 +60,7 @@ open, but any earlier subscription on it ends:
 | 401 | No valid sign-in |
 | 403 | The sign-in has no organization |
 | 404 | No such debate, or it belongs to another organization |
-| 503 | The check could not be made; try again shortly |
+| 503 | The check could not be made. The connection closes with code 1013; connect again shortly |
 
 The server repeats the check every five minutes. If you may no longer watch the
 debate, it closes the connection with code 1008. It uses 1013 when the check

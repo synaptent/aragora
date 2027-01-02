@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
@@ -20,6 +21,7 @@ from aragora.server.stream import watch_access
 from aragora.server.stream.debate_stream_server import DebateStreamServer
 from aragora.server.stream.servers import AiohttpUnifiedServer
 from aragora.server.stream.state_manager import get_active_debates
+from aragora.server.stream.watch_access import DebateWatch
 from tests.server.stream.test_stream_sign_in import (  # noqa: F401
     API_KEY,
     _no_leftover_stores,
@@ -262,11 +264,31 @@ async def test_refused_request_ends_the_earlier_one(feed, accounts):  # noqa: F8
         assert not await visitor.hears(feed, "ownerless")
 
 
+async def test_switching_debates_while_the_first_is_checked_again(
+    feed, checks_every_moment, monkeypatch
+):
+    feed.run_debate("ownerless", None)
+    feed.run_debate("second", None)
+    async with viewer(feed) as visitor:
+        await visitor.ask("ownerless")
+
+        def slow_check(_, debate_id, known_org):
+            time.sleep(0.4)
+            return watch_access._NOT_FOUND if debate_id == "ownerless" else ""
+
+        monkeypatch.setattr(DebateWatch, "_check", slow_check)
+        await asyncio.sleep(0.2)
+        assert (await visitor.ask("second"))["type"] != "error"
+        assert await visitor.hears(feed, "second")
+
+
 async def test_accounts_that_cannot_be_read(feed, accounts):  # noqa: F811
     start_private_debate(feed, accounts)
     accounts.sql("ALTER TABLE users RENAME TO users_gone")
     async with viewer(feed, accounts.sign_ins["jwt"]) as member:
-        assert (await member.ask("private"))["data"]["code"] == 503
+        answer = (await member.ask("private"))["data"]
+        assert (answer["code"], answer["fatal"]) == (503, False)
+        assert await member.closed() == 1013
 
 
 async def test_nomic_loop_is_open_and_its_folder_is_not_shown(feed):

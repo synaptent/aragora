@@ -42,6 +42,7 @@ from aragora.tenancy.record_scope import ScopeDenial
 
 from .state_manager import active_debate_org
 from .watch_access import (
+    TRY_AGAIN_LATER,
     WEBSOCKET_PROTOCOL,
     DebateWatch,
     close_code,
@@ -719,12 +720,15 @@ class WebSocketHandlerMixin:
                             # This ensures clients only receive events for debates they subscribed to
                             debate_id = data.get("debate_id") or data.get("loop_id")
                             if debate_id:
+                                watch.stop()
                                 denial = await watch.refusal(debate_id)
                                 if denial is not None:
-                                    watch.stop()
                                     with self._client_subscriptions_lock:
                                         self._client_subscriptions.pop(ws_id, None)
                                     await ws.send_json(refusal_message(denial))
+                                    # Clients ask once per connection, so they have to connect again
+                                    if close_code(denial) == TRY_AGAIN_LATER:
+                                        await self._end_watch(ws, denial)
                                 else:
                                     with self._client_subscriptions_lock:
                                         self._client_subscriptions[ws_id] = debate_id

@@ -36,6 +36,7 @@ _NOT_FOUND = ScopeDenial(404, NOT_FOUND_CODE, not_found_body("Debate")["error"])
 _UNAVAILABLE = ScopeDenial(
     503, "debate_check_unavailable", "This debate can't be checked right now; try again shortly"
 )
+TRY_AGAIN_LATER = 1013  # RFC 6455
 
 
 def token_from_headers(headers: Mapping[str, str]) -> str | None:
@@ -58,21 +59,21 @@ def running_debate_org(debate_id: str) -> str | None:
 
 
 def refusal_message(denial: ScopeDenial) -> dict[str, Any]:
-    """The answer to a refused ``subscribe``; the connection itself stays open."""
+    """The answer to a refused ``subscribe``, final unless the check couldn't be made."""
     return {
         "type": "error",
         "data": {
             "message": denial.message,
             "code": denial.status,
             "error_code": denial.code,
-            "fatal": True,
+            "fatal": close_code(denial) != TRY_AGAIN_LATER,
         },
     }
 
 
 def close_code(denial: ScopeDenial) -> int:
-    """RFC 6455 "try again later" when the check couldn't be made, else "policy violation"."""
-    return 1013 if denial.status == 503 else 1008
+    """ "Try again later" when the check couldn't be made, else "policy violation"."""
+    return TRY_AGAIN_LATER if denial.status == 503 else 1008
 
 
 class DebateWatch:
@@ -156,6 +157,7 @@ def _member_denial(org_id: str, headers: dict[str, str]) -> ScopeDenial | None:
 
 
 __all__ = [
+    "TRY_AGAIN_LATER",
     "WEBSOCKET_PROTOCOL",
     "DebateWatch",
     "close_code",
