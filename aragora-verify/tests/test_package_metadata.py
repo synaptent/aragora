@@ -65,8 +65,9 @@ def test_changelog_records_the_v02_release_and_folds_in_the_floor_bump() -> None
     section = text.split("## [0.2.0]")[1].split("## [0.1.1]")[0]
 
     # The security-floor bullets shipped in an unreleased 0.1.x section; that line
-    # was never published, so 0.2.0 is the top heading and carries them instead.
-    assert headings[0] == "0.2.0"
+    # was never published, so 0.2.0 is the top released heading and carries them.
+    released = [heading for heading in headings if heading != "Unreleased"]
+    assert released[0] == "0.2.0"
     assert "0.1.1" in headings
     assert "cryptography" in section
     assert ">=48.0.1" in section

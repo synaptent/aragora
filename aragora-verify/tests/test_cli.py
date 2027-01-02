@@ -28,9 +28,44 @@ def _write_pem(tmp_path: Path, public_key) -> str:
 
 
 def test_cli_valid_receipt_exits_zero(tmp_path: Path, capsys) -> None:
-    rc = main([_write(tmp_path, "r.json", valid_odr())])
+    private_key, public_key = make_keypair()
+    signed = sign_odr(valid_odr(), private_key)
+    rc = main([_write(tmp_path, "r.json", signed), "--pubkey", _write_pem(tmp_path, public_key)])
     assert rc == 0
-    assert "VERIFIED" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert out.startswith("Open Decision Receipt — VERIFIED\n")
+    assert "NOT SIGNED" not in out
+
+
+def test_cli_unsigned_receipt_is_not_called_verified(tmp_path: Path, capsys) -> None:
+    """Anyone can edit an unsigned receipt and it still passes every check, so
+    the headline must not say VERIFIED. The exit code stays 0 for scripts."""
+    doc = valid_odr()
+    assert not doc.get("signatures")
+    doc["claim"]["verdict"] = "FAIL"  # an edit nothing can detect
+    rc = main([_write(tmp_path, "r.json", doc)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "VERIFIED" not in out
+    assert out.startswith("Open Decision Receipt — WELL-FORMED, NOT SIGNED\n")
+    assert out.rstrip().endswith("=> WELL-FORMED, NOT SIGNED")
+    assert "carries no signature" in out
+
+
+def test_cli_stripped_signature_with_key_names_the_missing_signature(
+    tmp_path: Path, capsys
+) -> None:
+    """With --pubkey the receipt is UNVERIFIED (exit 3); the note must say that
+    the signature is missing, not that no key was given."""
+    private_key, public_key = make_keypair()
+    signed = sign_odr(valid_odr(), private_key)
+    signed["signatures"] = []
+    rc = main([_write(tmp_path, "r.json", signed), "--pubkey", _write_pem(tmp_path, public_key)])
+    out = capsys.readouterr().out
+    assert rc == 3
+    assert out.startswith("Open Decision Receipt — UNVERIFIED\n")
+    assert "carries no signature" in out
+    assert "signatures are present" not in out
 
 
 def test_cli_signed_receipt_with_key_exits_zero(tmp_path: Path) -> None:

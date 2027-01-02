@@ -4,6 +4,20 @@ All notable changes to `aragora-verify` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project uses semantic
 versioning.
 
+## [Unreleased]
+
+### Changed
+- An unsigned receipt that passes every other check now reads
+  `WELL-FORMED, NOT SIGNED` instead of `VERIFIED`, with a note that nothing shows
+  who issued it or whether it was changed. The exit code stays `0` and the `--json`
+  output is unchanged, so scripts keep working; read the `signature` check (`warn`)
+  to tell the two apart in a script.
+
+### Fixed
+- With `--pubkey` on a receipt without signatures, the note now says that the
+  signature is missing. It used to say that signatures were present and that no
+  `--pubkey` was given.
+
 ## [0.2.0] — 2026-09-18 (source; the PyPI upload is an operator-dispatched workflow run)
 
 This is the first published `aragora-verify` line that accepts ODR **v0.2** documents:

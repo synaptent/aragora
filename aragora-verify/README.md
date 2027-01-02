@@ -60,10 +60,13 @@ expired signature satisfies it unless `--strict-expiry` is given as well**. On a
 v0.1 document `issuer` is not covered by the signature, so `--require-issuer` can
 never pass there.
 
-Exit code `0` means verified (no failed checks, and any present signatures were
-checked); `1` means a check failed; `2` is a usage/input error; `3` means the
+Exit code `0` means that no check failed and any present signatures were checked.
+An **unsigned** receipt also exits `0`, but its headline reads
+`WELL-FORMED, NOT SIGNED` rather than `VERIFIED`: anyone can edit such a file and
+it still passes. `1` means a check failed; `2` is a usage/input error; `3` means the
 receipt is structurally OK but carries signatures that were **not** checked
-(no `--pubkey` supplied) — authenticity is unestablished, so it is deliberately
+(no `--pubkey` supplied), or that `--pubkey` was given for a receipt without
+signatures — authenticity is unestablished, so it is deliberately
 not reported as `0`/VERIFIED.
 
 The public key for receipts emitted by an Aragora deployment is published at

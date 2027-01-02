@@ -92,6 +92,9 @@ class VerifyResult:
     warnings: list[str] = field(default_factory=list)
     dissent_trail: list[str] = field(default_factory=list)
     key_id: str | None = None
+    #: True when the receipt carries no signatures at all. Not part of
+    #: ``to_dict``: the JSON output already states it in the ``signature`` check.
+    unsigned: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -717,6 +720,7 @@ def verify(
         warnings=warnings,
         dissent_trail=_dissent_trail(doc),
         key_id=verified[0]["key_id"] if verified else None,
+        unsigned=not doc.get("signatures"),
     )
 
 
