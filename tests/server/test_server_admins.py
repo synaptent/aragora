@@ -6,11 +6,13 @@ pre-dispatch check and through the FastAPI application.
 
 from __future__ import annotations
 
+import sqlite3
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from asyncpg.exceptions import InterfaceError
 from fastapi.testclient import TestClient
 
 from aragora.billing.jwt_auth import create_access_token, extract_user_from_request
@@ -172,9 +174,10 @@ def test_the_named_account_must_be_current(world, change, expected):
     assert world.client.get("/api/v2/admin/users", headers=headers).status_code == expected
 
 
-def test_accounts_that_cannot_be_read_mean_refused(world, monkeypatch):
+@pytest.mark.parametrize("error", [OSError, sqlite3.OperationalError, InterfaceError])
+def test_accounts_that_cannot_be_read_mean_refused(world, monkeypatch, error):
     headers = world.headers("named")
-    monkeypatch.setattr(world.store, "get_user_by_id", MagicMock(side_effect=OSError("down")))
+    monkeypatch.setattr(world.store, "get_user_by_id", MagicMock(side_effect=error("down")))
     assert world.older("GET", "/api/v1/admin/users", headers)[0] in (401, 503)
     assert world.client.get("/api/v2/admin/users", headers=headers).status_code in (401, 503)
 
@@ -200,10 +203,11 @@ def test_signing_in_as_someone_is_recorded_first_and_never_as_an_administrator(w
     monkeypatch.setenv(SERVER_ADMIN_SETTING, f"{world.ids['named']},{world.ids['admin']}")
     assert world.client.post(url + world.ids["admin"], headers=headers).status_code == 403
 
-    monkeypatch.setattr(world.store, "log_audit_event", MagicMock(side_effect=OSError("full")))
-    refused = world.client.post(url + world.ids["owner"], headers=headers)
-    assert refused.status_code == 503
-    assert "token" not in refused.json()
+    for error, status in ((sqlite3.OperationalError, 503), (InterfaceError, 503), (Exception, 500)):
+        monkeypatch.setattr(world.store, "log_audit_event", MagicMock(side_effect=error("full")))
+        refused = world.client.post(url + world.ids["owner"], headers=headers)
+        assert refused.status_code == status
+        assert "token" not in refused.json()
 
 
 @pytest.mark.parametrize(

@@ -15,11 +15,17 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sqlite3
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
+from aragora.storage.connection_factory import _STORE_INIT_ERROR_TYPES
+
 logger = logging.getLogger(__name__)
+
+# Any other error still ends the request, as a 500.
+ACCOUNT_STORE_ERRORS = _STORE_INIT_ERROR_TYPES + (sqlite3.Error, AttributeError, LookupError)
 
 SERVER_ADMIN_SETTING = "ARAGORA_SERVER_ADMIN_USER_IDS"
 HOW_TO_ADD_SERVER_ADMIN = (
@@ -169,7 +175,7 @@ def check_server_admin(request: Any, user_store: Any) -> ServerAdminCheck:
                 error=f"Only a server administrator can use this page. {HOW_TO_ADD_SERVER_ADMIN}",
             )
         mfa_error = _mfa_error(user)
-    except Exception as e:  # noqa: BLE001 - any failure to read the account must refuse
+    except ACCOUNT_STORE_ERRORS as e:
         logger.warning("Server administrator check failed: %s", type(e).__name__)
         return unavailable
     if mfa_error:

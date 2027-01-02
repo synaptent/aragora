@@ -10,14 +10,9 @@ import os
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="python -m aragora.cli.server_admin",
-        description="Look up an account and print the setting that makes it a server administrator.",
-    )
+    parser = argparse.ArgumentParser(prog="python -m aragora.cli.server_admin", description=__doc__)
     parser.add_argument("email", help="Email address the account signs in with")
-    parser.add_argument(
-        "--data-dir", help="The server's data folder, if it isn't the default (SQLite only)"
-    )
+    parser.add_argument("--data-dir", help="Data folder, if it isn't the default (SQLite only)")
     args = parser.parse_args(argv)
     if args.data_dir:
         os.environ["ARAGORA_DATA_DIR"] = args.data_dir

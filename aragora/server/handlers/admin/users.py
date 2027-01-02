@@ -25,7 +25,7 @@ from aragora.audit.unified import audit_admin
 from aragora.events.handler_events import emit_handler_event, UPDATED
 from aragora.rbac.decorators import require_permission
 from aragora.server.middleware.mfa import _get_session_manager_from_handler
-from aragora.server.server_admins import is_server_admin
+from aragora.server.server_admins import ACCOUNT_STORE_ERRORS, is_server_admin
 
 from ..base import (
     SAFE_ID_PATTERN,
@@ -318,7 +318,7 @@ class UserManagementMixin:
                 org_id=target_user.org_id,
                 ip_address=getattr(handler, "client_address", ("unknown",))[0],
             )
-        except Exception as e:  # noqa: BLE001 - any failure to save the record must refuse
+        except ACCOUNT_STORE_ERRORS as e:
             logger.error("Could not record an administrator sign-in: %s", type(e).__name__)
             return error_response("This sign-in could not be recorded, so it was refused", 503)
 

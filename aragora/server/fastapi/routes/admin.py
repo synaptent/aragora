@@ -51,7 +51,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from aragora.rbac.models import AuthorizationContext
-from aragora.server.server_admins import is_server_admin
+from aragora.server.server_admins import ACCOUNT_STORE_ERRORS, is_server_admin
 
 from ..dependencies.auth import require_permission, require_server_admin
 from ..middleware.error_handling import NotFoundError
@@ -1087,7 +1087,7 @@ async def impersonate_user(
                 org_id=getattr(target_user, "org_id", None),
                 ip_address=request.client.host if request.client else None,
             )
-        except Exception as e:  # noqa: BLE001 - any failure to save the record must refuse
+        except ACCOUNT_STORE_ERRORS as e:
             logger.error("Could not record an administrator sign-in: %s", type(e).__name__)
             raise HTTPException(
                 status_code=503, detail="This sign-in could not be recorded, so it was refused"
