@@ -177,7 +177,7 @@ class MockUserStore:
     def reset_failed_login_attempts(self, email: str) -> bool:
         return True
 
-    def record_audit_event(self, **kwargs) -> None:
+    def log_audit_event(self, **kwargs) -> None:
         self._audit_events.append(kwargs)
 
 

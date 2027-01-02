@@ -262,6 +262,10 @@ async def lifespan(app: FastAPI):
     except ImportError:
         logger.debug("Deprecation enforcer not available, skipping v1 deprecation registration")
 
+    from aragora.server.server_admins import log_server_admins
+
+    log_server_admins()
+
     logger.info("FastAPI server ready")
 
     yield

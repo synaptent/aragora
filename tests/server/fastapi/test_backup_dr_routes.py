@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from aragora.server.fastapi import create_app
 from aragora.server.fastapi.dependencies.auth import require_authenticated
 
+pytestmark = pytest.mark.usefixtures("approved_server_admin")
+
 
 class _BackupRecord:
     def __init__(self, backup_id: str = "backup-001") -> None:

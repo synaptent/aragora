@@ -341,6 +341,7 @@ Primary AI provider API keys. At least one is required.
 | Variable | Required | Description | Default |
 |----------|----------|-------------|---------|
 | `ARAGORA_API_TOKEN` | Optional | API authentication token | Disabled |
+| `ARAGORA_SERVER_ADMIN_USER_IDS` | Optional | Comma-separated user ids of the accounts that may use the pages covering the whole server (admin, backups, feature flags, metrics and similar). Email addresses are ignored. Look up an id on the server with `python -m aragora.cli.server_admin <email>` | Nobody |
 | `ARAGORA_TOKEN_TTL` | Optional | Token lifetime (seconds) | `3600` |
 | `ARAGORA_API_KEY` | Optional | Alternative API key | - |
 | `ARAGORA_AUTH_REQUIRED` | Optional | Require authentication | - |

@@ -182,7 +182,6 @@ def _make_user_store(
     )
     store.get_user_by_id.return_value = user_list[0] if user_list else None
     store.update_user.return_value = True
-    store.record_audit_event.return_value = None
     store.reset_failed_login_attempts.return_value = True
     store.log_audit_event.return_value = None
     return store
@@ -662,11 +661,11 @@ class TestImpersonateUser:
         # Without "Bearer " prefix, mfa_fresh stays False
         assert _status(result) == 403
 
-    def test_audit_event_failure_does_not_break_response(self, http):
-        """Audit event recording failure should not prevent success."""
+    def test_a_sign_in_that_cannot_be_recorded_is_refused(self, http):
+        """No token is created unless the record of the sign-in was saved."""
         target = MockUser("target-001", "target@test.com")
         store = _make_user_store(users=[target])
-        store.record_audit_event.side_effect = RuntimeError("Audit DB down")
+        store.log_audit_event.side_effect = RuntimeError("Audit DB down")
         session_mgr = MockSessionManager(mfa_fresh=True)
         mock_http = http()
         mock_http.headers = {
@@ -683,12 +682,12 @@ class TestImpersonateUser:
             patch(
                 "aragora.server.handlers.admin.handler.create_access_token",
                 return_value="token",
-            ),
+            ) as create_token,
         ):
             result = h._impersonate_user(mock_http, "target-001")
 
-        # Should still succeed despite audit failure
-        assert _status(result) == 200
+        assert _status(result) == 503
+        create_token.assert_not_called()
 
     def test_no_session_manager_means_no_mfa(self, http):
         """If no session manager is available, MFA freshness check fails."""

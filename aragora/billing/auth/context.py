@@ -34,6 +34,7 @@ class UserAuthContext:
     token_type: str = "none"  # noqa: S105 -- field default (none, access, api_key)
     client_ip: str | None = None
     error_reason: str | None = None  # Set when auth fails with a specific reason
+    is_server_admin: bool = False  # Approved for this request by the server-wide page check
 
     @property
     def is_authenticated(self) -> bool:
@@ -72,6 +73,15 @@ def extract_user_from_request(handler: Any, user_store=None) -> UserAuthContext:
     Returns:
         UserAuthContext with authentication info
     """
+    context = _extract_user(handler, user_store)
+    approved = getattr(handler, "server_admin_id", None)
+    if isinstance(approved, str) and context.authenticated and context.user_id == approved:
+        context.role = "owner"
+        context.is_server_admin = True
+    return context
+
+
+def _extract_user(handler: Any, user_store: Any) -> UserAuthContext:
     from .tokens import validate_access_token
 
     context = UserAuthContext(

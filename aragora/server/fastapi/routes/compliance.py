@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 
 from aragora.rbac.models import AuthorizationContext
 
-from ..dependencies.auth import require_permission
+from ..dependencies.auth import require_permission, require_server_admin
 from ..middleware.error_handling import NotFoundError
 
 logger = logging.getLogger(__name__)
@@ -685,7 +685,11 @@ async def generate_compliance_artifact(
         raise HTTPException(status_code=500, detail="Failed to generate compliance artifact")
 
 
-@router.get("/compliance/audit-log", response_model=AuditLogResponse)
+@router.get(
+    "/compliance/audit-log",
+    response_model=AuditLogResponse,
+    dependencies=[Depends(require_server_admin)],
+)
 async def query_audit_log(
     request: Request,
     limit: int = Query(50, ge=1, le=500, description="Max entries to return"),
@@ -1043,7 +1047,7 @@ async def check_compliance(
             checked_at_val = getattr(result, "checked_at", None)
             checked_at_str = (
                 checked_at_val.isoformat()
-                if hasattr(checked_at_val, "isoformat")
+                if checked_at_val is not None and hasattr(checked_at_val, "isoformat")
                 else datetime.now(timezone.utc).isoformat()
             )
             return ComplianceCheckResponse(
@@ -1231,7 +1235,7 @@ async def get_compliance_report(
 # =============================================================================
 
 
-@router.get("/compliance/audit-events")
+@router.get("/compliance/audit-events", dependencies=[Depends(require_server_admin)])
 async def get_audit_events(
     request: Request,
     limit: int = Query(10, ge=1, le=200, description="Max entries to return"),

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from collections.abc import Callable
 
 from aragora.auth.lockout import get_lockout_tracker
@@ -25,6 +25,7 @@ from aragora.audit.unified import audit_admin
 from aragora.events.handler_events import emit_handler_event, UPDATED
 from aragora.rbac.decorators import require_permission
 from aragora.server.middleware.mfa import _get_session_manager_from_handler
+from aragora.server.server_admins import is_server_admin
 
 from ..base import (
     SAFE_ID_PATTERN,
@@ -41,10 +42,6 @@ from ..utils.sanitization import sanitize_user_response
 
 # Maximum age (in seconds) of MFA verification for impersonation (5 minutes)
 MFA_IMPERSONATION_MAX_AGE_SECONDS = 300
-
-if TYPE_CHECKING:
-    from aragora.auth.context import AuthorizationContext
-    from aragora.auth.store import UserStore
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +63,9 @@ class UserManagementMixin:
 
     # Type stubs for methods expected from host class (BaseHandler)
     ctx: dict[str, Any]
-    _require_admin: Callable[[Any], tuple[AuthorizationContext | None, HandlerResult | None]]
+    _require_admin: Callable[[Any], tuple[Any, HandlerResult | None]]
     _check_rbac_permission: Callable[..., HandlerResult | None]
-    _get_user_store: Callable[[], UserStore | None]
+    _get_user_store: Callable[[], Any]
 
     @api_endpoint(
         method="GET",
@@ -119,8 +116,8 @@ class UserManagementMixin:
         user_store = self._get_user_store()
 
         # Parse pagination params
-        limit = min(int(get_string_param(query_params, "limit", "50")), 100)
-        offset = int(get_string_param(query_params, "offset", "0"))
+        limit = min(int(get_string_param(query_params, "limit") or 50), 100)
+        offset = int(get_string_param(query_params, "offset") or 0)
         tier_filter = get_string_param(query_params, "tier", None)
 
         organizations, total = user_store.list_all_organizations(
@@ -192,11 +189,11 @@ class UserManagementMixin:
         user_store = self._get_user_store()
 
         # Parse params
-        limit = min(int(get_string_param(query_params, "limit", "50")), 100)
-        offset = int(get_string_param(query_params, "offset", "0"))
+        limit = min(int(get_string_param(query_params, "limit") or 50), 100)
+        offset = int(get_string_param(query_params, "offset") or 0)
         org_id = get_string_param(query_params, "org_id", None)
         role = get_string_param(query_params, "role", None)
-        active_only = get_string_param(query_params, "active_only", "false").lower() == "true"
+        active_only = (get_string_param(query_params, "active_only") or "").lower() == "true"
 
         users, total = user_store.list_all_users(
             limit=limit,
@@ -308,6 +305,22 @@ class UserManagementMixin:
         target_user = user_store.get_user_by_id(target_user_id)
         if not target_user:
             return error_response("User not found", 404)
+        if is_server_admin(target_user_id):
+            return error_response("Cannot sign in as a server administrator", 403)
+
+        # Saved before the token exists, so that no use goes unrecorded.
+        try:
+            user_store.log_audit_event(
+                action="admin.impersonate_user",
+                resource_type="user",
+                resource_id=target_user_id,
+                user_id=auth_ctx.user_id,
+                org_id=target_user.org_id,
+                ip_address=getattr(handler, "client_address", ("unknown",))[0],
+            )
+        except Exception as e:  # noqa: BLE001 - any failure to save the record must refuse
+            logger.error("Could not record an administrator sign-in: %s", type(e).__name__)
+            return error_response("This sign-in could not be recorded, so it was refused", 503)
 
         # Create short-lived impersonation token (1 hour)
         # Note: impersonation metadata is logged below since JWT doesn't support custom claims
@@ -323,21 +336,6 @@ class UserManagementMixin:
 
         # Log the impersonation for audit
         logger.info("Admin %s impersonating user %s", auth_ctx.user_id, target_user_id)
-
-        # Record in audit log if available
-        try:
-            user_store.record_audit_event(
-                user_id=auth_ctx.user_id,
-                org_id=None,
-                event_type="admin_impersonate",
-                action="impersonate_user",
-                resource_type="user",
-                resource_id=target_user_id,
-                ip_address=getattr(handler, "client_address", ("unknown",))[0],
-                details={"target_email": target_user.email},
-            )
-        except (KeyError, ValueError, OSError, TypeError, AttributeError, RuntimeError) as e:
-            logger.warning("Failed to record audit event: %s", e)
 
         return json_response(
             {

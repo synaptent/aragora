@@ -372,7 +372,8 @@ ARAGORA_OAUTH_CLIENT_SECRET=your-client-secret
 ```bash
 # Role-based access control
 ARAGORA_RBAC_ENABLED=true
-ARAGORA_ADMIN_USERS=admin@company.com
+# User ids, printed by: python -m aragora.cli.server_admin admin@company.com
+ARAGORA_SERVER_ADMIN_USER_IDS=your-user-id
 ARAGORA_RBAC_DEFAULT_ROLE=viewer
 ```
 

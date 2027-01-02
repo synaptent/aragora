@@ -289,6 +289,19 @@ class TestHealthDetailed:
 class TestMetricsSummary:
     """Tests for GET /api/v2/metrics/summary."""
 
+    @pytest.fixture(autouse=True)
+    def _server_admin(self, request):
+        from aragora.server.fastapi.dependencies.auth import require_server_admin
+
+        for name in {"client", "degraded_client"} & set(request.fixturenames):
+            app = request.getfixturevalue(name).app
+            app.dependency_overrides[require_server_admin] = lambda: None
+
+    def test_signed_out_visitors_are_refused(self, client):
+        """The summary counts the whole server's debates."""
+        client.app.dependency_overrides.clear()
+        assert client.get("/api/v2/metrics/summary").status_code == 401
+
     def test_returns_200(self, client):
         """Metrics summary returns 200."""
         response = client.get("/api/v2/metrics/summary")
