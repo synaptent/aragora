@@ -10,6 +10,9 @@ function isRecord(value: unknown): value is Answer {
 function refusalReason(status: number): string {
   if (status === 401 || status === 403) return 'The server refused this request.';
   if (status === 404) return "The server doesn't provide this.";
+  if (status === 400 || status === 422) return "The server didn't accept what this page sent.";
+  if (status === 409) return 'The server is already working on one. Try again when it has finished.';
+  if (status === 429) return 'The server got too many requests. Try again in a minute.';
   return "The server couldn't answer this request.";
 }
 
@@ -32,6 +35,12 @@ export async function startServerJob(address: string, body: Answer): Promise<Ans
   return readAnswer(response);
 }
 
+/** An answer that takes longer counts as missing, and the next request is sent. */
+const LONGEST_REQUEST_MS = 30000;
+const PASSING = [408, 429];
+
+const pause = (ms: number) => new Promise<null>((resolve) => setTimeout(() => resolve(null), ms));
+
 interface WaitOptions {
   /** The field of the answer that holds the job. */
   field: string;
@@ -44,18 +53,23 @@ interface WaitOptions {
 /**
  * Ask for a job until it has ended. Returns null when the person has left it.
  *
- * A network error or a 5xx answer may pass, so only a 4xx answer ends the wait early.
+ * A network error, a 5xx answer and a request for patience may pass. Other 4xx answers end the
+ * wait early.
  */
 export async function waitForServerJob(
   address: string,
   { field, everyMs, limitMs, isCurrent }: WaitOptions
 ): Promise<Answer | null> {
-  for (let waited = 0; waited < limitMs; waited += everyMs) {
-    await new Promise((resolve) => setTimeout(resolve, everyMs));
+  const end = Date.now() + limitMs;
+  while (Date.now() < end) {
+    await pause(everyMs);
     if (!isCurrent()) return null;
 
-    const response = await fetch(address).catch(() => null);
-    if (!response || response.status >= 500) continue;
+    const response = await Promise.race([
+      fetch(address).catch(() => null),
+      pause(Math.min(LONGEST_REQUEST_MS, end - Date.now())),
+    ]);
+    if (!response || response.status >= 500 || PASSING.includes(response.status)) continue;
 
     const answer = await readAnswer(response);
     const job = isRecord(answer[field]) ? answer[field] : answer;

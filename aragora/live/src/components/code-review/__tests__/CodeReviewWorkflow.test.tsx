@@ -1,12 +1,35 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CodeReviewWorkflow } from '../CodeReviewWorkflow';
 
+const comment = (severity: string | undefined, category: string, line: number, body: string) => ({
+  id: `comment_${line}`,
+  file_path: 'app/users.py',
+  line,
+  body,
+  side: 'RIGHT',
+  suggestion: null as string | null,
+  severity,
+  category,
+});
+
 const review = {
+  review_id: 'review_1',
+  pr_number: 7,
+  repository: 'example/repo',
   status: 'completed',
-  verdict: 'comment',
-  summary: 'One name is unclear.',
-  findings: [{ id: 'f1', title: 'Unclear name', description: 'Rename it', severity: 'low' }],
-  metrics: { files_reviewed: 2 },
+  verdict: 'REQUEST_CHANGES',
+  summary: 'Bug detector found critical issues (exception handling).',
+  comments: [
+    {
+      ...comment('error', 'bug_detection', 11, '**Exception Handling**: Bare except\n\n**Suggested fix:** Use Exception'),
+      suggestion: 'Use Exception',
+    },
+    { ...comment('warning', 'quality', 4, 'Debug logging detected.'), suggestion: 'Use a logger' },
+    comment('info', 'debate_review', 1, 'Consider adding tests.'),
+    comment('blocker', 'licensing', 2, 'Unknown kind of comment.'),
+  ],
+  error: null,
+  metrics: { files_reviewed: 2, comments_generated: 4, review_type: 'quick' },
 };
 
 const answer = (body: unknown, status = 200) => ({
@@ -53,25 +76,28 @@ afterEach(() => jest.useRealTimers());
 
 describe('CodeReviewWorkflow', () => {
   it.each([
-    ['an error', answer({ error: 'no result' }, 500), /couldn't answer/],
-    ['a refusal', answer({ error: 'no' }, 403), /refused/],
-    ['a network error', Promise.reject(new TypeError('Failed to fetch')), /Couldn't reach/],
-    ['an answer without a review id', answer({ success: true }), /didn't start a review/],
-  ])('shows no review after %s', async (_name, response, reason) => {
-    fetchMock.mockReturnValue(Promise.resolve(response));
+    ['an error', () => answer({ error: 'no result' }, 500), /couldn't answer/],
+    ['a request it rejects', () => answer({ error: 'missing' }, 400), /didn't accept/],
+    ['a refusal', () => answer({ error: 'no' }, 403), /refused/],
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch')), /Couldn't reach/],
+    ['an answer without a review id', () => answer({ success: true }), /didn't start a review/],
+  ])('shows no review after %s', async (_name, respond, reason) => {
+    fetchMock.mockImplementation(async () => respond());
     await startReview();
     await wait(20000);
     expectNoReview(reason);
   });
 
   it.each([
-    ['failed', { status: 'failed' }, /failed on the server/],
+    ['failed', { ...review, status: 'failed', verdict: null, summary: null, comments: [] }, /failed on the server/],
     ['has no verdict', { ...review, verdict: null }, /complete review/],
-    ['has no findings list', { ...review, findings: undefined }, /complete review/],
+    ['has no list of comments', { ...review, comments: undefined }, /complete review/],
+    ['has an unreadable comment', { ...review, comments: [null] }, /complete review/],
+    ['covers no files', { ...review, comments: [], metrics: { files_reviewed: 0 } }, /no changed files/],
   ])('shows no review when it %s', async (_name, body, reason) => {
     fetchMock
       .mockResolvedValueOnce(started)
-      .mockResolvedValue(answer({ success: true, data: { review: body } }));
+      .mockResolvedValue(answer({ success: true, data: { success: true, review: body } }));
     await startReview();
     await wait(20000);
     expectNoReview(reason);
@@ -84,30 +110,35 @@ describe('CodeReviewWorkflow', () => {
     expectNoReview(/no result within 2 minutes/);
   });
 
-  it('shows no percentage and no agent messages while waiting', async () => {
+  it('says that it is waiting, without invented progress, until the person stops', async () => {
     fetchMock.mockReturnValue(new Promise(() => {}));
     await startReview();
     await wait(10000);
     expect(screen.getByRole('status')).toHaveTextContent('Waiting for the review');
-    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/live debate/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/%|live debate/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop waiting' }));
+    expect(screen.getByPlaceholderText(/github.com/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('shows only what the server sent', async () => {
+  it('shows the review that the server sent', async () => {
     fetchMock
       .mockResolvedValueOnce(started)
-      .mockResolvedValue(answer({ success: true, data: { review } }));
+      .mockResolvedValue(answer({ success: true, data: { success: true, review } }));
     await startReview();
     await wait(2000);
-    expect(screen.getByText('COMMENT')).toBeInTheDocument();
-    expect(screen.getByText('Files Reviewed')).toBeInTheDocument();
-    for (const label of ['Lines Analyzed', 'Agents', 'Debate Rounds', 'Duration']) {
-      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    expect(screen.getByText('REQUEST CHANGES')).toBeInTheDocument();
+    expect(screen.getByText('Files reviewed: 2')).toBeInTheDocument();
+    for (const severity of ['error', 'warning', 'info', 'blocker']) {
+      expect(screen.getByText(severity).parentElement).toHaveTextContent(`${severity}1`);
     }
     fireEvent.click(screen.getByRole('button', { name: 'FINDINGS' }));
-    expect(screen.getByText('Unclear name')).toBeInTheDocument();
-    expect(screen.queryByText(/^by /)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'DEBATE' }));
-    expect(screen.getByText(/didn't include a debate/)).toBeInTheDocument();
+    expect(screen.getByText('app/users.py:11')).toBeInTheDocument();
+    expect(screen.getByText('Unknown kind of comment.')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Exception Handling: Bare except'));
+    expect(screen.getByText('Suggested fix: Use Exception')).toBeInTheDocument();
+    expect(screen.queryByText('Suggestion:')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Debug logging detected.'));
+    expect(screen.getByText('Use a logger')).toBeInTheDocument();
   });
 });
