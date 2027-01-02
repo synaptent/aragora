@@ -196,7 +196,7 @@ Implementation: `aragora/tenancy/isolation.py`, `aragora/billing/cost_tracker.py
 | Key derivation | Password/secret-based key derivation with configurable parameters |
 | Key versioning | Multiple key versions with automatic selection of current active key |
 | Envelope encryption | For large data objects; data key encrypted with master key |
-| Field-level encryption | Selective encryption of sensitive fields within records (HIPAA use case) |
+| Field-level encryption | Encrypts the fields you name within a record |
 
 ```python
 from aragora.security.encryption import get_encryption_service
@@ -215,7 +215,7 @@ encrypted_record = service.encrypt_fields(
 
 **In Transit**
 
-- TLS 1.2+ enforced on all API endpoints
+- TLS 1.2 or newer when the server has a certificate
 - Certificate management via cert-manager (Kubernetes deployment)
 - WebSocket connections secured with the same TLS configuration
 
@@ -302,7 +302,6 @@ Implementation: `aragora/privacy/deletion.py`, `aragora/privacy/consent.py`, `ar
 
 | Feature | Details |
 |---|---|
-| Field-level encryption | AES-256-GCM encryption of PHI fields within records |
 | Access controls | RBAC enforcement on all PHI-containing resources |
 | Audit trails | Complete access logging for PHI interactions |
 | Data retention | Configurable retention periods meeting HIPAA minimums |

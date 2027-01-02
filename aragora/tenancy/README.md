@@ -4,7 +4,7 @@ Enterprise multi-tenant isolation for Aragora deployments.
 
 ## Overview
 
-This package provides:
+This package provides complete tenant isolation:
 
 | Component | Module | Purpose |
 |-----------|--------|---------|

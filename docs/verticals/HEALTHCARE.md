@@ -56,7 +56,7 @@ No outside party has assessed Aragora against HIPAA, and using it does not make 
 | Safeguard | Implementation |
 |-----------|---------------|
 | **PHI Redaction** | `aragora healthcare review` leaves the patient fields listed below out of its receipt |
-| **Encryption** | AES-256-GCM for stored secrets such as webhook and MFA secrets; TLS 1.2 or newer when the server has a certificate |
+| **Encryption** | AES-256-GCM for some stored secrets, such as webhook secrets; TLS 1.2 or newer when the server has a certificate |
 | **Audit Trails** | Every debate round, every agent contribution, every vote is logged with tamper-evident SHA-256 hashing |
 | **Access Control** | RBAC v2 with 360+ permissions; role-based access to clinical debate results |
 | **Data Retention** | Configurable retention policies aligned with state and federal requirements |
@@ -203,7 +203,7 @@ anthropic-api:proposer, openai-api:critic, anthropic-api:synthesizer
 ### HIPAA (Health Insurance Portability and Accountability Act)
 
 - **Privacy Rule**: Named patient fields are left out of healthcare receipts. Limit the input to the clinical data the decision needs
-- **Security Rule**: RBAC access controls, audit logging, encryption of stored secrets
+- **Security Rule**: RBAC access controls, audit logging, encryption of some stored secrets
 - **Breach Notification Rule**: Pre-built assessment workflow with timelines and human checkpoints
 
 ### 21st Century Cures Act
@@ -265,7 +265,7 @@ The following illustrates the complete flow of a clinical decision through Arago
 
 8. DECISION RECEIPT
    - Receipt ID: CR-2026-0212-001
-   - PHI: Redacted (Safe Harbor)
+   - PHI: Named fields left out
    - Agents consulted: 3
    - Rounds completed: 5
    - Evidence chain: KDIGO 2024, FDA Drug Safety 2023, AGS Beers 2023,
@@ -313,9 +313,9 @@ The following illustrates the complete flow of a clinical decision through Arago
 }
 ```
 
-The fields under `compliance` come with the `healthcare_hipaa` profile. They are not the result of an assessment.
+The `compliance` values are the same in every receipt and not the result of a check. Don't rely on them.
 
-The receipt is designed for inclusion in clinical records, compliance audits, and quality improvement programs. The SHA-256 integrity hash ensures the receipt has not been modified after generation.
+The receipt is designed for inclusion in clinical records and quality improvement programs. The SHA-256 integrity hash ensures the receipt has not been modified after generation.
 
 ---
 
@@ -395,7 +395,7 @@ protocol = DebateProtocol(
 arena = Arena(env, agents, protocol)
 result = await arena.run()
 
-# Result includes Decision Receipt with PHI redacted
+# Result includes the Decision Receipt
 receipt = result.receipt
 print(f"Consensus: {receipt.verdict.consensus_reached}")
 print(f"Confidence: {receipt.verdict.confidence:.0%}")

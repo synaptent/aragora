@@ -172,7 +172,7 @@ consent_record = {
 | Security monitoring | CC7.2 | Audit logs, Prometheus alerts |
 | Incident response | CC7.3 | Documented procedures |
 | Incident recovery | CC7.4 | Backup/restore tested |
-| Security testing | CC7.5 | Static analysis and dependency scanning in CI. No penetration test yet |
+| Security testing | CC7.5 | Static analysis and dependency scanning in CI. No outside penetration test has been done |
 
 #### Availability
 
@@ -196,7 +196,7 @@ consent_record = {
 | Control | C# | Aragora Implementation |
 |---------|-----|------------------------|
 | Confidential info identification | C1.1 | Data classification |
-| Confidential info protection | C1.2 | Encryption of stored secrets, TLS |
+| Confidential info protection | C1.2 | Encryption of some stored secrets, TLS |
 
 #### Privacy
 
@@ -257,21 +257,7 @@ python scripts/compliance_report.py --framework soc2 --output soc2_evidence.json
 |-----------|---|-------|
 | Facility access | 164.310(a)(1) | Cloud provider responsibility |
 | Workstation use | 164.310(b) | Customer responsibility |
-| Device controls | 164.310(d)(1) | Encryption of stored secrets |
-
-### HIPAA-Ready Configuration
-
-```bash
-# Enable HIPAA-ready mode
-export ARAGORA_HIPAA_MODE=1
-
-# This enables:
-# - Enhanced audit logging
-# - Automatic session timeout (15 minutes)
-# - Mandatory MFA for all users
-# - Encrypted local storage
-# - PHI data classification warnings
-```
+| Device controls | 164.310(d)(1) | Encryption of some stored secrets |
 
 ---
 
@@ -414,7 +400,7 @@ POST /api/privacy/preferences # Update settings
                     |              |
                     v              v
              [LLM Providers]  [SQLite/PostgreSQL]
-             (External APIs)     (Encrypted)
+             (External APIs)
 ```
 
 ### Data Processing Activities
@@ -431,10 +417,10 @@ POST /api/privacy/preferences # Update settings
 
 | Processor | Purpose | Data Shared | Safeguards |
 |-----------|---------|-------------|------------|
-| Anthropic | Claude API | Debate prompts | DPA, encryption |
-| OpenAI | GPT API | Debate prompts | DPA, encryption |
-| Google | Gemini API | Debate prompts | DPA, encryption |
-| Sentry | Error tracking | Stack traces (no PII) | Data processing agreement |
+| Anthropic | Claude API | Debate prompts | TLS. The terms of the API account apply |
+| OpenAI | GPT API | Debate prompts | TLS. The terms of the API account apply |
+| Google | Gemini API | Debate prompts | TLS. The terms of the API account apply |
+| Sentry | Error tracking | Stack traces | Off unless you set `SENTRY_DSN` |
 | Prometheus | Metrics | Aggregated stats only | Self-hosted option |
 
 ---

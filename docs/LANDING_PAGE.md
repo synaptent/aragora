@@ -173,7 +173,7 @@ aragora ask "Should we use Kafka?" --agents anthropic-api,openai-api
 | **Authentication** | OIDC/SAML SSO, MFA (TOTP/HOTP), API keys, SCIM 2.0 provisioning |
 | **Authorization** | RBAC v2 with 390+ permissions, 7 default roles, role hierarchy |
 | **Multi-Tenancy** | Organizations, resource quotas, usage metering |
-| **Encryption** | AES-256-GCM for stored secrets such as webhook and MFA secrets |
+| **Encryption** | AES-256-GCM for some stored secrets, such as webhook secrets |
 | **Compliance** | Control mappings for SOC 2 and GDPR (not certified), EU AI Act artifact generation |
 | **Deployment** | Self-hosted, Docker Compose, Kubernetes with Helm, offline/air-gapped |
 | **Observability** | Prometheus metrics, Grafana dashboards, OpenTelemetry tracing, SLO alerting |

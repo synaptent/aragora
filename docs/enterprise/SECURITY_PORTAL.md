@@ -21,7 +21,7 @@ This page lists the security features in Aragora, what has been assessed, and ho
 
 | Feature | What the code provides |
 |---------|------------------------|
-| Encryption of stored secrets | AES-256-GCM for secrets such as webhook secrets and MFA secrets. A production server needs an encryption key to start |
+| Encryption of some stored secrets | AES-256-GCM for secrets such as webhook secrets. A production server needs an encryption key to start |
 | TLS | TLS 1.2 or newer when the server is set up with a certificate |
 | Multi-factor authentication | TOTP with backup codes. A server can require it for administrators |
 | Single sign-on | OIDC and SAML 2.0 |

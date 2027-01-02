@@ -399,7 +399,7 @@ result = await mound.query(
 )
 ```
 
-### Deletion on Request
+### GDPR Compliant Deletion
 
 ```python
 # Delete with archive

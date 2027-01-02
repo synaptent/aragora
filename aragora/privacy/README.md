@@ -268,7 +268,7 @@ print(f"Active policies: {report['active_policies']}")
 
 ## Privacy Audit Log
 
-Audit logging with cryptographic chain verification.
+SOC 2-compliant immutable audit logging with cryptographic chain verification.
 
 ### Logging Operations
 

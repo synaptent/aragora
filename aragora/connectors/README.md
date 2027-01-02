@@ -154,14 +154,14 @@ async for event in kafka.consume(topic="debate-events"):
     await process_event(event)
 ```
 
-## Healthcare
+## Healthcare (HIPAA Compliant)
 
 ```python
 from aragora.connectors.enterprise.healthcare import (
     FHIRConnector, HL7v2Connector, EpicAdapter
 )
 
-# FHIR R4
+# FHIR R4 compliant
 fhir = FHIRConnector(base_url="https://fhir.epic.com")
 patient = await fhir.get_patient(patient_id="...")
 

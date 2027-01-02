@@ -77,7 +77,6 @@ knowledge = await knowledge_mound.retrieve(
 
 ### Security & Compliance
 - Document-level access control
-- Encryption at rest
 - Audit logging for all retrievals
 - Deletion on request
 

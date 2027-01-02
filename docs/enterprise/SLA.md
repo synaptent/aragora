@@ -182,9 +182,8 @@ The following are **not** counted as downtime:
 
 ### 7.2 Data Handling
 
-- **Stored Secrets**: AES-256-GCM
+- **Stored Secrets**: Some are encrypted (AES-256-GCM)
 - **TLS**: TLS 1.2 or newer
-- **Key Management**: AWS KMS with customer-managed keys (Enterprise+)
 - **Data Retention**: Configurable per tenant (default 90 days)
 
 ### 7.3 Compliance Status

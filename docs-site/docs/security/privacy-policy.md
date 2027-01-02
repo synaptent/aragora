@@ -205,10 +205,10 @@ EU/EEA users have the rights listed under [Your Rights](#your-rights).
 
 ### Technical Measures
 
-- Encryption at rest (AES-256)
-- Encryption in transit (TLS 1.3)
+- Encryption of some stored secrets, such as webhook secrets (AES-256-GCM)
+- Encrypted connections (TLS)
 - Multi-factor authentication for admin access
-- Regular security audits and penetration testing
+- Automated code and dependency scans. No outside penetration test has been done
 
 ### Organizational Measures
 
