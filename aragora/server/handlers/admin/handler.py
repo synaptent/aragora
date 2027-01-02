@@ -70,8 +70,9 @@ try:
         check_permission,
         PermissionDeniedError,
     )
-    from aragora.rbac.decorators import require_permission
+    from aragora.rbac.decorators import require_permission as _require_permission
 
+    require_permission = _require_permission
     RBAC_AVAILABLE = True
 except ImportError:
     RBAC_AVAILABLE = False
@@ -195,7 +196,7 @@ def admin_secure_endpoint(
                 # 6. Audit if requested
                 if audit:
                     action_name = audit_action or func.__name__.lstrip("_")
-                    resource_id = str(kwargs.get(resource_id_param, "system"))
+                    resource_id = str(kwargs.get(resource_id_param or "", "system"))
                     await get_audit_log().append(
                         event_type=f"admin.{action_name}",
                         actor=auth_context.user_id,
