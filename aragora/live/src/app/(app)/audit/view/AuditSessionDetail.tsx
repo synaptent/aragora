@@ -12,7 +12,8 @@
  * - Report export functionality
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import useSWR from 'swr';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
@@ -20,24 +21,16 @@ import { AsciiBannerCompact } from '@/components/AsciiBanner';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { BackendSelector, useBackend } from '@/components/BackendSelector';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
+import { NotAvailable, unavailableReason } from '@/components/shared/ServerValue';
 import { useAuth } from '@/context/AuthContext';
-
-interface AuditSession {
-  id: string;
-  name: string;
-  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
-  document_ids: string[];
-  audit_types: string[];
-  model: string;
-  progress: number;
-  current_phase?: string;
-  findings_count: number;
-  findings_by_severity: Record<string, number>;
-  created_at: string;
-  started_at?: string;
-  completed_at?: string;
-  duration_seconds?: number;
-}
+import { swrFetcher } from '@/hooks/useSWRFetch';
+import {
+  auditPercentage,
+  auditRequest,
+  isAuditSession,
+  requestProblem,
+  type AuditSession,
+} from '../auditSessions';
 
 interface AuditFinding {
   id: string;
@@ -56,6 +49,43 @@ interface AuditFinding {
   disputed_by: string[];
   status: string;
   created_at: string;
+}
+
+interface Audit {
+  session: AuditSession;
+  /** Null if the server didn't send the list. */
+  findings: AuditFinding[] | null;
+  /** All findings on the server, which can be more than it sent. */
+  totalFindings?: number;
+  findingsError: Error | null;
+}
+
+async function fetchAudit(address: string): Promise<Audit> {
+  const session = await swrFetcher<unknown>(address);
+  if (!isAuditSession(session)) throw new SyntaxError('The answer is not an audit');
+
+  // Asked for second, so that a finished audit never appears with an earlier list of findings.
+  try {
+    const answer = await swrFetcher<{ findings?: AuditFinding[]; total?: number }>(`${address}/findings`);
+    const findings = Array.isArray(answer.findings) ? answer.findings : null;
+    return { session, findings, totalFindings: answer.total, findingsError: null };
+  } catch (error) {
+    return { session, findings: null, findingsError: error as Error };
+  }
+}
+
+/** A refusal ends what the page may show. Any other failure may pass. */
+function isRefusal(error: (Error & { status?: number }) | undefined): boolean {
+  return [401, 403, 404].includes(error?.status ?? 0);
+}
+
+const FINISHED = ['completed', 'failed', 'cancelled'];
+
+function noFindingsText(status: string): string {
+  if (status === 'completed') return 'No findings detected';
+  if (status === 'running') return 'Scanning for issues...';
+  if (FINISHED.includes(status)) return "No findings. This audit didn't finish.";
+  return "No findings so far. This audit hasn't finished.";
 }
 
 interface AgentActivity {
@@ -108,7 +138,7 @@ function formatDuration(seconds?: number): string {
   return `${Math.floor(seconds / 3600)}h ${Math.round((seconds % 3600) / 60)}m`;
 }
 
-function formatDate(dateStr?: string): string {
+function formatDate(dateStr?: string | null): string {
   if (!dateStr) return '-';
   return new Date(dateStr).toLocaleString('en-US', {
     month: 'short',
@@ -126,10 +156,7 @@ export default function AuditSessionDetail() {
   const { config: backendConfig } = useBackend();
   const { tokens } = useAuth();
 
-  const [session, setSession] = useState<AuditSession | null>(null);
-  const [findings, setFindings] = useState<AuditFinding[]>([]);
   const [activities, setActivities] = useState<AgentActivity[]>([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('findings');
   const [severityFilter, setSeverityFilter] = useState<string>('all');
@@ -140,36 +167,20 @@ export default function AuditSessionDetail() {
   const eventSourceRef = useRef<EventSource | null>(null);
   const findingsEndRef = useRef<HTMLDivElement>(null);
 
-  // Fetch session details
-  const fetchSession = useCallback(async () => {
-    try {
-      const response = await fetch(`${backendConfig.api}/api/audit/sessions/${sessionId}`, {
-        headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-      });
-      if (!response.ok) throw new Error('Session not found');
-      const data = await response.json();
-      setSession(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch session');
-    } finally {
-      setLoading(false);
-    }
-  }, [backendConfig.api, sessionId, tokens?.access_token]);
-
-  // Fetch findings
-  const fetchFindings = useCallback(async () => {
-    try {
-      const response = await fetch(`${backendConfig.api}/api/audit/sessions/${sessionId}/findings`, {
-        headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setFindings(data.findings || []);
-      }
-    } catch {
-      // Silent fail, SSE will provide updates
-    }
-  }, [backendConfig.api, sessionId, tokens?.access_token]);
+  const address = `${backendConfig.api}/api/audit/sessions/${sessionId}`;
+  const {
+    data: audit,
+    error: auditError,
+    isLoading: loading,
+    mutate: refreshAudit,
+  } = useSWR<Audit, Error & { status?: number }>(sessionId ? address : null, fetchAudit, {
+    refreshInterval: (latest) => (FINISHED.includes(latest?.session.status ?? '') ? 0 : 5000),
+    shouldRetryOnError: (problem) => !isRefusal(problem),
+    revalidateOnFocus: false,
+  });
+  const session = isRefusal(auditError) ? undefined : audit?.session;
+  const findings = audit?.findings ?? [];
+  const findingsCount = audit?.findings && (audit.totalFindings ?? audit.findings.length);
 
   // Connect to SSE for live updates
   useEffect(() => {
@@ -185,26 +196,35 @@ export default function AuditSessionDetail() {
 
       switch (data.type) {
         case 'finding':
-          setFindings((prev) => [data.finding, ...prev]);
+          refreshAudit(
+            (prev) =>
+              prev?.findings
+                ? { ...prev, findings: [data.finding, ...prev.findings], totalFindings: undefined }
+                : prev,
+            { revalidate: false }
+          );
           // Auto-scroll to new finding
           findingsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
           break;
         case 'progress':
-          setSession((prev) =>
-            prev ? { ...prev, progress: data.progress, current_phase: data.phase } : prev
+          refreshAudit(
+            (prev) =>
+              prev && {
+                ...prev,
+                session: { ...prev.session, progress: data.progress, current_phase: data.phase },
+              },
+            { revalidate: false }
           );
           break;
         case 'activity':
           setActivities((prev) => [data.activity, ...prev].slice(0, 100));
           break;
         case 'complete':
-          setSession((prev) =>
-            prev ? { ...prev, status: 'completed', completed_at: new Date().toISOString() } : prev
-          );
+          refreshAudit();
           eventSource.close();
           break;
         case 'error':
-          setSession((prev) => (prev ? { ...prev, status: 'failed' } : prev));
+          refreshAudit();
           setError(data.message);
           eventSource.close();
           break;
@@ -222,40 +242,31 @@ export default function AuditSessionDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-subscribe when status changes, not entire session
   }, [session?.status, backendConfig.api, sessionId]);
 
-  // Initial fetch
-  useEffect(() => {
-    fetchSession();
-    fetchFindings();
-
-    // Poll for updates if not using SSE
-    const interval = setInterval(fetchSession, 5000);
-    return () => clearInterval(interval);
-  }, [fetchSession, fetchFindings]);
+  /** Returns null, and says what went wrong, when the server didn't do it. */
+  const request = async (problem: string, path = '', method = 'GET') => {
+    setError(null);
+    try {
+      return await auditRequest(`${address}${path}`, tokens?.access_token, { method });
+    } catch (err) {
+      setError(`${problem} ${requestProblem(err)}`);
+      return null;
+    }
+  };
 
   // Session controls
   const handlePause = async () => {
-    await fetch(`${backendConfig.api}/api/audit/sessions/${sessionId}/pause`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-    });
-    fetchSession();
+    await request('The audit was not paused.', '/pause', 'POST');
+    refreshAudit();
   };
 
   const handleResume = async () => {
-    await fetch(`${backendConfig.api}/api/audit/sessions/${sessionId}/resume`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-    });
-    fetchSession();
+    await request('The audit was not resumed.', '/resume', 'POST');
+    refreshAudit();
   };
 
   const handleCancel = async () => {
     if (confirm('Are you sure you want to cancel this audit?')) {
-      await fetch(`${backendConfig.api}/api/audit/sessions/${sessionId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-      });
-      router.push('/audit');
+      if (await request('The audit was not cancelled.', '', 'DELETE')) router.push('/audit');
     }
   };
 
@@ -263,13 +274,8 @@ export default function AuditSessionDetail() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const response = await fetch(
-        `${backendConfig.api}/api/audit/sessions/${sessionId}/report?format=${exportFormat}`,
-        {
-          headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-        }
-      );
-      if (!response.ok) throw new Error('Export failed');
+      const response = await request('There is no report.', `/report?format=${exportFormat}`);
+      if (!response) return;
 
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -303,13 +309,6 @@ export default function AuditSessionDetail() {
     count: findings.filter((f) => f.severity === sev).length,
   }));
 
-  const tabs = [
-    { id: 'findings' as TabId, label: 'FINDINGS', count: findings.length },
-    { id: 'documents' as TabId, label: 'DOCUMENTS', count: session?.document_ids.length || 0 },
-    { id: 'activity' as TabId, label: 'ACTIVITY' },
-    { id: 'export' as TabId, label: 'EXPORT' },
-  ];
-
   if (loading) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
@@ -332,11 +331,19 @@ export default function AuditSessionDetail() {
     );
   }
 
-  if (error && !session) {
+  if (!session) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center">
-          <div className="text-acid-red font-theme-data mb-4">{error}</div>
+          <div role="alert" className="mb-4">
+            <NotAvailable
+              reason={
+                auditError?.status === 404
+                  ? "The server doesn't have this audit."
+                  : unavailableReason(auditError ?? null)
+              }
+            />
+          </div>
           <Link href="/audit" className="btn btn-primary">
             Back to Dashboard
           </Link>
@@ -344,6 +351,14 @@ export default function AuditSessionDetail() {
       </div>
     );
   }
+
+  const percentage = auditPercentage(session);
+  const tabs = [
+    { id: 'findings' as TabId, label: 'FINDINGS', count: findingsCount ?? undefined },
+    { id: 'documents' as TabId, label: 'DOCUMENTS', count: session.document_ids.length || 0 },
+    { id: 'activity' as TabId, label: 'ACTIVITY' },
+    { id: 'export' as TabId, label: 'EXPORT' },
+  ];
 
   return (
     <div className="min-h-screen bg-background">
@@ -366,31 +381,37 @@ export default function AuditSessionDetail() {
       </header>
 
       <main className="container mx-auto px-4 py-6">
+        {(error || auditError) && (
+          <div role="alert" className="card p-4 mb-6 text-sm font-theme-data border-acid-red">
+            {error ?? `${unavailableReason(auditError ?? null)} This page shows an earlier answer.`}
+          </div>
+        )}
+
         {/* Session Header */}
         <div className="card p-4 mb-6">
           <div className="flex items-start justify-between mb-4">
             <div>
               <div className="flex items-center gap-3 mb-2">
-                <h1 className="text-xl font-theme-data">{session?.name || sessionId?.slice(0, 8) || 'New Session'}</h1>
-                {session && <StatusBadge status={session.status} />}
+                <h1 className="text-xl font-theme-data">{session.name || sessionId.slice(0, 8)}</h1>
+                <StatusBadge status={session.status} />
               </div>
               <div className="text-sm text-muted font-theme-data">
-                {session?.document_ids.length} documents | Model: {session?.model} | Started:{' '}
-                {formatDate(session?.started_at)}
+                {session.document_ids.length} documents | {session.model && `Model: ${session.model} | `}
+                Started: {formatDate(session.started_at)}
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {session?.status === 'running' && (
+              {session.status === 'running' && (
                 <button onClick={handlePause} className="btn btn-sm btn-ghost">
                   Pause
                 </button>
               )}
-              {session?.status === 'paused' && (
+              {session.status === 'paused' && (
                 <button onClick={handleResume} className="btn btn-sm btn-ghost">
                   Resume
                 </button>
               )}
-              {['pending', 'running', 'paused'].includes(session?.status || '') && (
+              {['pending', 'running', 'paused'].includes(session.status) && (
                 <button onClick={handleCancel} className="btn btn-sm btn-ghost text-acid-red">
                   Cancel
                 </button>
@@ -402,18 +423,18 @@ export default function AuditSessionDetail() {
           </div>
 
           {/* Progress Bar */}
-          {session && ['running', 'paused'].includes(session.status) && (
+          {percentage !== null && ['running', 'paused'].includes(session.status) && (
             <div className="mb-4">
               <div className="flex items-center justify-between text-xs font-theme-data text-muted mb-1">
                 <span>{session.current_phase || 'Processing'}</span>
-                <span>{Math.round(session.progress * 100)}%</span>
+                <span>{percentage}%</span>
               </div>
               <div className="w-full bg-surface rounded-full h-2">
                 <div
                   className={`h-2 rounded-full transition-all ${
                     session.status === 'paused' ? 'bg-acid-yellow' : 'bg-accent'
                   }`}
-                  style={{ width: `${session.progress * 100}%` }}
+                  style={{ width: `${percentage}%` }}
                 />
               </div>
             </div>
@@ -431,7 +452,7 @@ export default function AuditSessionDetail() {
                 </div>
               ) : null
             )}
-            {session?.duration_seconds && (
+            {session.duration_seconds && (
               <div className="ml-auto text-xs font-theme-data text-muted">
                 Duration: {formatDuration(session.duration_seconds)}
               </div>
@@ -491,21 +512,26 @@ export default function AuditSessionDetail() {
                     </option>
                   ))}
                 </select>
-                <span className="text-sm text-muted font-theme-data ml-auto">
-                  {filteredFindings.length} findings
-                </span>
+                {findingsCount !== null && findingsCount !== undefined && (
+                  <span className="text-sm text-muted font-theme-data ml-auto">
+                    {findingsCount > findings.length && `first ${findings.length} of ${findingsCount}, `}
+                    {filteredFindings.length} findings
+                  </span>
+                )}
               </div>
 
               {/* Findings List */}
               <div className="space-y-4">
-                {filteredFindings.length === 0 ? (
+                {!audit?.findings ? (
+                  <div role="alert" className="card p-8 text-center">
+                    <NotAvailable reason={unavailableReason(audit?.findingsError ?? null)} />
+                  </div>
+                ) : filteredFindings.length === 0 ? (
                   <div className="card p-8 text-center">
                     <div className="text-4xl mb-3">🔍</div>
                     <div className="text-muted font-theme-data">
                       {findings.length === 0
-                        ? session?.status === 'running'
-                          ? 'Scanning for issues...'
-                          : 'No findings detected'
+                        ? noFindingsText(session.status)
                         : 'No findings match filters'}
                     </div>
                   </div>
@@ -575,7 +601,7 @@ export default function AuditSessionDetail() {
                   </tr>
                 </thead>
                 <tbody>
-                  {session?.document_ids.map((docId) => {
+                  {session.document_ids.map((docId) => {
                     const docFindings = findings.filter((f) => f.document_id === docId);
                     const criticalCount = docFindings.filter((f) => f.severity === 'critical').length;
                     const highCount = docFindings.filter((f) => f.severity === 'high').length;
@@ -585,7 +611,7 @@ export default function AuditSessionDetail() {
                         <td className="p-3 font-theme-data text-sm">{docId.slice(0, 16)}...</td>
                         <td className="p-3">
                           <div className="flex items-center gap-2">
-                            <span className="font-theme-data">{docFindings.length}</span>
+                            <span className="font-theme-data">{audit?.findings ? docFindings.length : '-'}</span>
                             {criticalCount > 0 && (
                               <span className="px-1.5 py-0.5 text-xs rounded bg-acid-red/20 text-acid-red">
                                 {criticalCount} critical
@@ -599,7 +625,7 @@ export default function AuditSessionDetail() {
                           </div>
                         </td>
                         <td className="p-3">
-                          <StatusBadge status={session?.status === 'completed' ? 'completed' : 'processing'} />
+                          <StatusBadge status={session.status} />
                         </td>
                       </tr>
                     );
@@ -614,7 +640,7 @@ export default function AuditSessionDetail() {
             <div className="space-y-2">
               {activities.length === 0 ? (
                 <div className="card p-8 text-center">
-                  <div className="text-muted font-theme-data">No activity recorded yet</div>
+                  <div className="text-muted font-theme-data">No activity received since this page was opened</div>
                 </div>
               ) : (
                 activities.map((activity, idx) => (
@@ -657,7 +683,7 @@ export default function AuditSessionDetail() {
                   <div className="text-sm font-theme-data text-muted mb-2">Report will include:</div>
                   <ul className="text-sm space-y-1">
                     <li>Session metadata and configuration</li>
-                    <li>{findings.length} findings with evidence</li>
+                    <li>{findingsCount ?? 'All'} findings with evidence</li>
                     <li>Severity distribution summary</li>
                     <li>Agent attribution details</li>
                   </ul>
