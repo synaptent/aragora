@@ -8,13 +8,15 @@ connection. The threads here never take over a caller's context: each opens
 its own connection on first use and keeps it.
 
 A lookup therefore can't read the caller's context variables. Pass it what it
-needs as arguments.
+needs as arguments. A context variable it sets stays set for later lookups on
+the same thread, so only connections belong there.
 """
 
 from __future__ import annotations
 
 import asyncio
 import atexit
+import contextvars
 import queue
 import threading
 import time
@@ -48,7 +50,13 @@ class _LookupThreads:
         self._lock = threading.Lock()
         self._stopped = False
         self._threads = [
-            threading.Thread(target=self._work, name=f"account-lookup-{number}", daemon=True)
+            # Python 3.14 can start threads with the context of whoever starts them
+            threading.Thread(
+                target=contextvars.Context().run,
+                args=(self._work,),
+                name=f"account-lookup-{number}",
+                daemon=True,
+            )
             for number in range(count)
         ]
         for thread in self._threads:

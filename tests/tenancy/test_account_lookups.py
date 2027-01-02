@@ -17,9 +17,20 @@ from aragora.storage import pool_manager
 from aragora.storage.token_blacklist_store import PostgresBlacklist, SQLiteBlacklist
 from aragora.storage.user_store import UserStore
 from aragora.storage.user_store.postgres_store import PostgresUserStore
+from aragora.tenancy import account_lookups
 from aragora.tenancy.account_lookups import MAX_ACCOUNT_LOOKUPS, run_account_lookup
 
 WAIT = 20
+
+
+@pytest.fixture(autouse=True)
+def own_threads(monkeypatch):
+    """New threads for each test, and none left behind."""
+    threads = account_lookups._LookupThreads(MAX_ACCOUNT_LOOKUPS)
+    monkeypatch.setattr(account_lookups, "_threads", threads)
+    yield
+    threads.stop(WAIT)
+    assert not any(thread.is_alive() for thread in threads._threads)
 
 
 async def _on_every_thread(lookup):
