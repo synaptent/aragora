@@ -4,25 +4,18 @@ import Link from 'next/link';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
-// Security certifications and compliance
-const CERTIFICATIONS = [
+const REPORT_VULNERABILITY_URL = 'https://github.com/synaptent/aragora/security/advisories/new';
+
+const ASSESSMENTS = [
   {
-    name: 'SOC 2 Type II',
-    status: 'In Progress',
-    description: 'Trust Service Criteria for Security, Availability, Processing Integrity, Confidentiality',
-    eta: 'Q2 2026',
+    name: 'SOC 2',
+    status: 'Not certified',
+    description: 'Aragora has not been audited for SOC 2 and has no report to share.',
   },
   {
-    name: 'GDPR Compliant',
-    status: 'Active',
-    description: 'European data protection regulation compliance',
-    eta: null,
-  },
-  {
-    name: 'CCPA Compliant',
-    status: 'Active',
-    description: 'California Consumer Privacy Act compliance',
-    eta: null,
+    name: 'GDPR and CCPA',
+    status: 'Not assessed',
+    description: 'No outside party has assessed Aragora against these laws. Send privacy requests to the address below.',
   },
 ];
 
@@ -30,33 +23,33 @@ const CERTIFICATIONS = [
 const SECURITY_FEATURES = [
   {
     icon: '🔐',
-    title: 'Encryption at Rest',
-    description: 'AES-256 encryption for all stored data including debate content, user information, and credentials.',
+    title: 'Encryption of Stored Secrets',
+    description: 'AES-256-GCM for secrets such as webhook secrets and MFA secrets. A production server needs an encryption key to start.',
   },
   {
     icon: '🔒',
-    title: 'Encryption in Transit',
-    description: 'TLS 1.3 for all API communications. No unencrypted data transmission.',
+    title: 'TLS',
+    description: 'TLS 1.2 or newer when the server is set up with a certificate.',
   },
   {
     icon: '🛡️',
     title: 'Multi-Factor Authentication',
-    description: 'TOTP-based MFA required for all administrative access. Backup codes provided.',
+    description: 'TOTP-based MFA with backup codes. A server can require it for administrators.',
   },
   {
     icon: '📝',
     title: 'Audit Logging',
-    description: 'Comprehensive audit trail with hash chain integrity verification. 7-year retention.',
+    description: 'Entries in the audit log are linked in a hash chain, so a later change can be detected.',
   },
   {
     icon: '🚦',
     title: 'Rate Limiting',
-    description: 'Per-endpoint rate limiting with configurable thresholds. Protection against abuse.',
+    description: 'Per-endpoint rate limiting with configurable thresholds.',
   },
   {
     icon: '🏢',
-    title: 'Multi-Tenant Isolation',
-    description: 'Complete data isolation between organizations. Row-level security enforced.',
+    title: 'Role-Based Access Control',
+    description: 'People belong to an organization, and their role there sets which actions they may take.',
   },
 ];
 
@@ -72,7 +65,7 @@ const DATA_PRACTICES = [
   },
   {
     title: 'Data Portability',
-    description: 'Export your data anytime in standard formats (JSON, CSV).',
+    description: 'Request a copy of your data.',
   },
   {
     title: 'Right to Deletion',
@@ -84,17 +77,20 @@ const DATA_PRACTICES = [
 const SECURITY_CONTACTS = [
   {
     title: 'Security Issues',
-    email: 'security@aragora.ai',
-    description: 'Report vulnerabilities or security concerns',
+    label: 'Report on GitHub',
+    href: REPORT_VULNERABILITY_URL,
+    description: 'Report a vulnerability privately',
   },
   {
     title: 'Privacy Inquiries',
-    email: 'privacy@aragora.ai',
+    label: 'privacy@aragora.ai',
+    href: 'mailto:privacy@aragora.ai',
     description: 'Data subject requests and privacy questions',
   },
   {
     title: 'DPO (EU/EEA)',
-    email: 'dpo@aragora.ai',
+    label: 'dpo@aragora.ai',
+    href: 'mailto:dpo@aragora.ai',
     description: 'Data Protection Officer for EU/EEA users',
   },
 ];
@@ -130,8 +126,8 @@ export default function SecurityPage() {
             <div className="text-6xl mb-6">🛡️</div>
             <h1 className="text-3xl font-theme-data text-[var(--accent)] mb-4">Security Portal</h1>
             <p className="text-text-muted font-theme-data max-w-2xl mx-auto">
-              Aragora is built with security-first principles. We protect your data with
-              industry-standard encryption, comprehensive audit logging, and strict access controls.
+              The security features built into Aragora, what has been assessed, and how to
+              report a vulnerability.
             </p>
           </div>
         </section>
@@ -140,23 +136,16 @@ export default function SecurityPage() {
         <section className="py-12 px-4 bg-surface/30">
           <div className="container mx-auto max-w-4xl">
             <h2 className="text-2xl font-theme-data text-[var(--accent)] mb-8 text-center">Compliance Status</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {CERTIFICATIONS.map((cert) => (
-                <div key={cert.name} className="border border-[var(--accent)]/30 p-6 bg-bg/50">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {ASSESSMENTS.map((assessment) => (
+                <div key={assessment.name} className="border border-[var(--accent)]/30 p-6 bg-bg/50">
                   <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-[var(--acid-cyan)] font-theme-data font-bold">{cert.name}</h3>
-                    <span className={`text-xs font-theme-data px-2 py-1 ${
-                      cert.status === 'Active'
-                        ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
-                        : 'bg-warning/20 text-warning'
-                    }`}>
-                      {cert.status}
+                    <h3 className="text-[var(--acid-cyan)] font-theme-data font-bold">{assessment.name}</h3>
+                    <span className="text-xs font-theme-data px-2 py-1 bg-warning/20 text-warning">
+                      {assessment.status}
                     </span>
                   </div>
-                  <p className="text-text-muted text-sm font-theme-data mb-2">{cert.description}</p>
-                  {cert.eta && (
-                    <p className="text-text-muted/60 text-xs font-theme-data">Expected: {cert.eta}</p>
-                  )}
+                  <p className="text-text-muted text-sm font-theme-data">{assessment.description}</p>
                 </div>
               ))}
             </div>
@@ -222,7 +211,12 @@ export default function SecurityPage() {
               <ul className="space-y-2 text-text-muted text-sm font-theme-data mb-6">
                 <li className="flex items-start gap-2">
                   <span className="text-[var(--accent)]">1.</span>
-                  <span>Email security@aragora.ai with details of the vulnerability</span>
+                  <span>
+                    <a href={REPORT_VULNERABILITY_URL} className="text-[var(--accent)] hover:underline">
+                      Report it privately on GitHub
+                    </a>{' '}
+                    with details of the vulnerability (needs a GitHub account)
+                  </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <span className="text-[var(--accent)]">2.</span>
@@ -268,10 +262,10 @@ export default function SecurityPage() {
                 <div key={contact.title} className="border border-[var(--accent)]/20 p-5 bg-bg/50 text-center">
                   <h3 className="text-[var(--acid-cyan)] font-theme-data font-bold mb-2">{contact.title}</h3>
                   <a
-                    href={`mailto:${contact.email}`}
+                    href={contact.href}
                     className="text-[var(--accent)] font-theme-data text-sm hover:underline block mb-2"
                   >
-                    {contact.email}
+                    {contact.label}
                   </a>
                   <p className="text-text-muted text-xs font-theme-data">{contact.description}</p>
                 </div>
@@ -323,15 +317,15 @@ export default function SecurityPage() {
               <Link href="/system-status" className="text-[var(--acid-cyan)] hover:text-[var(--accent)] transition-colors">
                 Status
               </Link>
-              <a href="mailto:security@aragora.ai" className="text-[var(--acid-cyan)] hover:text-[var(--accent)] transition-colors">
-                Contact
+              <a href={REPORT_VULNERABILITY_URL} className="text-[var(--acid-cyan)] hover:text-[var(--accent)] transition-colors">
+                Report a vulnerability
               </a>
             </div>
             <p className="text-text-muted mb-2">
               Security is our priority.
             </p>
             <p className="text-text-muted/60">
-              Last updated: January 2026
+              Last updated: January 2027
             </p>
             <div className="text-[var(--accent)]/50 mt-4">
               {'═'.repeat(50)}

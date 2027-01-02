@@ -69,7 +69,7 @@ const useCaseDescriptions: Record<string, { problem: string; solution: string; b
   template_legal_contract_review: {
     problem: 'Manual contract review is slow and error-prone, missing critical risk clauses',
     solution: 'Multi-agent analysis extracts terms, debates risks, and routes by severity',
-    benefits: ['70% faster review', 'Consistent risk scoring', 'Audit trail for compliance'],
+    benefits: ['Key terms extracted', 'Consistent risk scoring', 'Audit trail for compliance'],
   },
   template_legal_due_diligence: {
     problem: 'M&A due diligence requires coordinating multiple legal specialties',
@@ -79,7 +79,7 @@ const useCaseDescriptions: Record<string, { problem: string; solution: string; b
   template_healthcare_clinical_review: {
     problem: 'Clinical documentation errors lead to coding issues and compliance risks',
     solution: 'PHI-aware review with clinical accuracy debate and coding validation',
-    benefits: ['HIPAA compliant', 'Coding accuracy', 'Quality assurance'],
+    benefits: ['PHI handling check', 'Coding accuracy', 'Quality assurance'],
   },
   template_healthcare_hipaa_compliance: {
     problem: 'HIPAA compliance requires ongoing assessment across multiple rules',
@@ -89,7 +89,7 @@ const useCaseDescriptions: Record<string, { problem: string; solution: string; b
   template_accounting_financial_audit: {
     problem: 'Financial audits require testing controls and substantive procedures',
     solution: 'Control testing + parallel substantive tests with materiality routing',
-    benefits: ['SOX compliance', 'Materiality-based', 'Partner review workflow'],
+    benefits: ['Control testing', 'Materiality-based', 'Partner review workflow'],
   },
   template_software_code_review: {
     problem: 'Code reviews miss security vulnerabilities and performance issues',

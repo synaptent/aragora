@@ -880,7 +880,7 @@ describe('VerticalsPage', () => {
       });
 
       await waitFor(() => {
-        expect(screen.getByText('Compliance Frameworks')).toBeInTheDocument();
+        expect(screen.getByText('Compliance Checks')).toBeInTheDocument();
         expect(screen.getByText('SOX')).toBeInTheDocument();
         expect(screen.getByText('Financial reporting')).toBeInTheDocument();
         expect(screen.getByText('Audit trail')).toBeInTheDocument();

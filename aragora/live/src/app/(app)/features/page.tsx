@@ -125,7 +125,7 @@ const CATEGORIES: FeatureCategory[] = [
       { name: 'Decision Integrity', description: 'End-to-end decision quality assurance with provenance tracking', status: 'active', href: '/decision-integrity' },
       { name: 'Dashboard', description: 'Agent registry, task scheduler, health monitoring, and policy governance', status: 'active', href: '/control-plane' },
       { name: 'RBAC v2', description: '360+ fine-grained permissions with role hierarchy and middleware', status: 'active', href: '/control-plane' },
-      { name: 'Multi-Tenancy', description: 'Tenant isolation, resource quotas, and usage metering', status: 'active', href: '/admin/tenants' },
+      { name: 'Multi-Tenancy', description: 'Organizations with resource quotas and usage metering', status: 'active', href: '/admin/tenants' },
       { name: 'Moderation', description: 'Spam filtering and content validation for debates', status: 'active', href: '/moderation' },
       { name: 'Vertical Specialists', description: 'Healthcare (HIPAA), Financial (SOX), Legal vertical guides', status: 'active', href: '/verticals' },
     ],
@@ -133,9 +133,9 @@ const CATEGORIES: FeatureCategory[] = [
   {
     id: 'security',
     title: 'Security',
-    description: 'Enterprise-grade security with encryption, RBAC, and anomaly detection',
+    description: 'Encryption of stored secrets, RBAC, and anomaly detection',
     features: [
-      { name: 'AES-256-GCM Encryption', description: 'Data encryption at rest and in transit', status: 'active', href: '/security' },
+      { name: 'AES-256-GCM Encryption', description: 'Encryption of secrets such as webhook secrets and MFA secrets', status: 'active', href: '/security' },
       { name: 'Key Rotation', description: 'Automated cryptographic key rotation pipeline', status: 'active', href: '/security' },
       { name: 'SSRF Protection', description: 'Safe HTTP wrapper preventing server-side request forgery', status: 'active', href: '/security-scan' },
       { name: 'Anomaly Detection', description: 'Real-time security anomaly detection and alerting', status: 'active', href: '/security-scan' },

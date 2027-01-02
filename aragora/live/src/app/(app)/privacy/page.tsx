@@ -42,7 +42,7 @@ const USER_RIGHTS = [
   {
     icon: '📥',
     title: 'Access & Portability',
-    description: 'Request a copy of your data. Export debate history in JSON or CSV format.',
+    description: 'Request a copy of your data.',
   },
   {
     icon: '✏️',
@@ -52,7 +52,7 @@ const USER_RIGHTS = [
   {
     icon: '🗑️',
     title: 'Deletion',
-    description: 'Delete your account and associated data. Data removed within 30 days.',
+    description: 'Ask us to delete your account and associated data. Data removed within 30 days.',
   },
   {
     icon: '🚫',
@@ -160,7 +160,7 @@ export default function PrivacyPage() {
             </div>
             <div className="mt-8 text-center">
               <p className="text-text-muted font-theme-data text-sm mb-4">
-                Exercise your rights via account settings or contact us
+                Contact us to exercise your rights
               </p>
               <a
                 href="mailto:privacy@aragora.ai"
@@ -208,8 +208,8 @@ export default function PrivacyPage() {
               <div className="border border-[var(--accent)]/30 p-5 bg-bg/50">
                 <h3 className="text-[var(--acid-cyan)] font-theme-data font-bold mb-3">GDPR</h3>
                 <p className="text-text-muted text-xs font-theme-data">
-                  Full compliance for EU/EEA users including lawful basis for processing,
-                  data subject rights, and 72-hour breach notification.
+                  EU/EEA users have rights to access, correct, delete, and restrict the use of
+                  their data.
                 </p>
               </div>
               <div className="border border-[var(--accent)]/30 p-5 bg-bg/50">
@@ -222,8 +222,7 @@ export default function PrivacyPage() {
               <div className="border border-[var(--accent)]/30 p-5 bg-bg/50">
                 <h3 className="text-[var(--acid-cyan)] font-theme-data font-bold mb-3">SOC 2</h3>
                 <p className="text-text-muted text-xs font-theme-data">
-                  Security, Availability, Processing Integrity, and Confidentiality
-                  controls audited by third party.
+                  Not certified. Aragora has not been audited for SOC 2.
                 </p>
               </div>
             </div>
@@ -335,7 +334,7 @@ export default function PrivacyPage() {
               Your privacy is our priority.
             </p>
             <p className="text-text-muted/60">
-              Last updated: January 14, 2026
+              Last updated: January 2, 2027
             </p>
             <div className="text-[var(--accent)]/50 mt-4">
               {'═'.repeat(50)}

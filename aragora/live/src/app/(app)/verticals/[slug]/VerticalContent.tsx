@@ -33,13 +33,13 @@ const VERTICALS = {
         title: 'Regulatory Compliance',
         description: 'Multi-framework compliance checking against GDPR, CCPA, SOX, and more.',
         icon: '\u2705',
-        details: ['Policy gap analysis', 'Compliance mapping', 'Audit preparation', 'Remediation tracking'],
+        details: ['Policy gap analysis', 'Compliance mapping', 'Audit preparation', 'Remediation planning'],
       },
       {
         title: 'Legal Research',
         description: 'Case law analysis and precedent research with multi-agent validation.',
         icon: '\ud83d\udcda',
-        details: ['Case similarity matching', 'Argument synthesis', 'Citation verification', 'Strategy recommendations'],
+        details: ['Case similarity matching', 'Argument synthesis', 'Citation review', 'Strategy recommendations'],
       },
     ],
     agents: [
@@ -48,11 +48,11 @@ const VERTICALS = {
       { name: 'Risk Assessor', specialty: 'Legal liability & exposure', icon: '\u26a0\ufe0f' },
       { name: 'IP Specialist', specialty: 'Intellectual property & patents', icon: '\ud83d\udca1' },
     ],
-    compliance: ['GDPR', 'CCPA', 'SOX', 'HIPAA', 'SEC', 'FTC'],
+    compliance: ['GDPR', 'CCPA', 'SOX', 'HIPAA'],
   },
   healthcare: {
     name: 'Healthcare',
-    tagline: 'Clinical AI with Compliance Built In',
+    tagline: 'Clinical Review with Compliance Controls',
     icon: '\ud83c\udfe5',
     color: 'green',
     description: 'Multi-agent analysis for clinical documentation, research validation, and healthcare operations.',
@@ -71,19 +71,19 @@ const VERTICALS = {
         title: 'Research Validation',
         description: 'Multi-agent review of clinical trial protocols and research methodologies.',
         icon: '\ud83e\uddea',
-        details: ['Protocol analysis', 'Statistical review', 'Bias detection', 'Ethics compliance'],
+        details: ['Protocol analysis', 'Statistical review', 'Bias detection', 'Ethics review'],
       },
       {
-        title: 'Compliance Audits',
-        description: 'Automated HIPAA, HITECH, and regulatory compliance checking.',
+        title: 'Compliance Review',
+        description: 'Review of policies and documents against HIPAA, HITECH, and FDA 21 CFR Part 11.',
         icon: '\ud83d\udd10',
-        details: ['PHI detection', 'Access logging review', 'Policy compliance', 'Risk assessment'],
+        details: ['PHI detection', 'Safeguards review', 'Policy review', 'Risk assessment'],
       },
       {
         title: 'Care Coordination',
         description: 'AI-assisted care plan review and interdisciplinary communication.',
         icon: '\ud83e\ude7a',
-        details: ['Care gap analysis', 'Treatment alignment', 'Handoff verification', 'Outcome tracking'],
+        details: ['Care gap analysis', 'Treatment alignment', 'Handoff review', 'Outcome review'],
       },
     ],
     agents: [
@@ -92,7 +92,7 @@ const VERTICALS = {
       { name: 'Research Validator', specialty: 'Clinical trial methodology', icon: '\ud83d\udd2c' },
       { name: 'Quality Analyst', specialty: 'Care quality metrics', icon: '\ud83d\udcca' },
     ],
-    compliance: ['HIPAA', 'HITECH', 'FDA', '21 CFR Part 11', 'GDPR-Health'],
+    compliance: ['HIPAA', 'HITECH', 'FDA 21 CFR Part 11'],
   },
   finance: {
     name: 'Finance',
@@ -119,15 +119,15 @@ const VERTICALS = {
       },
       {
         title: 'Compliance Review',
-        description: 'SEC, FINRA, and global regulatory compliance checking.',
+        description: 'Review of policies, disclosures, and controls against SOX and FINRA rules.',
         icon: '\ud83d\udcdd',
-        details: ['Trade surveillance', 'Disclosure review', 'AML screening', 'KYC verification'],
+        details: ['Policy review', 'Disclosure review', 'Control gaps', 'Open questions'],
       },
       {
         title: 'Due Diligence',
         description: 'M&A and investment due diligence with multi-agent validation.',
         icon: '\ud83d\udd0d',
-        details: ['Financial modeling', 'Synergy analysis', 'Risk identification', 'Valuation review'],
+        details: ['Financial assumptions', 'Synergy analysis', 'Risk identification', 'Valuation review'],
       },
     ],
     agents: [
@@ -136,7 +136,7 @@ const VERTICALS = {
       { name: 'Compliance Officer', specialty: 'Regulatory requirements', icon: '\u2696\ufe0f' },
       { name: 'Market Strategist', specialty: 'Market dynamics & trends', icon: '\ud83c\udf10' },
     ],
-    compliance: ['SEC', 'FINRA', 'SOX', 'GDPR', 'MiFID II', 'Basel III'],
+    compliance: ['FINRA', 'SOX', 'GDPR', 'MiFID II', 'Basel III'],
   },
   software: {
     name: 'Software Engineering',
@@ -162,13 +162,13 @@ const VERTICALS = {
         title: 'Security Audit',
         description: 'Adversarial security review with red-team perspectives.',
         icon: '\ud83d\udd10',
-        details: ['OWASP Top 10', 'Dependency scanning', 'Auth/authz review', 'Data protection'],
+        details: ['OWASP Top 10', 'Dependency risks', 'Auth/authz review', 'Data protection'],
       },
       {
         title: 'Tech Debt Assessment',
-        description: 'Quantify and prioritize technical debt with multi-agent consensus.',
+        description: 'Identify and prioritize technical debt with multi-agent consensus.',
         icon: '\ud83d\udcb3',
-        details: ['Debt identification', 'Impact scoring', 'Remediation planning', 'Progress tracking'],
+        details: ['Debt identification', 'Impact scoring', 'Remediation planning', 'Priority ranking'],
       },
     ],
     agents: [
@@ -197,7 +197,7 @@ const VERTICALS = {
         title: 'Literature Synthesis',
         description: 'Comprehensive literature review with multi-agent validation.',
         icon: '\ud83d\udcda',
-        details: ['Source discovery', 'Theme extraction', 'Gap identification', 'Citation mapping'],
+        details: ['Source discovery', 'Theme extraction', 'Gap identification', 'Citation review'],
       },
       {
         title: 'Grant Proposal Review',
@@ -207,9 +207,9 @@ const VERTICALS = {
       },
       {
         title: 'Research Validation',
-        description: 'Verify research claims and reproducibility with multi-agent analysis.',
+        description: 'Examine research claims and reproducibility with multi-agent analysis.',
         icon: '\u2705',
-        details: ['Claim verification', 'Data consistency', 'Method replication', 'Bias detection'],
+        details: ['Claim review', 'Data consistency', 'Reproducibility review', 'Bias detection'],
       },
     ],
     agents: [
@@ -218,7 +218,7 @@ const VERTICALS = {
       { name: 'Editor', specialty: 'Academic writing & clarity', icon: '\u270d\ufe0f' },
       { name: 'Skeptic', specialty: 'Critical analysis & challenges', icon: '\ud83e\udd14' },
     ],
-    compliance: ['IRB', 'ORCID', 'DOI', 'Open Access Policies'],
+    compliance: ['IRB', 'CONSORT', 'PRISMA'],
   },
 } as const;
 
@@ -415,7 +415,11 @@ export default function VerticalContent({ slug }: VerticalContentProps) {
         {/* Compliance */}
         <section className="py-16 px-4 border-b border-border">
           <div className="max-w-6xl mx-auto">
-            <h2 className="text-2xl font-theme-data font-bold text-text mb-8">Compliance Frameworks</h2>
+            <h2 className="text-2xl font-theme-data font-bold text-text mb-2">Compliance Checks and Templates</h2>
+            <p className="text-text-muted text-sm mb-8 max-w-3xl">
+              Aragora has checks, agent roles, or templates for these. They help with a review of your
+              documents and are not a certification.
+            </p>
             <div className="flex flex-wrap gap-3">
               {vertical.compliance.map((framework, i) => (
                 <span

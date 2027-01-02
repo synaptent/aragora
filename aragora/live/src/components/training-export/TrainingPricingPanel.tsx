@@ -50,7 +50,6 @@ const PRICING_TIERS = {
       'Dedicated support',
       'SLA guarantees',
       'On-premise option',
-      'Compliance certifications',
       'Custom licensing',
     ],
     limits: {
