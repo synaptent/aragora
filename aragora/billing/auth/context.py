@@ -207,11 +207,12 @@ def _validate_api_key(api_key: str, context: UserAuthContext, user_store=None) -
 
     # Database lookup if store available
     if user_store is not None:
-        from aragora.tenancy.membership import account_of
+        from aragora.tenancy.membership import account_of, reading_accounts
 
         try:
             # Look up user by API key
-            user = user_store.get_user_by_api_key(api_key)
+            with reading_accounts():
+                user = user_store.get_user_by_api_key(api_key)
             if user is None:
                 logger.warning("api_key_not_found key_prefix=%s...", api_key[:8])
                 context.authenticated = False
@@ -229,11 +230,13 @@ def _validate_api_key(api_key: str, context: UserAuthContext, user_store=None) -
                 context.authenticated = False
                 return context
 
+            with reading_accounts():
+                account = account_of(user, user_store)
+
             # Populate context with user info
             context.authenticated = True
             context.user_id = user.id
             context.email = user.email
-            account = account_of(user, user_store)
             context.org_id = account.org_id
             context.role = account.role or ""
             context.token_type = "api_key"  # noqa: S105 -- token category label

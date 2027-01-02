@@ -32,6 +32,7 @@ ACCOUNTS = {
     "admin_without_org": ("member", 403),
     "owner_of_missing_org": ("member", 403),
     "viewer_without_org": ("viewer", 403),
+    "superadmin_without_org": ("none", 403),
 }
 
 
@@ -54,6 +55,7 @@ def accounts(store) -> dict[str, SimpleNamespace]:
         connection.execute("DELETE FROM organizations WHERE id = ?", (gone.id,))
     assert store.update_user(ids["admin_without_org"], role="admin")
     assert store.update_user(ids["viewer_without_org"], role="viewer")
+    assert store.update_user(ids["superadmin_without_org"], role="superadmin")
 
     made = {}
     for name, user_id in ids.items():
@@ -212,7 +214,7 @@ def test_role_without_organization_never_gives_more(role):
     """At most what ``member`` gives, and never more than the stored role itself."""
     user = SimpleNamespace(org_id=None, role=role, is_active=True)
     result = current_account("user-1", SimpleNamespace(get_user_by_id=lambda _: user)).role
-    # An empty role is read as "member" by both permission checks.
+    # Both user stores read an empty role as "member".
     stored, result = role or "member", result or "member"
 
     granted = get_role_permissions(result)
@@ -222,3 +224,13 @@ def test_role_without_organization_never_gives_more(role):
         if has_permission(result, permission):
             assert has_permission(stored, permission)
             assert has_permission("member", permission)
+
+
+@pytest.mark.parametrize("lookup", ["get_user_by_api_key", "get_organization_by_id"])
+def test_api_key_is_refused_while_accounts_cannot_be_read(store, accounts, lookup, monkeypatch):
+    def fail(*args):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(store, lookup, fail)
+    user = extract_user_from_request(_request(accounts["owner"].api_key), store)
+    assert (user.is_authenticated, user.user_id, user.org_id) == (False, None, None)

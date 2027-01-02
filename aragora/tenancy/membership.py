@@ -16,7 +16,8 @@ defer instead of recording a wrong answer.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -51,6 +52,15 @@ def registered_user_store() -> Any | None:
     return _registered_user_store
 
 
+@contextmanager
+def reading_accounts() -> Iterator[None]:
+    """Turn any user store failure into :class:`MembershipLookupError`."""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 - any store failure leaves membership undetermined
+        raise MembershipLookupError(f"user store lookup failed: {type(exc).__name__}") from exc
+
+
 def user_org_ids(
     user_id: str, user_store: Any | None = None, *, require_active: bool = False
 ) -> frozenset[str]:
@@ -74,15 +84,13 @@ def _stored_account(
         store = _singleton_user_store()
     if store is None:
         raise MembershipLookupError("no user store is available")
-    try:
+    with reading_accounts():
         user = store.get_user_by_id(user_id)
         if user is None and _stands_in_for_postgresql(store):
             raise LookupError("the accounts are in PostgreSQL")
         if user is None or (require_active and getattr(user, "is_active", True) is False):
             return None
         return account_of(user, store)
-    except Exception as exc:  # noqa: BLE001 - any store failure leaves membership undetermined
-        raise MembershipLookupError(f"user store lookup failed: {type(exc).__name__}") from exc
 
 
 def account_of(user: Any, store: Any) -> CurrentAccount:
@@ -139,6 +147,7 @@ __all__ = [
     "OrgMembershipResolver",
     "account_of",
     "current_account",
+    "reading_accounts",
     "register_user_store",
     "registered_user_store",
     "user_org_ids",
