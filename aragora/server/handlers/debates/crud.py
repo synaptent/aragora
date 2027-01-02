@@ -308,7 +308,7 @@ class CrudOperationsMixin:
                 )
                 user_org_id = getattr(user, "org_id", None)
 
-                if debate_org_id and user_org_id and debate_org_id != user_org_id:
+                if debate_org_id and debate_org_id != user_org_id:
                     # Cross-tenant access attempt
                     logger.warning(
                         "Tenant isolation: user %s (org=%s) denied access to debate %s (org=%s)",

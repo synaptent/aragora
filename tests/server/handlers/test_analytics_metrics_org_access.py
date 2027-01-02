@@ -73,20 +73,18 @@ class TestValidateOrgAccess:
         assert err.status_code == 403
 
     def test_no_user_org_no_requested_org(self, handler):
-        """When user has no org and none is requested, return None org_id."""
+        """When user has no org and none is requested, refuse."""
         auth = _make_auth_context(org_id=None, roles=["member"])
         org_id, err = handler._validate_org_access(auth, None)
         assert org_id is None
-        assert err is None
+        assert err.status_code == 403
 
     def test_no_user_org_with_requested_org(self, handler):
-        """When user has no org_id but requests one, the check passes
-        because the comparison user_org_id != requested_org_id only
-        triggers when user_org_id is truthy."""
+        """When user has no org_id but requests one, refuse."""
         auth = _make_auth_context(org_id=None, roles=["member"])
         org_id, err = handler._validate_org_access(auth, "org-xyz")
-        assert org_id == "org-xyz"
-        assert err is None
+        assert org_id is None
+        assert err.status_code == 403
 
     def test_none_roles_treated_as_empty(self, handler):
         """When roles is None, should treat as empty list (no admin access)."""
@@ -114,7 +112,7 @@ class TestValidateOrgAccess:
         auth = MagicMock(spec=[])  # No attributes
         org_id, err = handler._validate_org_access(auth, None)
         assert org_id is None
-        assert err is None
+        assert err.status_code == 403
 
     def test_auth_context_without_roles_attr(self, handler):
         """Auth context missing roles attribute should use empty list."""

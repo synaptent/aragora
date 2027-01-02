@@ -83,6 +83,15 @@ def test_store_failure_is_a_lookup_error() -> None:
         user_org_ids("user-1", SimpleNamespace(get_user_by_id=_boom))
 
 
+def test_unknown_user_in_a_postgresql_stand_in_is_a_lookup_error(
+    user_store: UserStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ARAGORA_DB_BACKEND", "postgres")
+    monkeypatch.setenv("ARAGORA_POSTGRES_DSN", "postgresql://db.invalid/aragora")
+    with pytest.raises(MembershipLookupError):
+        current_account("user-1", user_store)
+
+
 def test_registered_store_is_used_before_the_singleton(
     user_store: UserStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:

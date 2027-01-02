@@ -997,21 +997,19 @@ class TestValidateOrgAccess:
             roles = set()
 
         org_id, err = handler._validate_org_access(NoOrgAuth(), None)
-        assert err is None
+        assert _status(err) == 403
         assert org_id is None
 
     def test_no_user_org_but_requested_org(self, handler):
-        """When user has no org but requests one, access is allowed."""
+        """When user has no org but requests one, access is refused."""
 
         class NoOrgAuth:
             org_id = None
             roles = set()
 
         org_id, err = handler._validate_org_access(NoOrgAuth(), "some-org")
-        # user_org_id is None, requested is "some-org"
-        # Since user_org_id is None (falsy), the "if user_org_id and ..." check is False
-        assert err is None
-        assert org_id == "some-org"
+        assert _status(err) == 403
+        assert org_id is None
 
     def test_admin_with_no_requested_org(self, handler):
         """Admin with no requested org returns None."""

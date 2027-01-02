@@ -240,9 +240,8 @@ def org_scoped_request_user(request, monkeypatch):
     """Authenticate org-scoped handler requests as test-user-001 of test-org-001.
 
     Handlers that scope records with ``aragora.tenancy.record_scope.require_org_scope``
-    identify the caller through ``aragora.billing.jwt_auth.extract_user_from_request``
-    and read the org from the stored account; ``mock_auth_for_handler_tests`` patches
-    neither. Opt in per module with
+    identify the caller through ``aragora.billing.jwt_auth.extract_user_from_request``,
+    which ``mock_auth_for_handler_tests`` does not patch. Opt in per module with
     ``pytestmark = pytest.mark.usefixtures("org_scoped_request_user")``; tests marked
     ``no_auto_auth`` stay anonymous.
     """

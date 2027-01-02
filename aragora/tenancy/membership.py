@@ -73,6 +73,8 @@ def _stored_account(
         raise MembershipLookupError("no user store is available")
     try:
         user = store.get_user_by_id(user_id)
+        if user is None and _stands_in_for_postgresql(store):
+            raise LookupError("the accounts are in PostgreSQL")
         if user is None or (require_active and getattr(user, "is_active", True) is False):
             return None
         role = getattr(user, "role", None)
@@ -85,6 +87,17 @@ def _stored_account(
     except Exception as exc:  # noqa: BLE001 - any store failure leaves membership undetermined
         raise MembershipLookupError(f"user store lookup failed: {type(exc).__name__}") from exc
     return CurrentAccount(org_id, role)
+
+
+def _stands_in_for_postgresql(store: Any) -> bool:
+    """True for the local file a server falls back to while PostgreSQL can't be reached."""
+    from aragora.storage.connection_factory import StorageBackendType, resolve_database_config
+
+    # Only the SQLite store has a file path
+    return (
+        getattr(store, "db_path", None) is not None
+        and resolve_database_config("user").backend_type != StorageBackendType.SQLITE
+    )
 
 
 def _singleton_user_store() -> Any | None:

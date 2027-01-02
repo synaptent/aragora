@@ -107,7 +107,7 @@ class _ApiKeyUser:
     is_active = True
 
 
-class _UserStore:
+class _ApiKeyUserStore:
     """Holds the accounts ``_bearer`` signs in, and accepts ``API_KEY`` for an org-B owner."""
 
     def __init__(self) -> None:
@@ -138,7 +138,7 @@ def seeded(fastapi_app) -> dict[str, Any]:
     engine = _Recording(
         SimpleQueryEngine(fact_store=inner, embedding_service=InMemoryEmbeddingService())
     )
-    user_store = _UserStore()
+    user_store = _ApiKeyUserStore()
     fastapi_app.state.context = {
         "fact_store": store,
         "query_engine": engine,

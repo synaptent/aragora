@@ -356,6 +356,10 @@ class TestFastAPIDependency:
 # =============================================================================
 
 
+def _locked(user_id: str) -> Any:
+    raise sqlite3.OperationalError("database is locked")
+
+
 class TestAccountChangedAfterSignIn:
     """A sign-in made before the change gets the account's current org and role."""
 
@@ -429,9 +433,6 @@ class TestAccountChangedAfterSignIn:
         from aragora.billing.jwt_auth import extract_user_from_request
         from aragora.rbac.checker import get_permission_checker
 
-        def _locked(user_id: str) -> Any:
-            raise sqlite3.OperationalError("database is locked")
-
         monkeypatch.setattr(store, "get_user_by_id", _locked)
         assert ask_admin_page(member.jwt) == 403
         user = extract_user_from_request(_LegacyRequest(f"Bearer {member.jwt}"), store)
@@ -495,9 +496,6 @@ class TestAccountChangedAfterSignIn:
         assert ask(member.jwt) == (401, AUTH_REQUIRED_BODY)
 
     def test_unreadable_accounts_refuse_with_503(self, ask, store, member, monkeypatch):
-        def _locked(user_id: str) -> Any:
-            raise sqlite3.OperationalError("database is locked")
-
         monkeypatch.setattr(store, "get_user_by_id", _locked)
         status, body = ask(member.jwt)
         assert (status, body["code"]) == (503, "account_check_unavailable")

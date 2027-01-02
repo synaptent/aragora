@@ -393,8 +393,7 @@ def patch_user_auth_context(
 def sign_in_with_account(monkeypatch: Any, user: Any) -> None:
     """Sign every request in as ``user``, with a stored account that says the same.
 
-    ``aragora.tenancy.record_scope`` takes only the user id from the sign-in and reads
-    the org and role from the user store, so a patched sign-in needs an account too.
+    ``aragora.tenancy.record_scope`` reads the org and role from the user store.
     """
     from aragora.tenancy.membership import CurrentAccount
 
