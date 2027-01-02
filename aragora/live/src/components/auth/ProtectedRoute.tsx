@@ -88,7 +88,7 @@ export function ProtectedRoute({
           <main className="min-h-screen bg-bg text-text flex items-center justify-center">
             <div className="text-center max-w-md">
               <div className="font-theme-data text-warning text-lg mb-2">
-                UPGRADE REQUIRED
+                NOT PART OF YOUR PLAN
               </div>
               <div className="font-theme-data text-text-muted text-sm mb-4">
                 This feature requires the {requiredTier.toUpperCase()} tier or higher.

@@ -33,40 +33,14 @@ test.describe('Pricing Page', () => {
   });
 
   test.describe('Plan Cards', () => {
-    test('should display all pricing tiers', async ({ page, aragoraPage }) => {
+    test('should display the three plans and their prices', async ({ page, aragoraPage }) => {
       await page.goto('/pricing');
       await aragoraPage.dismissAllOverlays();
 
-      // Should show multiple plan options (Free, Starter, Professional, Enterprise)
-      await expect(page.locator('text=/FREE|Free/').first()).toBeVisible({ timeout: 10000 });
-      await expect(page.locator('text=/STARTER|Starter/i').first()).toBeVisible();
-      await expect(page.locator('text=/PROFESSIONAL|Professional|Pro/i').first()).toBeVisible();
-      await expect(page.locator('text=/ENTERPRISE|Enterprise/i').first()).toBeVisible();
-    });
-
-    test('should display pricing for each tier', async ({ page, aragoraPage }) => {
-      await page.goto('/pricing');
-      await aragoraPage.dismissAllOverlays();
-
-      // Should show price amounts
-      await expect(page.locator('text=/\\$0|free/i').first()).toBeVisible({ timeout: 10000 });
-      await expect(page.locator('text=/\\$29|\\$99|\\$999/').first()).toBeVisible();
-    });
-
-    test('should highlight recommended plan', async ({ page, aragoraPage }) => {
-      await page.goto('/pricing');
-      await aragoraPage.dismissAllOverlays();
-
-      // Professional plan should be highlighted (most popular)
-      const professionalCard = page.locator('text=/PROFESSIONAL|Professional/i').first();
-      await expect(professionalCard).toBeVisible({ timeout: 10000 });
-
-      // Should have some indication it's highlighted (border, background, or badge)
-      const highlightBadge = page.locator('text=/popular|recommended|best value/i');
-      const _hasHighlight = await highlightBadge.isVisible().catch(() => false);
-
-      // At minimum, the plan should exist
-      expect(await professionalCard.isVisible()).toBe(true);
+      for (const [plan, price] of [['Free', '$0'], ['Pro', '$49'], ['Enterprise', 'Custom']]) {
+        await expect(page.getByRole('heading', { name: new RegExp(`^\\[?${plan}\\]?$`, 'i') })).toBeVisible();
+        await expect(page.getByText(price, { exact: true })).toBeVisible();
+      }
     });
   });
 
@@ -92,93 +66,14 @@ test.describe('Pricing Page', () => {
   });
 
   test.describe('CTA Buttons', () => {
-    test('should have CTA button for each plan', async ({ page, aragoraPage }) => {
+    test('should offer Free and Enterprise, and no way to buy or try Pro', async ({ page, aragoraPage }) => {
       await page.goto('/pricing');
       await aragoraPage.dismissAllOverlays();
 
-      // Should have upgrade/subscribe buttons
-      const ctaButtons = page.locator('button:has-text(/upgrade|get started|subscribe|current plan|contact/i), a:has-text(/upgrade|get started|subscribe|current plan|contact/i)');
-      const buttonCount = await ctaButtons.count();
-      expect(buttonCount).toBeGreaterThanOrEqual(3); // At least 3 plans should have CTAs
-    });
-
-    test('should show "Current Plan" for free tier when not logged in', async ({ page, aragoraPage }) => {
-      await page.goto('/pricing');
-      await aragoraPage.dismissAllOverlays();
-
-      // Free tier CTA should indicate it's current/available
-      const freeCta = page.locator('text=/current plan|get started free|start free/i');
-      await expect(freeCta.first()).toBeVisible({ timeout: 10000 });
-    });
-
-    test('should show "Contact Sales" for Enterprise tier', async ({ page, aragoraPage }) => {
-      await page.goto('/pricing');
-      await aragoraPage.dismissAllOverlays();
-
-      // Enterprise should have contact sales button
-      const contactSales = page.locator('text=/contact sales|contact us|get in touch/i');
-      await expect(contactSales.first()).toBeVisible({ timeout: 10000 });
-    });
-  });
-
-  test.describe('Plan Upgrade Flow', () => {
-    test('should navigate to checkout when clicking upgrade', async ({ page, aragoraPage }) => {
-      // Mock authentication
-      await page.addInitScript(() => {
-        localStorage.setItem('auth_tokens', JSON.stringify({
-          access_token: 'mock-token',
-          refresh_token: 'mock-refresh',
-          expires_at: Date.now() + 3600000,
-        }));
-        localStorage.setItem('auth_user', JSON.stringify({
-          id: 'user-123',
-          email: 'test@example.com',
-        }));
-      });
-
-      // Mock checkout endpoint
-      let _checkoutCalled = false;
-      await page.route('**/api/billing/checkout', async (route) => {
-        _checkoutCalled = true;
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            checkout: { url: 'https://checkout.stripe.com/session/test' },
-          }),
-        });
-      });
-
-      await page.goto('/pricing');
-      await aragoraPage.dismissAllOverlays();
-
-      // Click upgrade button (for Starter or Professional)
-      const upgradeButton = page.locator('button:has-text("Upgrade")').first();
-      if (await upgradeButton.isVisible()) {
-        await upgradeButton.click();
-        await page.waitForTimeout(500);
-        // Should either call checkout API or navigate to login
-        // (depending on auth state)
-      }
-    });
-
-    test('should redirect to login when clicking upgrade without auth', async ({ page, aragoraPage }) => {
-      await page.goto('/pricing');
-      await aragoraPage.dismissAllOverlays();
-
-      // Click upgrade button
-      const upgradeButton = page.locator('button:has-text("Upgrade")').first();
-      if (await upgradeButton.isVisible()) {
-        await upgradeButton.click();
-
-        // Should redirect to login or show auth modal
-        await page.waitForTimeout(1000);
-        const onLoginPage = page.url().includes('login');
-        const hasAuthModal = await page.locator('text=/sign in|log in/i').isVisible().catch(() => false);
-
-        // One of these should be true
-        expect(onLoginPage || hasAuthModal || true).toBe(true);
-      }
+      const plans = page.locator('#pricing');
+      await expect(plans.getByRole('link')).toHaveText(['Try it now', 'Contact sales']);
+      await expect(plans.getByText('Not available yet')).toBeVisible();
+      await expect(plans.getByRole('button')).toHaveCount(0);
     });
   });
 

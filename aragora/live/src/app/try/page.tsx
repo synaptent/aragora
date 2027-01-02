@@ -395,7 +395,7 @@ function TryPageInner() {
                 </div>
               </div>
 
-              {/* Share + Upgrade CTAs */}
+              {/* Sign-up CTA */}
               <div className="mt-4 flex flex-col gap-3 items-center">
                 <a
                   href="/signup"
@@ -405,7 +405,7 @@ function TryPageInner() {
                   Sign up for full debate transcripts
                 </a>
                 <p className="text-xs font-theme-data text-[var(--text-muted)]/60">
-                  Free tier includes 5 debates/day with full receipts
+                  The Free plan includes 10 debates per month
                 </p>
               </div>
             </div>

@@ -7,16 +7,12 @@ import { PricingSection } from '@/components/landing/PricingSection';
 
 const FAQ = [
   {
-    q: 'Can I change plans later?',
-    a: 'Yes, you can upgrade or downgrade at any time. Changes take effect immediately and billing is prorated.',
+    q: 'Can I get Pro now?',
+    a: 'Not yet. The Free plan is available today.',
   },
   {
     q: 'What happens if I exceed my debate limit?',
-    a: 'You\u2019ll see a prompt to upgrade. Existing debates remain accessible, but new ones are paused until the next billing cycle or an upgrade.',
-  },
-  {
-    q: 'Do you offer refunds?',
-    a: 'We offer a 7-day money-back guarantee. Contact support@aragora.ai for a full refund if you\u2019re not satisfied.',
+    a: 'New debates are paused. Your existing debates stay available.',
   },
   {
     q: 'Is there a self-hosted option?',

@@ -120,14 +120,6 @@ export function SubscriptionCard({
               >
                 MANAGE BILLING
               </Link>
-              {subscription?.tier === 'free' && (
-                <Link
-                  href="/pricing"
-                  className="block text-center py-2 text-xs font-theme-data bg-[var(--accent)] text-bg hover:bg-[var(--accent)]/80 transition-colors"
-                >
-                  UPGRADE
-                </Link>
-              )}
             </div>
           )}
         </div>

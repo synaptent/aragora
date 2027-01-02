@@ -204,7 +204,7 @@ describe('ProtectedRoute', () => {
           </ProtectedRoute>
         );
 
-        expect(screen.getByText('UPGRADE REQUIRED')).toBeInTheDocument();
+        expect(screen.getByText('NOT PART OF YOUR PLAN')).toBeInTheDocument();
         expect(
           screen.getByText(/This feature requires the PROFESSIONAL tier or higher/)
         ).toBeInTheDocument();
@@ -224,7 +224,7 @@ describe('ProtectedRoute', () => {
           </ProtectedRoute>
         );
 
-        expect(screen.getByText('UPGRADE REQUIRED')).toBeInTheDocument();
+        expect(screen.getByText('NOT PART OF YOUR PLAN')).toBeInTheDocument();
       });
 
       it('renders view plans button', () => {
