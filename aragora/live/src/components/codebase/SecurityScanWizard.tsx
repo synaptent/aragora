@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useCallback } from 'react';
-import { ScanProgressView } from './ScanProgressView';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { ServerJobError, startServerJob, waitForServerJob } from '@/lib/serverJob';
+import { NoResultNotice } from '@/components/shared/NoResultNotice';
 import { FindingsSummary } from './FindingsSummary';
 import { ReportExporter } from './ReportExporter';
 
@@ -19,9 +20,10 @@ interface ScanConfig {
 
 interface ScanResult {
   scan_id: string;
-  status: 'running' | 'completed' | 'failed';
+  status: 'completed';
   repository: string;
-  files_scanned: number;
+  files_scanned?: number;
+  packages_found?: number;
   lines_scanned?: number;
   risk_score?: number;
   summary: {
@@ -32,7 +34,6 @@ interface ScanResult {
     info?: number;
   };
   findings: Finding[];
-  error?: string;
 }
 
 interface Finding {
@@ -41,9 +42,9 @@ interface Finding {
   description: string;
   category: string;
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
-  confidence: number;
+  confidence?: number;
   file_path: string;
-  line_number: number;
+  line_number?: number;
   code_snippet?: string;
   cwe_id?: string;
   recommendation?: string;
@@ -59,7 +60,7 @@ const SCAN_TYPES: Array<{ id: ScanType; name: string; description: string; icon:
   {
     id: 'full',
     name: 'Full Scan',
-    description: 'Comprehensive dependency + code analysis (~2-5 minutes)',
+    description: 'Check the packages in your lock files for known vulnerabilities (~2-5 minutes)',
     icon: '🔍',
   },
   {
@@ -69,6 +70,137 @@ const SCAN_TYPES: Array<{ id: ScanType; name: string; description: string; icon:
     icon: '🔐',
   },
 ];
+
+type Entry = Record<string, string | undefined>;
+
+/** A full scan lists vulnerabilities under each package, a secrets scan lists secrets. */
+function listFindings(scan: Record<string, unknown>): unknown {
+  if (Array.isArray(scan.secrets)) {
+    return scan.secrets.map((secret: Entry) => ({
+      id: secret.commit_sha ? `${secret.id} (${secret.commit_sha.slice(0, 8)})` : secret.id,
+      title: `Secret: ${secret.secret_type?.replace(/_/g, ' ')}`,
+      description: secret.is_in_history ? 'Found in the git history.' : 'Found in a current file.',
+      category: 'secret',
+      severity: secret.severity,
+      confidence: secret.confidence,
+      file_path: secret.file_path,
+      line_number: secret.line_number,
+      // Not context_line: it hides only this secret, and a line can hold a second one.
+      code_snippet: secret.matched_text,
+      recommendation: secret.remediation,
+    }));
+  }
+  if (Array.isArray(scan.dependencies)) {
+    return scan.dependencies.flatMap((found: Entry & { vulnerabilities: Entry[] }) =>
+      found.vulnerabilities.map((entry) => ({
+        id: `${entry.id} (${found.name} ${found.version})`,
+        title: entry.severity === 'unknown' ? `${entry.title} (severity not rated)` : entry.title,
+        severity: entry.severity === 'unknown' ? 'info' : entry.severity,
+        description: entry.description,
+        category: 'dependency',
+        file_path: found.file_path,
+        recommendation:
+          entry.recommended_version && `Update ${found.name} to ${entry.recommended_version}.`,
+      }))
+    );
+  }
+  return scan.findings;
+}
+
+/** A quick scan counts as "high", the other scans as "high_count". Neither counts unrated ones. */
+function readCounts(summary: unknown, findings: Finding[]): unknown {
+  const counts = (summary ?? {}) as Record<string, unknown>;
+  if (!('high_count' in counts)) return summary;
+  return {
+    critical: counts.critical_count,
+    high: counts.high_count,
+    medium: counts.medium_count,
+    low: counts.low_count,
+    info: findings.filter((finding) => finding.severity === 'info').length,
+  };
+}
+
+const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
+
+function hasSeverityCounts(summary: unknown): summary is ScanResult['summary'] {
+  const counts = (summary ?? {}) as Record<string, unknown>;
+  return SEVERITIES.every(
+    (level) => typeof counts[level] === 'number' || (level === 'info' && counts[level] === undefined)
+  );
+}
+
+const numberIn = (value: unknown) => (typeof value === 'number' ? value : undefined);
+
+/** Turn a finished scan into a result, or throw when the answer doesn't contain one. */
+function readScanResult(scan: Record<string, unknown>, repoPath: string): ScanResult {
+  if (scan.status === 'failed') throw new ServerJobError('The scan failed on the server.');
+
+  const { scan_id: scanId } = scan;
+  const files = numberIn(scan.files_scanned);
+  const packages = Array.isArray(scan.dependencies) ? scan.dependencies.length : undefined;
+  const findings = listFindings(scan);
+  const summary = Array.isArray(findings) && readCounts(scan.summary, findings);
+  if (
+    scan.status !== 'completed' ||
+    typeof scanId !== 'string' ||
+    (packages ?? files) === undefined ||
+    !hasSeverityCounts(summary) ||
+    !Array.isArray(findings)
+  ) {
+    throw new ServerJobError("The server's answer didn't include the scan's findings.");
+  }
+  if (files === 0) {
+    throw new ServerJobError('The server found no files to scan. Check the repository path.');
+  }
+  if (packages === 0) {
+    throw new ServerJobError('The server found no packages to look up. Check the repository path.');
+  }
+  const counted = SEVERITIES.reduce((total, level) => total + (summary[level] ?? 0), 0);
+  if (counted !== findings.length) {
+    throw new ServerJobError("The server's counts don't match the findings it sent.");
+  }
+
+  return {
+    scan_id: scanId,
+    repository: typeof scan.repository === 'string' ? scan.repository : repoPath,
+    status: 'completed',
+    files_scanned: files,
+    packages_found: packages,
+    lines_scanned: numberIn(scan.lines_scanned),
+    risk_score: numberIn(scan.risk_score),
+    summary,
+    findings: findings as Finding[],
+  };
+}
+
+function scanRequest(config: ScanConfig): { address: string; body: Record<string, unknown> } {
+  const body = { repo_path: config.repoPath };
+  if (config.scanType === 'secrets') {
+    return {
+      address: '/api/v1/codebase/default/scan/secrets',
+      body: { ...body, include_history: config.includeHistory, history_depth: config.historyDepth },
+    };
+  }
+  if (config.scanType === 'quick') {
+    return { address: '/api/codebase/quick-scan', body: { ...body, severity_threshold: 'medium' } };
+  }
+  return { address: '/api/v1/codebase/default/scan', body };
+}
+
+/** Returns null when the person has left this scan. */
+async function runScan(config: ScanConfig, isCurrent: () => boolean): Promise<ScanResult | null> {
+  const { address, body } = scanRequest(config);
+  let scan: Record<string, unknown> | null = await startServerJob(address, body);
+  if (scan.status === 'running' && typeof scan.scan_id === 'string') {
+    scan = await waitForServerJob(`${address}/${encodeURIComponent(scan.scan_id)}`, {
+      field: 'scan_result',
+      everyMs: 5000,
+      limitMs: 5 * 60 * 1000,
+      isCurrent,
+    });
+  }
+  return scan && readScanResult(scan, config.repoPath);
+}
 
 export function SecurityScanWizard() {
   const [step, setStep] = useState<WizardStep>('configure');
@@ -81,190 +213,35 @@ export function SecurityScanWizard() {
   });
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const currentRun = useRef(0);
+
+  useEffect(
+    () => () => {
+      currentRun.current += 1;
+    },
+    []
+  );
 
   const startScan = useCallback(async () => {
+    const run = ++currentRun.current;
+    const isCurrent = () => currentRun.current === run;
     setStep('scanning');
     setError(null);
 
     try {
-      // Determine which endpoint to call
-      let endpoint = '/api/v1/codebase/default/scan';
-      const body: Record<string, unknown> = {
-        repo_path: config.repoPath,
-      };
-
-      if (config.scanType === 'secrets') {
-        endpoint = '/api/v1/codebase/default/scan/secrets';
-        body.include_history = config.includeHistory;
-        body.history_depth = config.historyDepth;
-      } else if (config.scanType === 'quick') {
-        endpoint = '/api/codebase/quick-scan';
-        body.severity_threshold = 'medium';
-      }
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-
-      if (!response.ok) {
-        // Use mock data for demo
-        await simulateScan();
-        return;
-      }
-
-      const data = await response.json();
-
-      if (data.success && data.status === 'running') {
-        // Poll for completion
-        await pollForResult(data.scan_id);
-      } else if (data.success) {
-        setScanResult(formatScanResult(data));
-        setStep('results');
-      } else {
-        throw new Error(data.error || 'Scan failed');
-      }
-    } catch {
-      // Use mock data for demo
-      await simulateScan();
+      const result = await runScan(config, isCurrent);
+      if (!result || !isCurrent()) return;
+      setScanResult(result);
+      setStep('results');
+    } catch (e) {
+      if (!isCurrent()) return;
+      setError(e instanceof ServerJobError ? e.message : 'Something went wrong on this page.');
+      setStep('configure');
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- formatScanResult, pollForResult, and simulateScan are stable
   }, [config]);
 
-  const pollForResult = async (_scanId: string) => {
-    const maxAttempts = 60; // 5 minutes max
-    let attempts = 0;
-
-    while (attempts < maxAttempts) {
-      await new Promise(resolve => setTimeout(resolve, 5000));
-      attempts++;
-
-      try {
-        const response = await fetch(`/api/v1/codebase/default/scan/latest`);
-        if (response.ok) {
-          const data = await response.json();
-          if (data.scan_result?.status === 'completed' || data.scan_result?.status === 'failed') {
-            setScanResult(formatScanResult(data.scan_result));
-            setStep('results');
-            return;
-          }
-        }
-      } catch {
-        // Continue polling
-      }
-    }
-
-    setError('Scan timed out');
-    setStep('configure');
-  };
-
-  const formatScanResult = (data: Record<string, unknown>): ScanResult => {
-    return {
-      scan_id: (data.scan_id as string) || 'scan_mock',
-      status: (data.status as ScanResult['status']) || 'completed',
-      repository: (data.repository as string) || config.repoPath,
-      files_scanned: (data.files_scanned as number) || 0,
-      lines_scanned: data.lines_scanned as number,
-      risk_score: data.risk_score as number,
-      summary: (data.summary as ScanResult['summary']) || {
-        critical: 0,
-        high: 0,
-        medium: 0,
-        low: 0,
-      },
-      findings: (data.findings as Finding[]) || [],
-      error: data.error as string,
-    };
-  };
-
-  const simulateScan = async () => {
-    // Simulate scan progress
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
-    setScanResult({
-      scan_id: `scan_${Date.now()}`,
-      status: 'completed',
-      repository: config.repoPath,
-      files_scanned: 127,
-      lines_scanned: 15420,
-      risk_score: 35,
-      summary: {
-        critical: 0,
-        high: 2,
-        medium: 5,
-        low: 8,
-        info: 3,
-      },
-      findings: [
-        {
-          id: 'SEC-001',
-          title: 'Hardcoded API Key Pattern',
-          description: 'Potential API key detected in source code',
-          category: 'hardcoded_secret',
-          severity: 'high',
-          confidence: 0.85,
-          file_path: 'src/config/api.ts',
-          line_number: 42,
-          code_snippet: 'const API_KEY = "sk-..."',
-          cwe_id: 'CWE-798',
-          recommendation: 'Move API keys to environment variables',
-        },
-        {
-          id: 'SEC-002',
-          title: 'SQL String Interpolation',
-          description: 'SQL query using template literals may be vulnerable to injection',
-          category: 'sql_injection',
-          severity: 'high',
-          confidence: 0.92,
-          file_path: 'src/db/queries.ts',
-          line_number: 78,
-          code_snippet: 'db.query(`SELECT * FROM users WHERE id = ${userId}`)',
-          cwe_id: 'CWE-89',
-          recommendation: 'Use parameterized queries',
-        },
-        {
-          id: 'SEC-003',
-          title: 'Debug Mode Enabled',
-          description: 'Debug mode appears to be enabled in configuration',
-          category: 'insecure_config',
-          severity: 'medium',
-          confidence: 0.78,
-          file_path: 'src/config/app.ts',
-          line_number: 15,
-          cwe_id: 'CWE-489',
-          recommendation: 'Ensure DEBUG is false in production',
-        },
-        {
-          id: 'SEC-004',
-          title: 'SSL Verification Disabled',
-          description: 'SSL certificate verification is disabled',
-          category: 'insecure_config',
-          severity: 'medium',
-          confidence: 0.95,
-          file_path: 'src/services/http.ts',
-          line_number: 23,
-          cwe_id: 'CWE-295',
-          recommendation: 'Enable SSL verification',
-        },
-        {
-          id: 'SEC-005',
-          title: 'MD5 Hash Usage',
-          description: 'MD5 is cryptographically broken',
-          category: 'weak_crypto',
-          severity: 'medium',
-          confidence: 0.99,
-          file_path: 'src/utils/hash.ts',
-          line_number: 12,
-          cwe_id: 'CWE-328',
-          recommendation: 'Use SHA-256 or stronger',
-        },
-      ],
-    });
-    setStep('results');
-  };
-
   const resetWizard = () => {
+    currentRun.current += 1;
     setStep('configure');
     setScanResult(null);
     setError(null);
@@ -301,11 +278,7 @@ export function SecurityScanWizard() {
         <StepIndicator step={3} active={step === 'results'} completed={false} label="Results" />
       </div>
 
-      {error && (
-        <div className="p-4 bg-red-500/10 border border-red-500/30 rounded text-red-400 text-sm font-theme-data">
-          {error}
-        </div>
-      )}
+      {error && <NoResultNotice title="There is no scan result." reason={error} />}
 
       {/* Step Content */}
       {step === 'configure' && (
@@ -317,11 +290,34 @@ export function SecurityScanWizard() {
       )}
 
       {step === 'scanning' && (
-        <ScanProgressView scanType={config.scanType} />
+        <div
+          role="status"
+          className="bg-[var(--surface)] border border-[var(--border)] rounded p-6 space-y-4 text-sm text-[var(--text-muted)]"
+        >
+          <h3 className="text-lg font-theme-data text-[var(--acid-green)] animate-pulse">Scanning...</h3>
+          <p className="break-words">
+            Repository: <span className="text-[var(--acid-cyan)]">{config.repoPath}</span>
+          </p>
+          <p>
+            The server doesn&apos;t report how far it is. The result appears here when the scan has
+            finished.
+          </p>
+        </div>
       )}
 
       {step === 'results' && scanResult && (
         <div className="space-y-6">
+          {config.scanType === 'quick' && (
+            <p className="text-sm text-[var(--text-muted)]">
+              A quick scan reports findings of medium severity and higher.
+            </p>
+          )}
+          {config.scanType === 'full' && (
+            <p className="text-sm text-[var(--text-muted)]">
+              A full scan looks up the packages in lock files, not the code. The server doesn&apos;t
+              say when it couldn&apos;t look up a package.
+            </p>
+          )}
           <FindingsSummary result={scanResult} />
           <ReportExporter result={scanResult} />
         </div>

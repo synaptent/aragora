@@ -8,9 +8,9 @@ interface Finding {
   description: string;
   category: string;
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
-  confidence: number;
+  confidence?: number;
   file_path: string;
-  line_number: number;
+  line_number?: number;
   code_snippet?: string;
   cwe_id?: string;
   recommendation?: string;
@@ -20,7 +20,8 @@ interface ScanResult {
   scan_id: string;
   status: string;
   repository: string;
-  files_scanned: number;
+  files_scanned?: number;
+  packages_found?: number;
   lines_scanned?: number;
   risk_score?: number;
   summary: {
@@ -67,6 +68,8 @@ const EXPORT_FORMATS: Array<{ id: ExportFormat; name: string; description: strin
 ];
 
 export function ReportExporter({ result }: ReportExporterProps) {
+  const checkedLabel = result.packages_found === undefined ? 'Files Scanned' : 'Packages Found';
+  const checkedCount = result.packages_found ?? result.files_scanned ?? '-';
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -82,9 +85,9 @@ export function ReportExporter({ result }: ReportExporterProps) {
       `"${f.title.replace(/"/g, '""')}"`,
       f.category,
       `"${f.file_path}"`,
-      f.line_number.toString(),
+      f.line_number ?? '',
       f.cwe_id || '',
-      (f.confidence * 100).toFixed(0) + '%',
+      f.confidence === undefined ? '' : (f.confidence * 100).toFixed(0) + '%',
       `"${f.description.replace(/"/g, '""')}"`,
     ]);
     return [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
@@ -148,7 +151,7 @@ export function ReportExporter({ result }: ReportExporterProps) {
     lines.push('');
     lines.push(`**Scan ID:** ${result.scan_id}`);
     lines.push(`**Repository:** ${result.repository}`);
-    lines.push(`**Files Scanned:** ${result.files_scanned}`);
+    lines.push(`**${checkedLabel}:** ${checkedCount}`);
     if (result.lines_scanned) {
       lines.push(`**Lines Analyzed:** ${result.lines_scanned.toLocaleString()}`);
     }
@@ -183,8 +186,11 @@ export function ReportExporter({ result }: ReportExporterProps) {
         lines.push(`### ${finding.id}: ${finding.title}`);
         lines.push('');
         lines.push(`**Severity:** ${finding.severity.toUpperCase()}`);
-        lines.push(`**Confidence:** ${Math.round(finding.confidence * 100)}%`);
-        lines.push(`**Location:** \`${finding.file_path}:${finding.line_number}\``);
+        if (finding.confidence !== undefined) {
+          lines.push(`**Confidence:** ${Math.round(finding.confidence * 100)}%`);
+        }
+        const line = finding.line_number ? `:${finding.line_number}` : '';
+        lines.push(`**Location:** \`${finding.file_path}${line}\``);
         if (finding.cwe_id) {
           lines.push(`**CWE:** ${finding.cwe_id}`);
         }
@@ -318,9 +324,9 @@ export function ReportExporter({ result }: ReportExporterProps) {
         </div>
         <div>
           <div className="text-sm font-theme-data text-[var(--acid-cyan)]">
-            {result.files_scanned}
+            {checkedCount}
           </div>
-          <div className="text-xs text-[var(--text-muted)]">Files Scanned</div>
+          <div className="text-xs text-[var(--text-muted)]">{checkedLabel}</div>
         </div>
       </div>
     </div>
