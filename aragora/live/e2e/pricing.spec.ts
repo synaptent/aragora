@@ -102,7 +102,7 @@ test.describe('Pricing Page', () => {
 
       // Plans should still be visible on mobile
       await expect(page.locator('text=/FREE|Free/').first()).toBeVisible({ timeout: 10000 });
-      await expect(page.locator('text=/PROFESSIONAL|Professional|Pro/i').first()).toBeVisible();
+      await expect(page.getByRole('heading', { name: /^\[?Pro\]?$/i })).toBeVisible();
     });
 
     test('should have scrollable plan cards on mobile', async ({ page, aragoraPage }) => {
