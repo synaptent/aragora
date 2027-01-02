@@ -21,6 +21,12 @@ _current_task_id: contextvars.ContextVar[str] = contextvars.ContextVar(
     "current_task_id", default=""
 )
 
+# The debate id that viewers subscribe to, for work running on behalf of a debate.
+# The stream emitter is shared by concurrent debates, so it cannot hold this itself.
+_current_stream_debate_id: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "current_stream_debate_id", default=""
+)
+
 
 @contextmanager
 def streaming_task_context(task_id: str) -> Generator[None, None, None]:
@@ -45,4 +51,28 @@ def get_current_task_id() -> str:
     return _current_task_id.get()
 
 
-__all__ = ["streaming_task_context", "get_current_task_id"]
+@contextmanager
+def streaming_debate_context(debate_id: str) -> Generator[None, None, None]:
+    """Label stream events emitted inside this block with ``debate_id``.
+
+    Tasks created inside the block inherit the label. Plain thread pool
+    submissions do not, so a debate worker must enter the block itself.
+    """
+    token = _current_stream_debate_id.set(debate_id)
+    try:
+        yield
+    finally:
+        _current_stream_debate_id.reset(token)
+
+
+def get_current_stream_debate_id() -> str:
+    """Get the debate id to label stream events with, or an empty string."""
+    return _current_stream_debate_id.get()
+
+
+__all__ = [
+    "streaming_task_context",
+    "get_current_task_id",
+    "streaming_debate_context",
+    "get_current_stream_debate_id",
+]

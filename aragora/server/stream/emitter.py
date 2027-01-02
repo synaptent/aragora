@@ -16,6 +16,7 @@ from typing import Any
 from collections.abc import Callable
 
 from aragora.config import MAX_EVENT_QUEUE_SIZE
+from aragora.events.context import get_current_stream_debate_id
 from aragora.events.types import (
     AudienceMessage,
     StreamEvent,
@@ -296,7 +297,11 @@ class SyncEventEmitter:
         self._seq_lock = threading.Lock()  # Thread-safe sequence assignment
 
     def set_loop_id(self, loop_id: str) -> None:
-        """Set the loop_id to attach to all emitted events."""
+        """Set the default loop_id for events that carry none.
+
+        Only for emitters that serve a single loop. On an emitter shared by
+        concurrent debates, use ``streaming_debate_context`` instead.
+        """
         self._loop_id = loop_id
 
     def reset_sequences(self) -> None:
@@ -312,9 +317,8 @@ class SyncEventEmitter:
         - seq: Global sequence across all events
         - agent_seq: Per-agent sequence for token stream integrity
         """
-        # Add loop_id to event if not already set
-        if self._loop_id and not event.loop_id:
-            event.loop_id = self._loop_id
+        if not event.loop_id:
+            event.loop_id = get_current_stream_debate_id() or self._loop_id
 
         # Warn on TOKEN events with empty task_id (can cause text interleaving)
         if event.type.name.startswith("TOKEN") and not event.task_id:
@@ -401,7 +405,8 @@ class SyncEventEmitter:
                 data=dict(data),
                 round=round_num,
                 agent=agent,
-                loop_id=debate_id,
+                # Components may pass the engine's internal id, which viewers never see.
+                loop_id=get_current_stream_debate_id() or debate_id,
                 correlation_id=correlation_id or "",
             )
         )

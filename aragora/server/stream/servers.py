@@ -68,6 +68,8 @@ from .debate_executor import (
 from .servers_ws_handler import WebSocketHandlerMixin
 from .servers_route_registration import RouteRegistrationMixin
 
+from aragora.events.context import streaming_debate_context
+
 # Import centralized config
 from aragora.config import (
     DB_INSIGHTS_PATH,
@@ -513,19 +515,20 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         org_id: str = "",
     ) -> None:
         """Execute a debate in a background thread. Delegates to debate_executor."""
-        execute_debate_thread(
-            debate_id=debate_id,
-            question=question,
-            agents_str=agents_str,
-            rounds=rounds,
-            consensus=consensus,
-            trending_topic=trending_topic,
-            emitter=self.emitter,
-            user_id=user_id,
-            org_id=org_id,
-            on_arena_created=self._on_arena_created,
-            on_arena_finished=self._on_arena_finished,
-        )
+        with streaming_debate_context(debate_id):
+            execute_debate_thread(
+                debate_id=debate_id,
+                question=question,
+                agents_str=agents_str,
+                rounds=rounds,
+                consensus=consensus,
+                trending_topic=trending_topic,
+                emitter=self.emitter,
+                user_id=user_id,
+                org_id=org_id,
+                on_arena_created=self._on_arena_created,
+                on_arena_finished=self._on_arena_finished,
+            )
 
     def _on_arena_created(self, arena: Any) -> None:
         """Wire the TTS event bridge to the arena's event bus.
@@ -697,9 +700,6 @@ class AiohttpUnifiedServer(  # type: ignore[misc,override]
         # Periodic cleanup of stale debates (every 100 debates)
         if increment_cleanup_counter():
             _cleanup_stale_debates_stream()
-
-        # Set loop_id on emitter so events are tagged
-        self.emitter.set_loop_id(debate_id)
 
         # Use thread pool to prevent unbounded thread creation
         executor = get_debate_executor()

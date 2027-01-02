@@ -106,6 +106,7 @@ def wrap_agent_for_streaming(agent: Any, emitter: SyncEventEmitter, debate_id: s
                     "timestamp": datetime.now().isoformat(),
                 },
                 agent=agent.name,
+                loop_id=debate_id,
                 task_id=task_id,
             )
         )
@@ -125,6 +126,7 @@ def wrap_agent_for_streaming(agent: Any, emitter: SyncEventEmitter, debate_id: s
                             "token": token,
                         },
                         agent=agent.name,
+                        loop_id=debate_id,
                         task_id=task_id,
                     )
                 )
@@ -148,6 +150,7 @@ def wrap_agent_for_streaming(agent: Any, emitter: SyncEventEmitter, debate_id: s
                         "full_response": full_response,
                     },
                     agent=agent.name,
+                    loop_id=debate_id,
                     task_id=task_id,
                 )
             )
@@ -178,6 +181,7 @@ def wrap_agent_for_streaming(agent: Any, emitter: SyncEventEmitter, debate_id: s
                         "full_response": full_response,
                     },
                     agent=agent.name,
+                    loop_id=debate_id,
                     task_id=task_id,
                 )
             )
