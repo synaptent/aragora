@@ -290,8 +290,6 @@ class RouteRegistrationMixin:
 
     async def start(self) -> None:
         """Start the unified HTTP+WebSocket server."""
-        import aiohttp.web as web
-
         # Initialize error monitoring (no-op if SENTRY_DSN not set)
         try:
             from aragora.server.error_monitoring import init_monitoring
@@ -302,14 +300,25 @@ class RouteRegistrationMixin:
             pass  # sentry-sdk not installed
 
         from aragora.server.startup.accounts import open_accounts
-        from aragora.server.stream.sign_in import (
-            register_local_accounts,
-            unreadable_accounts_answer_503,
-        )
+        from aragora.server.stream.sign_in import register_local_accounts
+        from aragora.tenancy.membership import register_user_store, registered_user_store
 
+        local_accounts = None
         accounts_database = await open_accounts()
-        if self.nomic_dir:
-            await asyncio.to_thread(register_local_accounts, self.nomic_dir)
+        try:
+            if self.nomic_dir:
+                local_accounts = await asyncio.to_thread(register_local_accounts, self.nomic_dir)
+            await self._serve()
+        finally:
+            if accounts_database:
+                await asyncio.to_thread(accounts_database.stop)
+            if local_accounts is not None and registered_user_store() is local_accounts:
+                register_user_store(None)
+
+    async def _serve(self) -> None:
+        import aiohttp.web as web
+
+        from aragora.server.stream.sign_in import unreadable_accounts_answer_503
 
         self._running = True
 
@@ -405,8 +414,6 @@ class RouteRegistrationMixin:
         finally:
             self._running = False
             await runner.cleanup()
-            if accounts_database:
-                await asyncio.to_thread(accounts_database.stop)
 
     def stop(self) -> None:
         """Stop the server."""

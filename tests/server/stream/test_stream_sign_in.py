@@ -34,13 +34,14 @@ EVERY_REFUSAL = [
     web.HTTPForbidden,
     web.HTTPInternalServerError,
 ]
+DATA_FOLDERS = ("ARAGORA_DATA_DIR", "ARAGORA_NOMIC_DIR")
 
 
 @pytest.fixture(autouse=True)
 def _no_leftover_stores(monkeypatch):
     monkeypatch.setenv("ARAGORA_JWT_SECRET", "stream-server-test-secret-" + "s" * 32)
     monkeypatch.setattr(jwt_config, "_jwt_secret_cache", None)
-    for name in ("DATABASE_URL", "ARAGORA_POSTGRES_DSN", "ARAGORA_DB_BACKEND"):
+    for name in ("DATABASE_URL", "ARAGORA_POSTGRES_DSN", "ARAGORA_DB_BACKEND", *DATA_FOLDERS):
         monkeypatch.delenv(name, raising=False)
     register_user_store(None)
     reset_user_store()
@@ -197,6 +198,51 @@ async def test_server_reads_the_accounts_in_its_own_folder(tmp_path, accounts):
     assert await start_debate(tmp_path, accounts.sign_ins["jwt"]) == (401, None)
 
 
+@pytest.mark.parametrize("setting", DATA_FOLDERS)
+async def test_accounts_in_the_folder_the_settings_name(tmp_path, monkeypatch, setting, caplog):
+    own, named = Accounts(tmp_path / "own"), Accounts(tmp_path / "named")
+    monkeypatch.setenv(setting, str(tmp_path / "named"))
+    register_local_accounts(tmp_path / "own")
+    assert await start_debate(tmp_path, named.sign_ins["jwt"]) == (
+        200,
+        (named.user_id, named.org_id),
+    )
+    assert await start_debate(tmp_path, own.sign_ins["jwt"]) == (401, None)
+    assert f"Those in {own.store.db_path} are not used" in caplog.text
+
+
+async def test_no_warning_when_the_settings_name_the_servers_folder(tmp_path, monkeypatch, caplog):
+    own = Accounts(tmp_path / "own")
+    monkeypatch.setenv("ARAGORA_DATA_DIR", str(tmp_path / "own"))
+    assert register_local_accounts(tmp_path / "own").db_path == own.store.db_path
+    assert "not used" not in caplog.text
+
+
+async def test_accounts_in_the_servers_folder_when_the_named_one_has_none(tmp_path, monkeypatch):
+    own = Accounts(tmp_path / "own")
+    monkeypatch.setenv("ARAGORA_DATA_DIR", str(tmp_path / "named"))
+    assert register_local_accounts(tmp_path / "own").db_path == own.store.db_path
+
+
+async def test_named_folder_is_used_before_anyone_has_signed_up(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARAGORA_DATA_DIR", str(tmp_path / "named"))
+    store = register_local_accounts(tmp_path / "own")
+    assert store.db_path == tmp_path / "named" / "users.db"
+
+
+async def test_accounts_are_let_go_when_the_server_cannot_start(tmp_path):
+    database = MagicMock()
+    server = AiohttpUnifiedServer(host="127.0.0.1", port=0, nomic_dir=tmp_path)
+    with (
+        patch("aragora.server.startup.accounts.open_accounts", AsyncMock(return_value=database)),
+        patch("aiohttp.web.TCPSite.start", AsyncMock(side_effect=OSError("port in use"))),
+        pytest.raises(OSError, match="port in use"),
+    ):
+        await server.start()
+    database.stop.assert_called_once_with()
+    assert registered_user_store() is None
+
+
 async def test_running_server_has_the_accounts_ready(tmp_path):
     database = MagicMock()
     with patch("aragora.server.startup.accounts.open_accounts", AsyncMock(return_value=database)):
@@ -209,6 +255,7 @@ async def test_running_server_has_the_accounts_ready(tmp_path):
         server.stop()
         await running
         database.stop.assert_called_once_with()
+        assert registered_user_store() is None
 
 
 @pytest.mark.parametrize("raised", [False, True])

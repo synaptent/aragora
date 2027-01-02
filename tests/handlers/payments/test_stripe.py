@@ -1360,7 +1360,7 @@ class TestHandleStripeWebhook:
         ],
     )
     async def test_webhook_is_sent_again_while_accounts_cannot_be_read(
-        self, mock_stripe_connector, event_type, data
+        self, mock_stripe_connector, event_type, data, caplog
     ):
         event = MockStripeEvent(type=event_type)
         event.data.object._data = data
@@ -1380,6 +1380,7 @@ class TestHandleStripeWebhook:
             resp = await handle_stripe_webhook(request)
         assert _status(resp) == 503
         processed.assert_not_called()
+        assert f"send {event_type} (id={event.id}) again" in caplog.text
 
     @pytest.mark.asyncio
     async def test_webhook_idempotency_check_failure_continues(self, mock_stripe_connector):

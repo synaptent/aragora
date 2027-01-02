@@ -1258,6 +1258,11 @@ async def handle_stripe_webhook(request: web.Request) -> web.Response:
             if isinstance(handler_result, dict):
                 result_data.update(handler_result)
         except MembershipLookupError:
+            logger.warning(
+                "Accounts can't be read: asking Stripe to send %s (id=%s) again",
+                event_type,
+                event_id,
+            )
             return web_error_response("Accounts can't be read right now", 503)
         except (ValueError, KeyError, TypeError, AttributeError, RuntimeError) as e:
             # Handler failed -- record in dead letter queue, still return 200
