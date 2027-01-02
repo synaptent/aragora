@@ -33,8 +33,8 @@ Other canonical claims (manually maintained):
 | Handler modules | 580+ | handlers directory |
 | GA readiness | Pre-GA; remaining launch work is tracked in `GA_CHECKLIST.md` | `GA_CHECKLIST.md` |
 | SOC 2 readiness | 98% | compliance assessment |
-| Pricing tiers | Free / Pro / Enterprise | commercial docs |
-| BYOK model | Customers bring their own API keys | commercial docs |
+| Pricing tiers | Free / Pro (not available yet) / Enterprise | commercial docs |
+| BYOK model | Planned: customers use their own API keys on the hosted platform | commercial docs |
 | Target gross margin | 85%+ | commercial docs |
 
 ## Mission Statement

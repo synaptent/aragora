@@ -93,7 +93,7 @@ git diff $BASE_SHA | aragora review --ci --output-format json
 | 3 agents, 3 rounds | $0.12 |
 | 3 agents, 5 rounds | $0.25 |
 
-Bring your own API keys -- Aragora never marks up LLM costs.
+The CLI uses your own API keys, and you pay the providers directly.
 
 ## Troubleshooting
 

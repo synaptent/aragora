@@ -1,6 +1,6 @@
 # Aragora Pricing
 
-Aragora is open source (MIT). Use the full debate engine for free, forever. Commercial tiers add managed infrastructure, enterprise security, and compliance tooling.
+Aragora is open source (MIT). You can run the full debate engine yourself for free. The hosted platform has a Free plan. Pro is not available yet. For Enterprise, [contact sales](mailto:sales@aragora.ai).
 
 ---
 
@@ -11,7 +11,7 @@ Aragora is open source (MIT). Use the full debate engine for free, forever. Comm
 <tr>
 <th></th>
 <th align="center"><strong>Free</strong><br/>$0/mo</th>
-<th align="center"><strong>Pro</strong><br/>$49/seat/mo</th>
+<th align="center"><strong>Pro</strong><br/>$49/seat/mo<br/>Not available yet</th>
 <th align="center"><strong>Enterprise</strong><br/>Custom pricing</th>
 </tr>
 </thead>
@@ -257,14 +257,13 @@ The full `aragora-debate` standalone package is MIT-licensed with no usage limit
 - Decision receipts in Markdown format
 - Python and TypeScript SDKs
 - Demo mode with no API keys required
-- All 46 agent types (bring your own API keys)
-- BYOK model: Aragora never marks up LLM provider costs
+- All 46 agent types when you run Aragora yourself with your own provider API keys
 
 ```bash
 pip install aragora-debate
 ```
 
-### Pro -- $49/seat/month
+### Pro -- $49/seat/month (not available yet)
 
 For teams that need decision rigor, audit trails, and integrations.
 
@@ -287,7 +286,7 @@ For teams that need decision rigor, audit trails, and integrations.
 - Up to 10 tenants
 - Email support with 48-hour response time
 
-Bring your own API keys. LLM costs are billed directly by your providers -- Aragora never marks up model usage.
+Using your own provider API keys on the hosted platform is planned. It does not work yet.
 
 ### Enterprise -- Custom pricing
 
@@ -324,7 +323,7 @@ No. The `aragora-debate` package (the standalone debate engine) is MIT-licensed 
 
 ### Do I need API keys from LLM providers?
 
-Yes. Aragora orchestrates models from Anthropic, OpenAI, Google, xAI, Mistral, and others. You bring your own API keys and pay providers directly. Demo mode (`--demo` or `create_agent("mock", ...)`) works without keys for evaluation.
+If you run Aragora yourself, yes. You set your own API keys for Anthropic, OpenAI, Google, xAI, Mistral, and others, and pay the providers directly. Using your own keys on the hosted platform is planned. Demo mode (`--demo` or `create_agent("mock", ...)`) works without keys for evaluation.
 
 ### What counts as a "debate"?
 
@@ -364,7 +363,7 @@ We run a dedicated Aragora instance on your cloud account (AWS, GCP, or Azure). 
 
 ### How does EU AI Act compliance work?
 
-Aragora generates Article 12 (Record-Keeping), Article 13 (Transparency), and Article 14 (Human Oversight) compliance artifact bundles from your decision receipts. These are audit-ready documents for conformity assessment under the EU AI Act (enforcement begins August 2, 2026). Available on Pro and Enterprise tiers.
+Aragora generates Article 12 (Record-Keeping), Article 13 (Transparency), and Article 14 (Human Oversight) compliance artifact bundles from your decision receipts. These are audit-ready documents for conformity assessment under the EU AI Act (enforcement begins August 2, 2026). Included in the Pro and Enterprise plans.
 
 ### Can I self-host?
 
@@ -372,13 +371,13 @@ Yes. Enterprise customers can deploy on their own infrastructure with Docker Com
 
 ### How does pricing work for teams?
 
-Pro is priced per seat at $49/month. A "seat" is a user account that can run debates, code reviews, and access the API. Read-only access (viewing receipts, dashboards) does not require a seat.
+Pro is not available yet. Its price is $49 per seat per month. A "seat" is a user account that can run debates, code reviews, and access the API. Read-only access (viewing receipts, dashboards) does not require a seat.
 
 ---
 
 ## Compare Plans At a Glance
 
-|  | **Free** | **Pro** | **Enterprise** |
+|  | **Free** | **Pro** (not available yet) | **Enterprise** |
 |---|:---:|:---:|:---:|
 | Debates/month | 10 | Unlimited | Unlimited |
 | Agents per debate | 3 | 10 | Unlimited |

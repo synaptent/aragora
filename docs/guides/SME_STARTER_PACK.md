@@ -15,7 +15,7 @@ The SME (Small/Medium Enterprise) Starter Pack provides a streamlined onboarding
 - **Company Size:** 5-50 employees
 - **Decision Types:** Team decisions, project planning, vendor selection, policy changes
 - **Technical Level:** Low to moderate (no engineering required)
-- **Budget:** $49-500/month (Pro tier: $49/seat/month)
+- **Budget:** $0 on the Free plan. Pro ($49/seat/month) is not available yet
 
 ## Success Metrics
 
@@ -160,20 +160,15 @@ Real-time visibility into:
 
 ---
 
-## Pricing Tiers (Proposed)
+## Pricing
 
-| Tier | Users | Debates/mo | Price |
-|------|-------|------------|-------|
-| Starter | 5 | 50 | $99/mo |
-| Team | 15 | 200 | $249/mo |
-| Business | 50 | Unlimited | $499/mo |
+| Plan | Debates/mo | Price |
+|------|------------|-------|
+| Free | 10 | $0 |
+| Pro (not available yet) | Unlimited | $49/seat/mo |
+| Enterprise | Unlimited | Custom |
 
-All tiers include:
-- All 4 integrations
-- All workflow templates
-- Decision receipts
-- Usage dashboard
-- Email support
+[Aragora Pricing](../strategy/PRICING.md) lists what each plan includes.
 
 ---
 
@@ -335,15 +330,14 @@ Configure budget webhooks for external monitoring:
 | Debate timeout | Check agent availability, retry with fewer agents |
 | Low confidence result | Add more context, increase rounds |
 | Integration disconnected | Re-authorize OAuth in settings |
-| Budget exceeded | Upgrade tier or wait for monthly reset |
+| Budget exceeded | Raise the monthly cap |
 
 ### Support Channels
 
-| Tier | Support Level | Response Time |
-|------|---------------|---------------|
-| Starter | Email | 48h business hours |
-| Team | Email + Chat | 24h business hours |
-| Business | Email + Chat + Priority | 4h business hours |
+| Plan | Support |
+|------|---------|
+| Free | GitHub Issues |
+| Enterprise | As agreed in the contract |
 
 ### Escalation Path
 

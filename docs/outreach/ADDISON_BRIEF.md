@@ -31,10 +31,10 @@ Build a polished user journey from "what is this?" to "I'm trying it" on aragora
    - Use copy from `docs/outreach/DESIGN_PARTNER_ONEPAGER.md` in the repo
 
 2. **Pricing page** (`/pricing/`)
-   - 3 tiers: Starter ($49/mo), Professional ($149/mo), Enterprise (custom)
+   - 3 plans: Free, Pro ($49/seat/mo, not available yet), Enterprise (custom)
    - Feature comparison table
-   - CTA to Stripe checkout (we'll provide the Stripe integration)
-   - Use structure from `docs/strategy/PRICING_HYPOTHESES.md`
+   - No buy or trial button for Pro until it is available
+   - Use structure from `docs/strategy/PRICING.md`
 
 3. **Signup/onboarding flow** (`/signup/` → `/get-started/`)
    - Clean signup form (email + password, or SSO)

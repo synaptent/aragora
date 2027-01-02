@@ -40,12 +40,17 @@ export STRIPE_PRICE_ENTERPRISE="price_xxx"
 
 ## Subscription Tiers
 
-| Tier | Debates/Month | Users | API Access | Price |
-|------|---------------|-------|------------|-------|
-| FREE | 10 | 1 | No | $0 |
-| STARTER | 50 | 2 | No | $99/mo |
-| PROFESSIONAL | 200 | 10 | Yes | $299/mo |
-| ENTERPRISE | Unlimited | Unlimited | Yes | $999/mo |
+The hosted platform has a Free plan. Enterprise is arranged with [sales](mailto:sales@aragora.ai).
+Pro is not available yet. [Aragora Pricing](../strategy/PRICING.md) lists the plans and prices.
+
+The code has these tiers. `STARTER` and `PROFESSIONAL` are not for sale.
+
+| Tier | Debates/Month | Users | API Access |
+|------|---------------|-------|------------|
+| FREE | 10 | 1 | No |
+| STARTER | 100 | 5 | Yes |
+| PROFESSIONAL | 1,000 | 25 | Yes |
+| ENTERPRISE | Unlimited | Unlimited | Yes |
 
 ### Tier Features
 
@@ -54,7 +59,7 @@ from aragora.billing.models import SubscriptionTier, TIER_LIMITS
 
 # Get limits for a tier
 limits = TIER_LIMITS[SubscriptionTier.PROFESSIONAL]
-print(limits.debates_per_month)  # 200
+print(limits.debates_per_month)  # 1000
 print(limits.api_access)         # True
 print(limits.all_agents)         # True
 ```
@@ -266,8 +271,8 @@ org = Organization(
 )
 
 # Check limits
-print(org.limits.debates_per_month)  # 200
-print(org.debates_remaining)          # 200 (at start of month)
+print(org.limits.debates_per_month)  # 1000
+print(org.debates_remaining)          # 1000 (none used yet)
 print(org.is_at_limit)               # False
 ```
 
@@ -278,7 +283,7 @@ print(org.is_at_limit)               # False
 if org.increment_debates():
     print("Debate started")
 else:
-    print("At limit - upgrade required")
+    print("At the debate limit")
 
 # Reset monthly usage (call at billing cycle)
 org.reset_monthly_usage()
