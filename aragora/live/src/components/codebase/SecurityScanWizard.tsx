@@ -3,7 +3,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { ServerJobError, startServerJob, waitForServerJob } from '@/lib/serverJob';
 import { NoResultNotice } from '@/components/shared/NoResultNotice';
-import { ScanProgressView } from './ScanProgressView';
 import { FindingsSummary } from './FindingsSummary';
 import { ReportExporter } from './ReportExporter';
 
@@ -23,7 +22,8 @@ interface ScanResult {
   scan_id: string;
   status: 'completed';
   repository: string;
-  files_scanned: number;
+  files_scanned?: number;
+  packages_found?: number;
   lines_scanned?: number;
   risk_score?: number;
   summary: {
@@ -42,9 +42,9 @@ interface Finding {
   description: string;
   category: string;
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
-  confidence: number;
+  confidence?: number;
   file_path: string;
-  line_number: number;
+  line_number?: number;
   code_snippet?: string;
   cwe_id?: string;
   recommendation?: string;
@@ -60,7 +60,7 @@ const SCAN_TYPES: Array<{ id: ScanType; name: string; description: string; icon:
   {
     id: 'full',
     name: 'Full Scan',
-    description: 'Comprehensive dependency + code analysis (~2-5 minutes)',
+    description: 'Check the packages in your lock files for known vulnerabilities (~2-5 minutes)',
     icon: '🔍',
   },
   {
@@ -71,6 +71,55 @@ const SCAN_TYPES: Array<{ id: ScanType; name: string; description: string; icon:
   },
 ];
 
+type Entry = Record<string, string | undefined>;
+
+/** A full scan lists vulnerabilities under each package, a secrets scan lists secrets. */
+function listFindings(scan: Record<string, unknown>): unknown {
+  if (Array.isArray(scan.secrets)) {
+    return scan.secrets.map((secret: Entry) => ({
+      id: secret.commit_sha ? `${secret.id} (${secret.commit_sha.slice(0, 8)})` : secret.id,
+      title: `Secret: ${secret.secret_type?.replace(/_/g, ' ')}`,
+      description: secret.is_in_history ? 'Found in the git history.' : 'Found in a current file.',
+      category: 'secret',
+      severity: secret.severity,
+      confidence: secret.confidence,
+      file_path: secret.file_path,
+      line_number: secret.line_number,
+      // Not context_line: it hides only this secret, and a line can hold a second one.
+      code_snippet: secret.matched_text,
+      recommendation: secret.remediation,
+    }));
+  }
+  if (Array.isArray(scan.dependencies)) {
+    return scan.dependencies.flatMap((found: Entry & { vulnerabilities: Entry[] }) =>
+      found.vulnerabilities.map((entry) => ({
+        id: `${entry.id} (${found.name} ${found.version})`,
+        title: entry.severity === 'unknown' ? `${entry.title} (severity not rated)` : entry.title,
+        severity: entry.severity === 'unknown' ? 'info' : entry.severity,
+        description: entry.description,
+        category: 'dependency',
+        file_path: found.file_path,
+        recommendation:
+          entry.recommended_version && `Update ${found.name} to ${entry.recommended_version}.`,
+      }))
+    );
+  }
+  return scan.findings;
+}
+
+/** A quick scan counts as "high", the other scans as "high_count". Neither counts unrated ones. */
+function readCounts(summary: unknown, findings: Finding[]): unknown {
+  const counts = (summary ?? {}) as Record<string, unknown>;
+  if (!('high_count' in counts)) return summary;
+  return {
+    critical: counts.critical_count,
+    high: counts.high_count,
+    medium: counts.medium_count,
+    low: counts.low_count,
+    info: findings.filter((finding) => finding.severity === 'info').length,
+  };
+}
+
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
 
 function hasSeverityCounts(summary: unknown): summary is ScanResult['summary'] {
@@ -80,22 +129,31 @@ function hasSeverityCounts(summary: unknown): summary is ScanResult['summary'] {
   );
 }
 
+const numberIn = (value: unknown) => (typeof value === 'number' ? value : undefined);
+
 /** Turn a finished scan into a result, or throw when the answer doesn't contain one. */
 function readScanResult(scan: Record<string, unknown>, repoPath: string): ScanResult {
   if (scan.status === 'failed') throw new ServerJobError('The scan failed on the server.');
 
-  const { scan_id: scanId, files_scanned: filesScanned, summary, findings } = scan;
+  const { scan_id: scanId } = scan;
+  const files = numberIn(scan.files_scanned);
+  const packages = Array.isArray(scan.dependencies) ? scan.dependencies.length : undefined;
+  const findings = listFindings(scan);
+  const summary = Array.isArray(findings) && readCounts(scan.summary, findings);
   if (
     scan.status !== 'completed' ||
     typeof scanId !== 'string' ||
-    typeof filesScanned !== 'number' ||
+    (packages ?? files) === undefined ||
     !hasSeverityCounts(summary) ||
     !Array.isArray(findings)
   ) {
     throw new ServerJobError("The server's answer didn't include the scan's findings.");
   }
-  if (filesScanned === 0) {
+  if (files === 0) {
     throw new ServerJobError('The server found no files to scan. Check the repository path.');
+  }
+  if (packages === 0) {
+    throw new ServerJobError('The server found no packages to look up. Check the repository path.');
   }
   const counted = SEVERITIES.reduce((total, level) => total + (summary[level] ?? 0), 0);
   if (counted !== findings.length) {
@@ -106,9 +164,10 @@ function readScanResult(scan: Record<string, unknown>, repoPath: string): ScanRe
     scan_id: scanId,
     repository: typeof scan.repository === 'string' ? scan.repository : repoPath,
     status: 'completed',
-    files_scanned: filesScanned,
-    lines_scanned: typeof scan.lines_scanned === 'number' ? scan.lines_scanned : undefined,
-    risk_score: typeof scan.risk_score === 'number' ? scan.risk_score : undefined,
+    files_scanned: files,
+    packages_found: packages,
+    lines_scanned: numberIn(scan.lines_scanned),
+    risk_score: numberIn(scan.risk_score),
     summary,
     findings: findings as Finding[],
   };
@@ -231,7 +290,19 @@ export function SecurityScanWizard() {
       )}
 
       {step === 'scanning' && (
-        <ScanProgressView repoPath={config.repoPath} />
+        <div
+          role="status"
+          className="bg-[var(--surface)] border border-[var(--border)] rounded p-6 space-y-4 text-sm text-[var(--text-muted)]"
+        >
+          <h3 className="text-lg font-theme-data text-[var(--acid-green)] animate-pulse">Scanning...</h3>
+          <p className="break-words">
+            Repository: <span className="text-[var(--acid-cyan)]">{config.repoPath}</span>
+          </p>
+          <p>
+            The server doesn&apos;t report how far it is. The result appears here when the scan has
+            finished.
+          </p>
+        </div>
       )}
 
       {step === 'results' && scanResult && (
@@ -239,6 +310,12 @@ export function SecurityScanWizard() {
           {config.scanType === 'quick' && (
             <p className="text-sm text-[var(--text-muted)]">
               A quick scan reports findings of medium severity and higher.
+            </p>
+          )}
+          {config.scanType === 'full' && (
+            <p className="text-sm text-[var(--text-muted)]">
+              A full scan looks up the packages in lock files, not the code. The server doesn&apos;t
+              say when it couldn&apos;t look up a package.
             </p>
           )}
           <FindingsSummary result={scanResult} />

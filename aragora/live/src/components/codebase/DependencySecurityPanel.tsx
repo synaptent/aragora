@@ -166,6 +166,7 @@ export function DependencySecurityPanel({
 
       const data = await res.json();
       if (data.status === 'success') {
+        if (!Array.isArray(data.data?.conflicts)) throw new Error('No list of conflicts');
         setLicenseConflicts(data.data.conflicts);
         setActiveTab('licenses');
       } else {

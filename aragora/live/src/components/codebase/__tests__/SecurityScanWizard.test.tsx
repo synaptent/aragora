@@ -23,6 +23,52 @@ const completed = {
   findings: [finding],
 };
 
+const counts = { critical_count: 0, high_count: 0, medium_count: 0, low_count: 0 };
+
+const fullScan = {
+  scan_id: 'scan_1',
+  repository: '/srv/sample',
+  status: 'completed',
+  error: null,
+  dependencies: [
+    {
+      name: 'left-pad',
+      version: '1.0.0',
+      file_path: 'package-lock.json',
+      vulnerabilities: [
+        { id: 'GHSA-1', title: 'Slow input', description: 'A', severity: 'high', recommended_version: '1.0.1' },
+        { id: 'GHSA-2', title: 'Odd input', description: 'B', severity: 'unknown', recommended_version: null },
+      ],
+    },
+    { name: 'other', version: '2.0.0', file_path: 'package-lock.json', vulnerabilities: [] },
+  ],
+  vulnerabilities: [],
+  summary: { total_dependencies: 2, vulnerable_dependencies: 1, ...counts, high_count: 1 },
+};
+
+const secret = {
+  id: 'ab12',
+  secret_type: 'github_token',
+  file_path: 'deploy.env',
+  line_number: 7,
+  matched_text: 'gh**********xy',
+  context_line: 'TOKEN=gh**********xy OTHER=in-the-clear',
+  severity: 'critical',
+  confidence: 0.95,
+  commit_sha: null,
+  is_in_history: false,
+  remediation: 'Revoke the token',
+};
+
+const secretsScan = {
+  scan_id: 'secrets_1',
+  repository: 'sample',
+  status: 'completed',
+  files_scanned: 12,
+  secrets: [secret, { ...secret, commit_sha: '0123456789', is_in_history: true }],
+  summary: { total_secrets: 2, ...counts, critical_count: 2 },
+};
+
 const none = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
 
 const answer = (body: unknown, status = 200) => ({
@@ -71,7 +117,10 @@ describe('SecurityScanWizard', () => {
     ['"success: false"', answer({ success: false, error: 'x' }), /couldn't do this/],
     ['a failed scan', answer({ ...completed, success: true, status: 'failed' }), /failed on the server/],
     ['no findings list', answer({ ...completed, findings: undefined }), /didn't include/],
-    ['no counts', answer({ ...completed, summary: { high_count: 2 } }), /didn't include/],
+    ['no counts', answer({ ...completed, summary: { high_count: 1 } }), /didn't include/],
+    ['no packages', answer({ ...fullScan, dependencies: [] }), /no packages to look up/],
+    ['another scan', answer({ error: 'x' }, 409), /already working on one/],
+    ['a path it does not accept', answer({ error: 'x' }, 400), /didn't accept/],
     ['no files', answer({ ...completed, files_scanned: 0, summary: none, findings: [] }), /no files to scan/],
     ['counts that differ', answer({ ...completed, summary: { ...none, high: 18 } }), /don't match/],
   ])('shows no result and no download after %s', async (_name, response, reason) => {
@@ -110,16 +159,39 @@ describe('SecurityScanWizard', () => {
     fetchMock
       .mockResolvedValueOnce(answer(running))
       .mockResolvedValueOnce(answer({}, 502))
+      .mockResolvedValueOnce(answer({}, 429))
       .mockResolvedValueOnce(answer({ success: true, data: { scan_result: { status: 'running' } } }))
-      .mockResolvedValueOnce(answer({ success: true, data: { scan_result: completed } }));
+      .mockResolvedValueOnce(answer({ success: true, data: { scan_result: secretsScan } }));
     await startScan(/secrets scan/i);
-    await wait(15000);
+    await wait(20000);
     expect(fetchMock).toHaveBeenLastCalledWith('/api/v1/codebase/default/scan/secrets/secrets_1');
     expect(screen.getByText(/scan complete/i)).toBeInTheDocument();
+    expect(screen.getByText('Critical (2)')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('ab12 (01234567)'));
+    expect(screen.getByText('Found in the git history.')).toBeInTheDocument();
+    expect(screen.getByText('gh**********xy')).toBeInTheDocument();
+    expect(screen.queryByText(/in-the-clear/)).not.toBeInTheDocument();
   });
 
-  it('says when there was no result in time', async () => {
-    fetchMock.mockResolvedValue(answer({ success: true, scan_id: 'scan_1', status: 'running' }));
+  it('shows the vulnerable packages of a full scan', async () => {
+    fetchMock.mockResolvedValue(answer({ success: true, data: { ...fullScan } }));
+    await startScan(/full scan/i);
+    expect(screen.getAllByText('Packages Found')[0].parentElement).toHaveTextContent('2');
+    expect(screen.queryByText('Files Scanned')).not.toBeInTheDocument();
+    expect(screen.getByText(/looks up the packages in lock files, not the code/)).toBeInTheDocument();
+    expect(screen.getByText('High (1)')).toBeInTheDocument();
+    expect(screen.getByText('Odd input (severity not rated)')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('GHSA-1 (left-pad 1.0.0)'));
+    expect(screen.getByText('Update left-pad to 1.0.1.')).toBeInTheDocument();
+    expect(screen.queryByText(/NaN|undefined|null/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['no scan finishes', () => Promise.resolve(answer({ status: 'running' }))],
+    ['no request is answered', () => new Promise(() => {})],
+  ])('says when there was no result in time because %s', async (_name, reply) => {
+    fetchMock.mockImplementation(reply);
+    fetchMock.mockResolvedValueOnce(answer({ success: true, scan_id: 'scan_1', status: 'running' }));
     await startScan(/full scan/i);
     await wait(5 * 60 * 1000);
     expectNoResult(/no result within 5 minutes/);

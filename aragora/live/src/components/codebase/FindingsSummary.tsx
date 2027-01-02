@@ -8,9 +8,9 @@ interface Finding {
   description: string;
   category: string;
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
-  confidence: number;
+  confidence?: number;
   file_path: string;
-  line_number: number;
+  line_number?: number;
   code_snippet?: string;
   cwe_id?: string;
   recommendation?: string;
@@ -20,7 +20,8 @@ interface ScanResult {
   scan_id: string;
   status: string;
   repository: string;
-  files_scanned: number;
+  files_scanned?: number;
+  packages_found?: number;
   lines_scanned?: number;
   risk_score?: number;
   summary: {
@@ -94,8 +95,8 @@ export function FindingsSummary({ result }: FindingsSummaryProps) {
         {/* Stats Grid */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
           <StatCard
-            label="Files Scanned"
-            value={result.files_scanned}
+            label={result.packages_found === undefined ? 'Files Scanned' : 'Packages Found'}
+            value={result.packages_found ?? result.files_scanned ?? '-'}
             color="text-[var(--acid-cyan)]"
           />
           {result.lines_scanned && (
@@ -210,17 +211,17 @@ export function FindingsSummary({ result }: FindingsSummaryProps) {
                         </div>
                         <h5 className="font-theme-data text-sm text-[var(--text)]">{finding.title}</h5>
                         <p className="text-xs text-[var(--text-muted)] mt-1">
-                          {finding.file_path}:{finding.line_number}
+                          {finding.file_path}{finding.line_number ? `:${finding.line_number}` : ''}
                         </p>
                       </div>
                       <div className="flex items-center gap-3">
-                        <div className="text-right">
+                        <div className={finding.confidence === undefined ? 'hidden' : 'text-right'}>
                           <div className="text-xs text-[var(--text-muted)]">Confidence</div>
                           <div className={`text-sm font-theme-data ${
-                            finding.confidence >= 0.9 ? 'text-green-400' :
-                            finding.confidence >= 0.7 ? 'text-yellow-400' : 'text-red-400'
+                            (finding.confidence ?? 0) >= 0.9 ? 'text-green-400' :
+                            (finding.confidence ?? 0) >= 0.7 ? 'text-yellow-400' : 'text-red-400'
                           }`}>
-                            {Math.round(finding.confidence * 100)}%
+                            {Math.round((finding.confidence ?? 0) * 100)}%
                           </div>
                         </div>
                         <span className="text-[var(--text-muted)]">
