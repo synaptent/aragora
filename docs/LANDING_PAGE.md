@@ -194,9 +194,9 @@ Multi-agent debate is not a marketing claim -- it is a research-validated approa
 
 ## Open Source, No Lock-In
 
-Aragora is MIT-licensed. The full debate engine, all 46 agent types, the CLI, the SDKs, and the API are open source. You bring your own API keys from any supported provider -- Aragora never marks up LLM costs.
+Aragora is MIT-licensed. The full debate engine, all 46 agent types, the CLI, the SDKs, and the API are open source. When you run it yourself, you use your own API keys from any supported provider and pay the providers directly.
 
-Commercial tiers add managed infrastructure, enterprise security, and compliance tooling for teams that need it.
+The hosted platform has a Free plan. Pro is not available yet. For Enterprise, [contact sales](mailto:sales@aragora.ai).
 
 ---
 

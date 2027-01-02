@@ -42,7 +42,7 @@ For teams shipping high-stakes software.
 
 **Best for:** Engineering teams, SMBs (5-50 people)
 
-[Start Free Trial]
+Not available yet
 
 ---
 
@@ -75,19 +75,20 @@ Everything in Pro, plus:
 
 ---
 
-## BYOK Model
+## Running Aragora Yourself
 
-Aragora uses a **Bring Your Own Key** model. You use your own LLM provider API keys (Anthropic, OpenAI, Google, etc.). Aragora does not mark up LLM costs.
+On your own server you use your own LLM provider API keys (Anthropic, OpenAI, Google, etc.) and pay the providers directly.
 
 - **Cost per debate:** $0.05-$0.30 depending on model mix (billed by your LLM providers)
 - **Demo mode:** Free, no API keys needed
-- **No hidden costs:** Infrastructure is included in the subscription
+
+Using your own keys on the hosted platform is planned.
 
 ---
 
 ## Enterprise Features Comparison
 
-| Feature | Free | Pro | Enterprise |
+| Feature | Free | Pro (not available yet) | Enterprise |
 |---|:---:|:---:|:---:|
 | Debates/month | 10 | Unlimited | Unlimited |
 | Agents per debate | 3 | 10 | Unlimited |
@@ -118,24 +119,16 @@ Aragora uses a **Bring Your Own Key** model. You use your own LLM provider API k
 ## FAQ
 
 ### Can I try before buying?
-Yes. The Free tier includes 10 debates/month forever. Demo mode requires no API keys at all.
+Yes. The Free plan includes 10 debates/month. Demo mode requires no API keys at all.
 
 ### Do I need API keys?
-Demo mode works without any API keys. For production use, bring your own keys from Anthropic, OpenAI, Google, or other supported providers. Aragora does not charge for LLM usage.
+Demo mode works without any API keys. On your own server, you set your own keys for Anthropic, OpenAI, Google, or other supported providers.
 
 ### What happens if I exceed my debate limit?
-Upgrade to Pro for unlimited debates.
+New debates are paused. Your existing debates stay available.
 
-### Is my data used for training?
-Never. Your inputs and outputs are never used to train AI models.
-
-### Can I cancel anytime?
-Yes. Monthly plans can be canceled anytime.
-
-### Do you offer discounts?
-- **Startups:** 50% off first year (requires accelerator affiliation)
-- **Non-profits:** 50% off all plans
-- **Education:** Free Pro tier for verified .edu emails
+### Can I get Pro now?
+Not yet. You can start with the Free plan.
 
 ---
 

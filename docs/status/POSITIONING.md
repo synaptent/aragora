@@ -238,12 +238,12 @@ BEFORE ARAGORA                          AFTER ARAGORA
 
 ## Pricing Strategy
 
-BYOK (Bring Your Own Key) model — customers use their own LLM API keys. Aragora never marks up model usage, yielding 85%+ gross margins on SaaS revenue.
+Planned: a BYOK (Bring Your Own Key) model, where customers use their own LLM API keys on the hosted platform. The target of 85%+ gross margins on SaaS revenue depends on it.
 
 | Tier | Price | Target | Key Capabilities |
 |------|-------|--------|-----------------|
-| **Free** | $0/month | Individual developers | 100 debates/mo, 3 agents, Markdown receipts, SDKs |
-| **Pro** | $49/seat/month | SMB teams (5-50) | Unlimited debates, 10 agents, all export formats, CI/CD, channel delivery, 4-tier memory, workflow engine |
+| **Free** | $0/month | Individual developers | 10 debates/mo, 3 agents, Markdown receipts, SDKs |
+| **Pro** (not available yet) | $49/seat/month | SMB teams (5-50) | Unlimited debates, 10 agents, all export formats, CI/CD, channel delivery, 4-tier memory, workflow engine |
 | **Enterprise** | Custom pricing | Regulated orgs (50+) | Unlimited agents, PDF receipts, SAML/MFA/SCIM, 390+ RBAC permissions, field-level encryption, SOC 2/GDPR/HIPAA, Kafka/RabbitMQ, on-prem/air-gapped |
 
 ### Enterprise Add-Ons
@@ -259,7 +259,7 @@ BYOK (Bring Your Own Key) model — customers use their own LLM API keys. Aragor
 ## Go-To-Market Phases
 
 ### Phase 1: Product-Led Growth (Month 1-6)
-- Free tier: 5 runs/month
+- Free plan: 10 debates/month
 - Self-serve signup
 - GitHub integration focus
 - Content: "Design Review Best Practices"

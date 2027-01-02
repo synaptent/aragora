@@ -2,6 +2,9 @@
 
 This guide walks you through connecting Stripe to receive payments for Aragora subscriptions.
 
+> Pro is not available yet, and the website does not offer it. Use this guide to prepare and test the
+> payment setup.
+
 ## Prerequisites
 
 - Company bank account (US checking account)
@@ -178,7 +181,7 @@ sudo journalctl -u aragora -f | grep -i stripe
 ### 9.2 Test Real Transaction
 1. Go to https://aragora.ai
 2. Register a new account
-3. Subscribe to Pro plan ($49/seat)
+3. Subscribe to Pro plan ($49/seat), once it is available
 4. Use a real card (your own)
 5. Verify:
    - Payment appears in Stripe Dashboard

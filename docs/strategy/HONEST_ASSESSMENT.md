@@ -273,16 +273,16 @@ Aragora's Decision Receipts are designed to satisfy:
 
 This creates a compliance-driven adoption wedge that bigger companies cannot ignore.
 
-#### 5. BYOK Economics
+#### 5. BYOK Economics (Planned)
 
-Customers bring their own API keys. Aragora never marks up LLM costs.
+The plan is that customers use their own API keys on the hosted platform and Aragora doesn't mark up LLM costs. This does not work yet.
 
 | Model | Pricing Approach | Gross Margin Impact |
 |---|---|---|
 | Inference resellers | 2-3x markup on LLM costs | Margins compress as inference costs drop |
-| Aragora (BYOK) | Zero LLM markup; revenue from platform | 85%+ gross margins from day one |
+| Aragora (BYOK, planned) | Zero LLM markup; revenue from platform | Target of 85%+ gross margins |
 
-Aragora's model scales without COGS pressure because the product is the orchestration and audit trail, not the inference.
+With BYOK, Aragora's model would scale without COGS pressure because the product is the orchestration and audit trail, not the inference.
 
 ---
 
