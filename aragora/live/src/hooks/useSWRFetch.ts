@@ -6,6 +6,23 @@ import { getRuntimeBackendConfig } from '@/lib/runtimeBackend';
 
 const TOKENS_KEY = 'aragora_tokens';
 
+/** After repeated errors, a page that refreshes itself asks at most this often. */
+const SLOW_RETRY_MS = 30000;
+
+const waitingRetries = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Keep one waiting retry per address. Every reload or reopened page would add another one. */
+function retryLater(url: string, delay: number, retry: () => void) {
+  clearTimeout(waitingRetries.get(url));
+  waitingRetries.set(
+    url,
+    setTimeout(() => {
+      waitingRetries.delete(url);
+      retry();
+    }, delay)
+  );
+}
+
 function getAccessToken(): string | null {
   if (typeof window === 'undefined') return null;
   const stored = localStorage.getItem(TOKENS_KEY);
@@ -132,13 +149,23 @@ export function useSWRFetch<T = unknown>(
     dedupingInterval: 2000,
     errorRetryCount: 2,
     errorRetryInterval: 5000,
-    onErrorRetry: (err, _key, _config, revalidate, { retryCount }) => {
+    onErrorRetry: (err, key, config, revalidate, { retryCount }) => {
       // Never retry on auth errors — prevents infinite loop when backend is down
       const status = (err as Error & { status?: number }).status;
       if (status === 401 || status === 403 || status === 404) return;
-      // Only retry up to 2 times with backoff
-      if (retryCount >= 2) return;
-      setTimeout(() => revalidate({ retryCount }), 5000 * (retryCount + 1));
+      // Retry once soon. SWR stops refreshing while there is an error, so a page that refreshes
+      // itself has to keep asking here, or it would show the error long after the server is back.
+      const { refreshInterval } = config;
+      if (retryCount >= 2 && !refreshInterval) return;
+      const delay =
+        retryCount < 2
+          ? 5000 * (retryCount + 1)
+          : Math.max(Number(refreshInterval) || 0, SLOW_RETRY_MS);
+      const retry = () => {
+        if (config.isVisible()) void revalidate({ retryCount });
+        else retryLater(key, delay, retry);
+      };
+      retryLater(key, delay, retry);
     },
     ...swrOptions,
   });
