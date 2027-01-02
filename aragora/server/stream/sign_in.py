@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import time
 from collections.abc import Callable
@@ -86,19 +87,32 @@ def unreadable_accounts_answer_503(cors_headers: Callable[[str | None], dict[str
     return middleware
 
 
-def register_local_accounts(folder: Path) -> None:
-    """Register the account file in the server's data folder, unless a store is registered.
+def register_local_accounts(folder: Path) -> Any | None:
+    """Register and return the local accounts file, unless another store is used.
 
-    The global store may use another folder. It is the right one when accounts are in PostgreSQL.
+    The other servers keep accounts in the folder that the settings name, which may not be the
+    server's own ``folder``. The first of the two that holds any accounts is used.
     """
+    from aragora.persistence.db_config import get_default_data_dir
     from aragora.storage.user_store import UserStore
 
     if registered_user_store() is not None or accounts_in_postgresql():
-        return
+        return None
+    folders = [folder]
+    if os.environ.get("ARAGORA_DATA_DIR") or os.environ.get("ARAGORA_NOMIC_DIR"):
+        folders.insert(0, get_default_data_dir())
     try:
-        register_user_store(UserStore(folder / "users.db"))
+        opened = [UserStore(each / "users.db") for each in folders]
+        stores = {str(store.db_path): store for store in opened}
+        in_use = [path for path, store in stores.items() if store.list_all_users(limit=1)[1]]
     except (OSError, sqlite3.Error) as exc:
-        logger.error("Accounts in %s can't be opened: %s", folder, exc)
+        logger.error("Accounts in %s can't be opened: %s", " or ".join(map(str, folders)), exc)
+        return None
+    if len(in_use) > 1:
+        logger.warning("Accounts are read from %s. Those in %s are not used", *in_use)
+    store = stores[in_use[0]] if in_use else opened[0]
+    register_user_store(store)
+    return store
 
 
 def _personal_token(headers: Any) -> str | None:
