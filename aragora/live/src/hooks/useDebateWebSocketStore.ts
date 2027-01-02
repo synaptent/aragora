@@ -3,10 +3,11 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useDebateStore } from '@/store';
 import type { StreamEvent } from '@/types/events';
+import { WS_URL } from '@/config';
 import { debateFeedProtocols } from '@/lib/api';
 import { logger } from '@/utils/logger';
 
-const DEFAULT_WS_URL = process.env.NEXT_PUBLIC_WS_URL || 'wss://api.aragora.ai/ws';
+const DEFAULT_WS_URL = WS_URL;
 
 // Reconnection configuration
 const MAX_RECONNECT_ATTEMPTS = 15;
@@ -396,6 +397,9 @@ export function useDebateWebSocketStore({
         setConnectionStatus('complete');
         return;
       }
+
+      // The server's final answer stays on screen; connecting again would only repeat it
+      if (useDebateStore.getState().current.connectionStatus === 'error') return;
 
       logger.warn(`[WebSocket] Connection closed (code: ${event.code})`);
 
