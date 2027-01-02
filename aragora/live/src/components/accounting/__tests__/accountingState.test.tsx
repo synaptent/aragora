@@ -64,11 +64,11 @@ const signedInAs = (id: string) => ({
 
 const SIGNED_OUT = { isAuthenticated: false, user: null, tokens: null };
 
-async function show(panel: ReactElement, authOverrides: object = signedInAs('user-1'), cache = new Map()) {
+async function show(panel: ReactElement, authOverrides: object = signedInAs('user-1'), cache = new Map(), config = {}) {
   let view!: ReturnType<typeof renderWithProviders>;
   await act(async () => {
     view = renderWithProviders(
-      <SWRConfig value={{ provider: () => cache, dedupingInterval: 0, shouldRetryOnError: false }}>
+      <SWRConfig value={{ provider: () => cache, dedupingInterval: 0, ...config }}>
         {panel}
       </SWRConfig>,
       { authOverrides },
@@ -175,4 +175,22 @@ it.each([
   await show(panel);
 
   expect(screen.getByRole('button', { name: button })).toBeInTheDocument();
+});
+
+it.each([
+  [403, 1],
+  [503, 2],
+])('after an answer of %i, has asked %i time(s) in all', async (status, requests) => {
+  jest.useFakeTimers();
+  try {
+    mockFetch.mockResolvedValue(answer({ error: 'refused' }, status));
+    await show(<BankConnectionCard />, signedInAs('user-1'), new Map(), { errorRetryCount: 1 });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60000);
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(requests);
+  } finally {
+    jest.useRealTimers();
+  }
 });

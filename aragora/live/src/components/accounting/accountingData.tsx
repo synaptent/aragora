@@ -15,6 +15,9 @@ interface AccountingData<T> {
   reload: () => void;
 }
 
+/** Asking again doesn't change a refusal, so only other failures are tried again. */
+const isNotRefusal = ({ status }: Error & { status?: number }) => ![401, 403, 404].includes(status ?? 0);
+
 /** Read accounting data from the server, separately for each account. */
 export function useAccountingData<T>(
   path: string,
@@ -26,7 +29,7 @@ export function useAccountingData<T>(
   const { data, error, isLoading, mutate } = useSWR<T, Error>(
     isAuthenticated ? [url, user?.id] : null,
     () => swrFetcher<T>(url),
-    { revalidateOnFocus: false, refreshInterval },
+    { revalidateOnFocus: false, refreshInterval, shouldRetryOnError: isNotRefusal },
   );
 
   let unavailable: string | null = null;
