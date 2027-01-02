@@ -513,6 +513,81 @@ class TestSafeAddColumn:
         with pytest.raises(ValueError, match="Invalid default value"):
             safe_add_column(db_conn, "test", "name", "TEXT", default="1; DROP TABLE test")
 
+    @staticmethod
+    def _stale_probe_conn(alter_error: Exception) -> MagicMock:
+        """Connection whose column probe misses ``name`` and whose ALTER fails."""
+        probe = MagicMock()
+        probe.fetchall.return_value = [(0, "id", "INTEGER", 0, None, 1)]
+        conn = MagicMock()
+        conn.execute.side_effect = [probe, alter_error]
+        return conn
+
+    def test_duplicate_column_error_returns_false(self):
+        """A column added after the probe but before the ALTER counts as existing."""
+        conn = self._stale_probe_conn(sqlite3.OperationalError("duplicate column name: name"))
+
+        assert safe_add_column(conn, "test", "name", "TEXT") is False
+        conn.commit.assert_not_called()
+
+    def test_unrelated_operational_error_propagates(self):
+        """Other ALTER failures are not mistaken for an existing column."""
+        conn = self._stale_probe_conn(sqlite3.OperationalError("database is locked"))
+
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            safe_add_column(conn, "test", "name", "TEXT")
+        conn.commit.assert_not_called()
+
+    def test_threaded_migration_adds_column_once(self, tmp_path):
+        """Concurrent migrations that all probe before any ALTER add the column once."""
+        db_path = tmp_path / "threaded.db"
+        setup = sqlite3.connect(db_path)
+        setup.execute("CREATE TABLE test (id INTEGER PRIMARY KEY)")
+        setup.commit()
+        setup.close()
+
+        workers = 8
+        alter_barrier = threading.Barrier(workers)
+
+        class AlterBarrierConnection(sqlite3.Connection):
+            # Holding every ALTER until all threads have probed forces the race.
+            def execute(self, sql, *args):
+                if sql.startswith("ALTER TABLE"):
+                    alter_barrier.wait(timeout=30)
+                return super().execute(sql, *args)
+
+        results: list[bool] = []
+        errors: list[BaseException] = []
+        lock = threading.Lock()
+
+        def migrate() -> None:
+            conn = sqlite3.connect(db_path, timeout=30, factory=AlterBarrierConnection)
+            try:
+                added = safe_add_column(conn, "test", "name", "TEXT")
+                with lock:
+                    results.append(added)
+            except BaseException as exc:  # noqa: BLE001 - collected for the assertion below
+                with lock:
+                    errors.append(exc)
+            finally:
+                conn.close()
+
+        threads = [threading.Thread(target=migrate) for _ in range(workers)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+
+        assert not any(thread.is_alive() for thread in threads)
+        assert errors == []
+        assert sorted(results) == [False] * (workers - 1) + [True]
+
+        check = sqlite3.connect(db_path)
+        try:
+            columns = [row[1] for row in check.execute("PRAGMA table_info(test)").fetchall()]
+        finally:
+            check.close()
+        assert columns.count("name") == 1
+
 
 # ============================================================================
 # DatabaseManager
