@@ -3,42 +3,38 @@
 /**
  * Compliance Dashboard
  *
- * Shows five key compliance panels:
- *   1. RBAC coverage summary (v1 endpoint + v2 fallback)
- *   2. Database mode (from /api/health db_mode field)
- *   2b. Receipt anchor verification placeholder
- *   3. Compliance framework readiness (SOC 2, GDPR, EU AI Act)
- *   4. Recent audit trail entries
+ * Permission checks, encryption and the audit trail show only what the server
+ * answers, or say that it isn't available. They don't fall back to sample figures.
  *
  * Also retains the interactive EU AI Act classification workflow.
  *
  * Backend endpoints used:
- *   GET  /api/v2/compliance/status          - Overall compliance + framework status
- *   GET  /api/v2/security/rbac-coverage     - RBAC summary (fallback: mock)
- *   GET  /api/v2/security/encryption-status - Encryption summary (fallback: mock)
- *   GET  /api/v2/compliance/audit-events    - Audit trail entries (fallback: mock)
- *   POST /api/v2/compliance/eu-ai-act/*     - EU AI Act classification/bundles
+ *   GET  /api/v1/compliance/rbac-coverage        - Handler functions with a permission check
+ *   GET  /api/v2/security/rbac-coverage          - Roles and permissions defined
+ *   GET  /api/v2/security/encryption-status      - Encryption service
+ *   GET  /api/health                             - Database mode
+ *   GET  /api/v2/compliance/audit-events         - Audit trail entries
+ *   POST /api/v2/compliance/eu-ai-act/*          - EU AI Act classification/bundles
+ *
+ * /api/v2/compliance/status is not used: its score, control counts and audit
+ * dates are fixed values, not measurements.
  */
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { AsciiBannerCompact } from '@/components/AsciiBanner';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { BackendSelector, useBackend } from '@/components/BackendSelector';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
+import { NotAvailable, ServerValue } from '@/components/shared/ServerValue';
 import { useAuth } from '@/context/AuthContext';
 import { useSWRFetch } from '@/hooks/useSWRFetch';
 import {
-  useComplianceStatus,
-  useRBACCoverage,
-  useEncryptionStatus,
   useAuditTrail,
-  buildFrameworkIndicators,
-  type RBACCoverage,
-  type EncryptionStatus,
-  type FrameworkIndicator,
-  type AuditEntry,
+  useEncryptionService,
+  usePermissionCheckCoverage,
+  useRBACDefinitions,
 } from '@/hooks/useComplianceDashboard';
 
 // ---------------------------------------------------------------------------
@@ -74,13 +70,6 @@ interface ComplianceBundle {
 // Constants
 // ---------------------------------------------------------------------------
 
-const FRAMEWORK_STATUS_STYLES: Record<string, { bg: string; text: string; label: string }> = {
-  compliant: { bg: 'bg-green-500/20', text: 'text-green-400', label: 'COMPLIANT' },
-  partial: { bg: 'bg-yellow-500/20', text: 'text-yellow-400', label: 'PARTIAL' },
-  non_compliant: { bg: 'bg-red-500/20', text: 'text-red-400', label: 'NON-COMPLIANT' },
-  not_assessed: { bg: 'bg-gray-500/20', text: 'text-gray-400', label: 'NOT ASSESSED' },
-};
-
 const RISK_COLORS: Record<string, { bg: string; text: string; border: string }> = {
   unacceptable: { bg: 'bg-red-500/10', text: 'text-red-400', border: 'border-red-500/40' },
   high: { bg: 'bg-orange-500/10', text: 'text-orange-400', border: 'border-orange-500/40' },
@@ -102,10 +91,10 @@ const STATUS_COLORS: Record<string, string> = {
   not_applicable: 'text-[var(--text-muted)]',
 };
 
-const OUTCOME_STYLES: Record<string, { bg: string; text: string }> = {
-  success: { bg: 'bg-green-500/10', text: 'text-green-400' },
-  failure: { bg: 'bg-red-500/10', text: 'text-red-400' },
-  denied: { bg: 'bg-orange-500/10', text: 'text-orange-400' },
+const OUTCOME_STYLES: Record<string, string> = {
+  success: 'bg-green-500/10 text-green-400',
+  failure: 'bg-red-500/10 text-red-400',
+  denied: 'bg-orange-500/10 text-orange-400',
 };
 
 const SAMPLE_USE_CASES = [
@@ -270,12 +259,13 @@ function getDemoBundle(): ComplianceBundle {
 }
 
 // ---------------------------------------------------------------------------
-// Helper: format relative time
+// Helpers
 // ---------------------------------------------------------------------------
 
-function formatRelativeTime(isoDate: string): string {
-  const diff = Date.now() - new Date(isoDate).getTime();
-  const minutes = Math.floor(diff / 60_000);
+function formatRelativeTime(isoDate: string | null): string {
+  const time = isoDate ? new Date(isoDate).getTime() : NaN;
+  if (Number.isNaN(time)) return 'no time';
+  const minutes = Math.floor((Date.now() - time) / 60_000);
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);
@@ -284,73 +274,96 @@ function formatRelativeTime(isoDate: string): string {
   return `${days}d ago`;
 }
 
+function Panel({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <PanelErrorBoundary panelName={title}>
+      <section className="bg-[var(--surface)] border border-[var(--border)]">
+        <div className="p-4 border-b border-[var(--border)] flex items-center justify-between">
+          <h3 className="text-sm font-theme-data text-[var(--acid-green)]">{'>'} {title.toUpperCase()}</h3>
+          {action}
+        </div>
+        <div className="p-4 space-y-4">{children}</div>
+      </section>
+    </PanelErrorBoundary>
+  );
+}
+
+function PanelNote({ children }: { children: ReactNode }) {
+  return <p className="text-[10px] font-theme-data text-[var(--text-muted)]">{children}</p>;
+}
+
 // ---------------------------------------------------------------------------
-// Panel: RBAC Coverage
+// Panels
 // ---------------------------------------------------------------------------
 
-function RBACCoveragePanel({ data, loading }: { data: RBACCoverage; loading: boolean }) {
-  const coverageColor =
-    data.coverage_percent >= 99
-      ? 'text-green-400'
-      : data.coverage_percent >= 95
-        ? 'text-yellow-400'
-        : 'text-red-400';
+function PermissionChecksPanel() {
+  const coverage = usePermissionCheckCoverage();
+  const definitions = useRBACDefinitions();
 
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)]">
-      <div className="p-4 border-b border-[var(--border)]">
-        <h3 className="text-sm font-theme-data text-[var(--acid-green)]">{'>'} RBAC COVERAGE</h3>
-      </div>
-      <div className="p-4">
-        {loading ? (
-          <div className="text-xs font-theme-data text-[var(--text-muted)] animate-pulse">Loading...</div>
-        ) : (
-          <div className="space-y-4">
-            {/* Coverage bar */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-theme-data text-[var(--text-muted)]">Endpoint Coverage</span>
-                <span className={`text-sm font-theme-data font-bold ${coverageColor}`}>
-                  {data.coverage_percent}%
-                </span>
+    <Panel title="Permission checks">
+      <div>
+        <div className="text-xs font-theme-data text-[var(--text-muted)] mb-1">
+          Handler functions with a permission or role check
+        </div>
+        <ServerValue {...coverage}>
+          {({ covered, total, percent }) => (
+            <>
+              <div className="text-sm font-theme-data text-[var(--text)] mb-1">
+                {covered} of {total} ({percent}%)
               </div>
-              <div className="w-full h-2 bg-[var(--bg)] rounded overflow-hidden">
+              <div className="w-full h-2 bg-[var(--bg)] rounded overflow-hidden mb-2">
                 <div
-                  className="h-full bg-[var(--acid-green)] transition-all"
-                  style={{ width: `${Math.min(data.coverage_percent, 100)}%` }}
+                  className="h-full bg-[var(--acid-green)]"
+                  style={{ width: `${Math.min(percent, 100)}%` }}
                 />
               </div>
-            </div>
-
-            {/* Stats grid */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <div className="text-xl font-theme-data text-[var(--acid-green)]">{data.roles_defined}</div>
-                <div className="text-[10px] font-theme-data text-[var(--text-muted)]">Roles Defined</div>
-              </div>
-              <div>
-                <div className="text-xl font-theme-data text-[var(--acid-green)]">{data.permissions_defined}</div>
-                <div className="text-[10px] font-theme-data text-[var(--text-muted)]">Permissions</div>
-              </div>
-              <div>
-                <div className="text-xl font-theme-data text-purple-400">{data.assignments_active}</div>
-                <div className="text-[10px] font-theme-data text-[var(--text-muted)]">Active Assignments</div>
-              </div>
-              <div>
-                <div className={`text-xl font-theme-data ${data.unprotected_endpoints > 0 ? 'text-yellow-400' : 'text-green-400'}`}>
-                  {data.unprotected_endpoints}
-                </div>
-                <div className="text-[10px] font-theme-data text-[var(--text-muted)]">Unprotected Endpoints</div>
-              </div>
-            </div>
-
-            <div className="text-[10px] font-theme-data text-[var(--text-muted)] pt-2 border-t border-[var(--border)]">
-              {data.total_endpoints} total API endpoints registered
-            </div>
-          </div>
-        )}
+              <PanelNote>
+                Counted by function name in the server&apos;s source code, so some helper functions
+                are included. Checks made elsewhere, such as in middleware, aren&apos;t counted.
+              </PanelNote>
+            </>
+          )}
+        </ServerValue>
       </div>
-    </div>
+      <div>
+        <div className="text-xs font-theme-data text-[var(--text-muted)] mb-1">
+          Roles and permissions defined
+        </div>
+        <ServerValue {...definitions}>
+          {({ roles, permissions }) => (
+            <div className="text-sm font-theme-data text-[var(--text)]">
+              {roles} roles, {permissions} permissions
+            </div>
+          )}
+        </ServerValue>
+      </div>
+    </Panel>
+  );
+}
+
+function EncryptionPanel() {
+  const encryption = useEncryptionService();
+
+  return (
+    <Panel title="Encryption service">
+      <ServerValue {...encryption}>
+        {({ active, algorithm }) => (
+          <>
+            <div
+              className={`text-sm font-theme-data ${active ? 'text-green-400' : 'text-[var(--text-muted)]'}`}
+            >
+              {active ? 'Started' : 'Not started'}
+              {active && algorithm && ` (${algorithm})`}
+            </div>
+            <PanelNote>
+              This doesn&apos;t show which data is encrypted, how often keys change, or how
+              connections are protected.
+            </PanelNote>
+          </>
+        )}
+      </ServerValue>
+    </Panel>
   );
 }
 
@@ -399,214 +412,64 @@ function DatabaseModePanel({ dbMode, loading }: { dbMode: string; loading: boole
   );
 }
 
-// ---------------------------------------------------------------------------
-// Panel: Encryption Status
-// ---------------------------------------------------------------------------
-
-function EncryptionStatusPanel({ data, loading }: { data: EncryptionStatus; loading: boolean }) {
-  const statusColor = (s: string) =>
-    s === 'active' ? 'text-green-400' : s === 'degraded' ? 'text-yellow-400' : 'text-red-400';
-
-  const statusBg = (s: string) =>
-    s === 'active' ? 'bg-green-500/20' : s === 'degraded' ? 'bg-yellow-500/20' : 'bg-red-500/20';
+function AuditTrailPanel() {
+  const audit = useAuditTrail(8);
 
   return (
-    <div className="bg-[var(--surface)] border border-[var(--border)]">
-      <div className="p-4 border-b border-[var(--border)]">
-        <h3 className="text-sm font-theme-data text-[var(--acid-green)]">{'>'} ENCRYPTION STATUS</h3>
-      </div>
-      <div className="p-4">
-        {loading ? (
-          <div className="text-xs font-theme-data text-[var(--text-muted)] animate-pulse">Loading...</div>
-        ) : (
-          <div className="space-y-4">
-            {/* At-Rest */}
-            <div className="p-3 bg-[var(--bg)] border border-[var(--border)] rounded">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-theme-data text-[var(--text)]">At-Rest Encryption</span>
-                <span className={`px-2 py-0.5 text-[10px] font-theme-data uppercase rounded ${statusBg(data.at_rest.status)} ${statusColor(data.at_rest.status)}`}>
-                  {data.at_rest.status}
-                </span>
-              </div>
-              <div className="space-y-1 text-[10px] font-theme-data text-[var(--text-muted)]">
-                <div>Algorithm: <span className="text-[var(--text)]">{data.at_rest.algorithm}</span></div>
-                <div>Key Rotation: <span className="text-[var(--text)]">every {data.at_rest.key_rotation_days} days</span></div>
-                {data.at_rest.last_rotation && (
-                  <div>Last Rotation: <span className="text-[var(--text)]">{formatRelativeTime(data.at_rest.last_rotation)}</span></div>
-                )}
-              </div>
-            </div>
-
-            {/* In-Transit */}
-            <div className="p-3 bg-[var(--bg)] border border-[var(--border)] rounded">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-theme-data text-[var(--text)]">In-Transit Encryption</span>
-                <span className={`px-2 py-0.5 text-[10px] font-theme-data uppercase rounded ${statusBg(data.in_transit.status)} ${statusColor(data.in_transit.status)}`}>
-                  {data.in_transit.status}
-                </span>
-              </div>
-              <div className="space-y-1 text-[10px] font-theme-data text-[var(--text-muted)]">
-                <div>Protocol: <span className="text-[var(--text)]">{data.in_transit.protocol}</span></div>
-                <div>Min Version: <span className="text-[var(--text)]">TLS {data.in_transit.min_version}</span></div>
-                {data.in_transit.certificate_expiry && (
-                  <div>
-                    Certificate Expiry:{' '}
-                    <span className="text-[var(--text)]">
-                      {new Date(data.in_transit.certificate_expiry).toLocaleDateString()}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Panel: Compliance Frameworks
-// ---------------------------------------------------------------------------
-
-function ComplianceFrameworksPanel({
-  frameworks,
-  overallScore,
-  lastAudit,
-  nextAuditDue,
-  loading,
-}: {
-  frameworks: FrameworkIndicator[];
-  overallScore: number;
-  lastAudit: string | null;
-  nextAuditDue: string | null;
-  loading: boolean;
-}) {
-  const scoreColor =
-    overallScore >= 90 ? 'text-green-400' : overallScore >= 70 ? 'text-yellow-400' : 'text-red-400';
-
-  return (
-    <div className="bg-[var(--surface)] border border-[var(--border)]">
-      <div className="p-4 border-b border-[var(--border)] flex items-center justify-between">
-        <h3 className="text-sm font-theme-data text-[var(--acid-green)]">{'>'} COMPLIANCE FRAMEWORKS</h3>
-        <span className={`text-lg font-theme-data font-bold ${loading ? 'text-[var(--text-muted)]' : scoreColor}`}>
-          {loading ? '--' : `${overallScore}%`}
-        </span>
-      </div>
-
-      {loading ? (
-        <div className="p-4 text-xs font-theme-data text-[var(--text-muted)] animate-pulse">Loading...</div>
-      ) : (
-        <>
-          <div className="divide-y divide-[var(--border)]">
-            {frameworks.map((fw) => {
-              const style = FRAMEWORK_STATUS_STYLES[fw.status] || FRAMEWORK_STATUS_STYLES.not_assessed;
-              const pct = fw.controls_total > 0
-                ? Math.round((fw.controls_met / fw.controls_total) * 100)
-                : 0;
-
-              return (
-                <div key={fw.name} className="p-4">
-                  <div className="flex items-center justify-between mb-2">
-                    <div>
-                      <div className="text-sm font-theme-data text-[var(--text)]">{fw.name}</div>
-                      {fw.notes && (
-                        <div className="text-[10px] font-theme-data text-[var(--text-muted)] mt-0.5">{fw.notes}</div>
-                      )}
-                    </div>
-                    <span className={`px-2 py-0.5 text-[10px] font-theme-data uppercase ${style.bg} ${style.text} border border-current/30`}>
-                      {style.label}
-                    </span>
-                  </div>
-
-                  {/* Controls progress bar */}
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1 h-1.5 bg-[var(--bg)] rounded overflow-hidden">
-                      <div
-                        className={`h-full transition-all rounded ${
-                          pct >= 90 ? 'bg-green-400' : pct >= 60 ? 'bg-yellow-400' : 'bg-red-400'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <span className="text-[10px] font-theme-data text-[var(--text-muted)] w-16 text-right">
-                      {fw.controls_met}/{fw.controls_total}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="p-3 border-t border-[var(--border)] flex items-center justify-between text-[10px] font-theme-data text-[var(--text-muted)]">
-            <span>
-              {lastAudit ? `Last audit: ${formatRelativeTime(lastAudit)}` : 'No audit recorded'}
-            </span>
-            <span>
-              {nextAuditDue ? `Next due: ${new Date(nextAuditDue).toLocaleDateString()}` : ''}
-            </span>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Panel: Recent Audit Trail
-// ---------------------------------------------------------------------------
-
-function AuditTrailPanel({ entries, loading }: { entries: AuditEntry[]; loading: boolean }) {
-  return (
-    <div className="bg-[var(--surface)] border border-[var(--border)]">
-      <div className="p-4 border-b border-[var(--border)] flex items-center justify-between">
-        <h3 className="text-sm font-theme-data text-[var(--acid-green)]">{'>'} RECENT AUDIT TRAIL</h3>
+    <Panel
+      title="Recent audit trail"
+      action={
         <Link
           href="/audit"
           className="text-[10px] font-theme-data text-[var(--text-muted)] hover:text-[var(--acid-green)] transition-colors"
         >
           VIEW ALL
         </Link>
-      </div>
-
-      {loading ? (
-        <div className="p-4 text-xs font-theme-data text-[var(--text-muted)] animate-pulse">Loading...</div>
-      ) : entries.length === 0 ? (
-        <div className="p-6 text-center text-xs font-theme-data text-[var(--text-muted)]">
-          No audit entries recorded
-        </div>
-      ) : (
-        <div className="divide-y divide-[var(--border)] max-h-80 overflow-y-auto">
-          {entries.map((entry) => {
-            const outcomeStyle = OUTCOME_STYLES[entry.outcome] || OUTCOME_STYLES.success;
-            return (
-              <div key={entry.id} className="p-3 flex items-start gap-3">
-                <div className="text-[10px] font-theme-data text-[var(--text-muted)] w-14 shrink-0 pt-0.5">
-                  {formatRelativeTime(entry.timestamp)}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-theme-data text-[var(--text)]">{entry.event_type}</span>
-                    <span className={`px-1.5 py-0 text-[10px] font-theme-data rounded ${outcomeStyle.bg} ${outcomeStyle.text}`}>
-                      {entry.outcome}
-                    </span>
+      }
+    >
+      <ServerValue {...audit}>
+        {(entries) =>
+          entries.length === 0 ? (
+            <div className="text-xs font-theme-data text-[var(--text-muted)]">
+              The server returned no audit entries.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border)] max-h-80 overflow-y-auto">
+              {entries.map((entry, index) => (
+                <div key={`${entry.id}-${index}`} className="py-3 flex items-start gap-3">
+                  <div className="text-[10px] font-theme-data text-[var(--text-muted)] w-14 shrink-0 pt-0.5">
+                    {formatRelativeTime(entry.timestamp)}
                   </div>
-                  <div className="text-[10px] font-theme-data text-[var(--text-muted)] mt-0.5 truncate">
-                    {entry.actor} &rarr; {entry.resource}
-                    {entry.action !== 'CHECK' && ` (${entry.action})`}
-                  </div>
-                  {entry.details && (
-                    <div className="text-[10px] font-theme-data text-[var(--text-muted)] mt-0.5 italic">
-                      {entry.details}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-theme-data text-[var(--text)]">{entry.event}</span>
+                      {entry.outcome && (
+                        <span
+                          className={`px-1.5 py-0 text-[10px] font-theme-data rounded ${
+                            OUTCOME_STYLES[entry.outcome] ?? 'bg-gray-500/10 text-gray-400'
+                          }`}
+                        >
+                          {entry.outcome}
+                        </span>
+                      )}
                     </div>
-                  )}
+                    <div className="text-[10px] font-theme-data text-[var(--text-muted)] mt-0.5 truncate">
+                      {entry.actor ?? 'Actor not recorded'}
+                      {entry.resource && <> &rarr; {entry.resource}</>}
+                    </div>
+                    {entry.details && (
+                      <div className="text-[10px] font-theme-data text-[var(--text-muted)] mt-0.5 italic">
+                        {entry.details}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
+              ))}
+            </div>
+          )
+        }
+      </ServerValue>
+    </Panel>
   );
 }
 
@@ -618,34 +481,8 @@ export default function CompliancePage() {
   const { config: backendConfig } = useBackend();
   const { tokens } = useAuth();
 
-  // Data hooks -- all try backend first, fallback to mock data
-  const { status: complianceStatus, isLoading: statusLoading } = useComplianceStatus();
-  const { rbac, rbacFallback, isLoading: rbacLoading } = useRBACCoverage();
-  const { encryption, encryptionFallback, isLoading: encryptionLoading } = useEncryptionStatus();
-  const { entries: auditEntries, auditFallback, isLoading: auditLoading } = useAuditTrail(8);
   const { data: healthData, isLoading: healthLoading } = useSWRFetch<HealthResponse>('/api/health', { refreshInterval: 60000 });
 
-  // New RBAC coverage endpoint (v1) — used to populate the RBAC coverage card
-  const { data: v1RbacData, isLoading: v1RbacLoading } = useSWRFetch<{
-    data: { covered_endpoints: number; total_endpoints: number; coverage_pct: number };
-  }>('/api/v1/compliance/rbac-coverage', { refreshInterval: 300000 });
-
-  // Derive framework indicators from the status endpoint
-  const frameworkData = buildFrameworkIndicators(complianceStatus);
-
-  // Effective data: backend or fallback
-  // For the RBAC panel, prefer the v1 endpoint's coverage_pct over the v2 value
-  const baseRBAC = rbac ?? rbacFallback;
-  const effectiveRBAC: RBACCoverage = v1RbacData?.data
-    ? {
-        ...baseRBAC,
-        coverage_percent: v1RbacData.data.coverage_pct,
-        total_endpoints: v1RbacData.data.total_endpoints,
-        unprotected_endpoints: v1RbacData.data.total_endpoints - v1RbacData.data.covered_endpoints,
-      }
-    : baseRBAC;
-  const effectiveEncryption = encryption ?? encryptionFallback;
-  const effectiveAudit = auditEntries ?? auditFallback;
   const dbMode: string = (healthData as HealthResponse | null)?.db_mode
     ?? (healthData as HealthResponse | null)?.database_mode
     ?? 'unknown';
@@ -804,79 +641,26 @@ export default function CompliancePage() {
             {'>'} COMPLIANCE DASHBOARD
           </h1>
           <p className="text-xs text-[var(--text-muted)] font-theme-data">
-            RBAC coverage, encryption status, framework readiness, and audit trail
+            What this server reports about permission checks, encryption and its audit trail
           </p>
         </div>
 
-        {/* ============================================================= */}
-        {/* Section 1+2: RBAC Coverage + Encryption Status (side by side) */}
-        {/* ============================================================= */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-          <PanelErrorBoundary panelName="RBAC Coverage">
-            <RBACCoveragePanel data={effectiveRBAC} loading={(rbacLoading && !rbac) || (v1RbacLoading && !v1RbacData)} />
-          </PanelErrorBoundary>
-
-          <PanelErrorBoundary panelName="Encryption Status">
-            <EncryptionStatusPanel data={effectiveEncryption} loading={encryptionLoading && !encryption} />
-          </PanelErrorBoundary>
-        </div>
-
-        {/* ============================================================= */}
-        {/* Section 1b: Database Mode                                      */}
-        {/* ============================================================= */}
-        <div className="mb-6">
+          <PermissionChecksPanel />
+          <EncryptionPanel />
           <PanelErrorBoundary panelName="Database Mode">
             <DatabaseModePanel dbMode={dbMode} loading={healthLoading && !healthData} />
           </PanelErrorBoundary>
+          <Panel title="Receipt anchors">
+            <NotAvailable reason="This page can't check decision receipts against on-chain anchors." />
+          </Panel>
         </div>
 
-        {/* ============================================================= */}
-        {/* Section 2b: Receipt Anchor Verification                        */}
-        {/* ============================================================= */}
-        <div className="mb-6">
-          <PanelErrorBoundary panelName="Receipt Anchor Verification">
-            <div className="border border-[var(--border)] bg-[var(--bg-secondary)] rounded p-4">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-theme-data font-bold text-[var(--text-primary)] uppercase tracking-wider">
-                  Receipt Anchor Verification
-                </h3>
-                <span className="text-[10px] font-theme-data text-[var(--text-muted)]">Coming soon</span>
-              </div>
-              <div className="text-xs font-theme-data text-[var(--text-muted)] space-y-2">
-                <p>Verify decision receipt integrity against on-chain anchors.</p>
-                <p>SHA-256 hashes are anchored after each debate settlement.</p>
-                <div className="mt-3 inline-flex items-center gap-2 px-3 py-2 rounded bg-[var(--bg)] border border-dashed border-[var(--border)]">
-                  <span className="text-[10px] font-theme-data text-[var(--text-muted)]">
-                    Anchor verification will be available once the settlement hook infrastructure is production-ready.
-                  </span>
-                </div>
-              </div>
-            </div>
-          </PanelErrorBoundary>
-        </div>
-
-        {/* ============================================================= */}
-        {/* Section 3: Compliance Frameworks */}
-        {/* ============================================================= */}
-        <div className="mb-6">
-          <PanelErrorBoundary panelName="Compliance Frameworks">
-            <ComplianceFrameworksPanel
-              frameworks={frameworkData.frameworks}
-              overallScore={frameworkData.overall_score}
-              lastAudit={frameworkData.last_audit}
-              nextAuditDue={frameworkData.next_audit_due}
-              loading={statusLoading}
-            />
-          </PanelErrorBoundary>
-        </div>
-
-        {/* ============================================================= */}
-        {/* Section 4: Recent Audit Trail */}
-        {/* ============================================================= */}
-        <div className="mb-6">
-          <PanelErrorBoundary panelName="Audit Trail">
-            <AuditTrailPanel entries={effectiveAudit} loading={auditLoading && !auditEntries} />
-          </PanelErrorBoundary>
+        <div className="space-y-6 mb-6">
+          <Panel title="Compliance frameworks">
+            <NotAvailable reason="There is no measured assessment to show for SOC 2, GDPR, the EU AI Act or HIPAA." />
+          </Panel>
+          <AuditTrailPanel />
         </div>
 
         {/* ============================================================= */}

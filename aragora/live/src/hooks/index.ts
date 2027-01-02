@@ -382,8 +382,8 @@ export type { InputMode, AutoFlowPhase, CommandStats } from './useCommandCenter'
 // Compliance & Decision Analytics
 // =============================================================================
 
-export { useComplianceStatus, useRBACCoverage, useEncryptionStatus, useAuditTrail } from './useComplianceDashboard';
-export type { RBACCoverage, EncryptionStatus, ComplianceFrameworks, AuditEntry } from './useComplianceDashboard';
+export { usePermissionCheckCoverage, useRBACDefinitions, useEncryptionService, useAuditTrail } from './useComplianceDashboard';
+export type { PermissionCheckCoverage, RBACDefinitions, EncryptionService, AuditEntry } from './useComplianceDashboard';
 export { useDecisionOverview, useDecisionTrends, useDecisionOutcomes, useAgentQuality, useDomainQuality, useDecisionAnalytics } from './useDecisionAnalytics';
 export type { DecisionOverview, QualityTrendPoint as DecisionQualityTrend, AnalyticsPeriod } from './useDecisionAnalytics';
 export { useDecisionIntegrity } from './useDecisionIntegrity';
