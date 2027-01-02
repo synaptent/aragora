@@ -34,7 +34,7 @@ USER_NO_ORG = "user-c-71be20c4"
 STATIC_TOKEN = "rs-static-api-token-0123456789abcdef"
 API_KEY = "ara_record_scope_key_0123456789abcdef"
 
-# The same admin permission, as the older and the FastAPI server name it.
+# As the older and the FastAPI server name it.
 ADMIN_PERMISSION = "agents:create"
 ADMIN_PERMISSION_V2 = "agents.create"
 
@@ -100,7 +100,7 @@ class _LegacyRequest:
 
 
 class _Accounts:
-    """A user store holding three accounts; user B also signs in with ``API_KEY``."""
+    """Three stored accounts; user B also signs in with ``API_KEY``."""
 
     def __init__(self) -> None:
         self._users = {
@@ -351,17 +351,12 @@ class TestFastAPIDependency:
         assert _fastapi_outcome(scope_client, f"Bearer {API_KEY}") == (200, api_key_scope)
 
 
-# =============================================================================
-# An account that changed after the person signed in (real user store)
-# =============================================================================
-
-
 def _locked(user_id: str) -> Any:
     raise sqlite3.OperationalError("database is locked")
 
 
 class TestAccountChangedAfterSignIn:
-    """A sign-in made before the change gets the account's current org and role."""
+    """A sign-in made before the change gets the current org and role (real user store)."""
 
     @pytest.fixture
     def store(self, tmp_path):
@@ -371,7 +366,7 @@ class TestAccountChangedAfterSignIn:
 
     @pytest.fixture
     def member(self, store) -> SimpleNamespace:
-        """An admin of org A who signed in, with a token and an API key, before any change."""
+        """An admin of org A with a sign-in and an API key from before any change."""
         boss = store.create_user("boss@example.test", "hash", "salt")
         org = store.create_organization("Org A", owner_id=boss.id)
         user = store.create_user("member@example.test", "hash", "salt")
@@ -400,7 +395,7 @@ class TestAccountChangedAfterSignIn:
 
     @pytest.fixture(params=["legacy", "fastapi"])
     def ask_admin_page(self, request, scope_client, store, api_token, monkeypatch):
-        """Ask for a page that needs an admin permission; return the status."""
+        """Status of a page that needs an admin permission."""
         from aragora.server.handlers.utils import decorators
 
         monkeypatch.setattr(decorators, "_test_user_context_override", None)
@@ -459,10 +454,7 @@ class TestAccountChangedAfterSignIn:
         assert store.update_user(member.id, role="member")
         assert scope_client.get("/__test__/admin-permission", headers=headers).status_code == 403
 
-        def _unavailable() -> Any:
-            raise RuntimeError("no pool yet")
-
-        monkeypatch.setattr(user_store_module, "get_user_store", _unavailable)
+        monkeypatch.setattr(user_store_module, "get_user_store", lambda: _locked(""))
         assert scope_client.get("/__test__/admin-permission", headers=headers).status_code == 403
 
     def test_unchanged_member_keeps_access(self, ask, member):
