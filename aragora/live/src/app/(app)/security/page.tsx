@@ -39,7 +39,7 @@ const SECURITY_FEATURES = [
   {
     icon: '📝',
     title: 'Audit Logging',
-    description: 'Entries in the audit log are linked in a hash chain, so a later change can be detected.',
+    description: 'Entries in the audit log are linked in a hash chain.',
   },
   {
     icon: '🚦',

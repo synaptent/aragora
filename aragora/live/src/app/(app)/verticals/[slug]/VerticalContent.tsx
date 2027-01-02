@@ -57,9 +57,6 @@ const VERTICALS = {
     color: 'green',
     description: 'Multi-agent analysis for clinical documentation, research validation, and healthcare operations.',
     heroImage: '/images/verticals/healthcare-hero.png',
-    stats: [
-      { value: 'HIPAA', label: 'Controls built in' },
-    ],
     useCases: [
       {
         title: 'Clinical Documentation',
@@ -101,9 +98,6 @@ const VERTICALS = {
     color: 'yellow',
     description: 'Multi-agent financial analysis for investment decisions, risk assessment, and regulatory compliance.',
     heroImage: '/images/verticals/finance-hero.png',
-    stats: [
-      { value: 'SOC 2', label: 'Controls implemented' },
-    ],
     useCases: [
       {
         title: 'Investment Analysis',
@@ -326,20 +320,6 @@ export default function VerticalContent({ slug }: VerticalContentProps) {
             <p className="text-lg text-text max-w-3xl mb-8">
               {vertical.description}
             </p>
-
-            {/* Stats */}
-            {'stats' in vertical && (
-              <div className="flex gap-6">
-                {vertical.stats.map((stat, i) => (
-                  <div key={i}>
-                    <div className={`text-3xl font-theme-data font-bold ${colors.primary}`}>
-                      {stat.value}
-                    </div>
-                    <div className="text-sm text-text-muted">{stat.label}</div>
-                  </div>
-                ))}
-              </div>
-            )}
 
             {/* CTA */}
             <div className="mt-10 flex gap-4">

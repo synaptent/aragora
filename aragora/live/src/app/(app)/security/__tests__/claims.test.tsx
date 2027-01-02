@@ -13,7 +13,7 @@ const REPORT_URL = 'https://github.com/synaptent/aragora/security/advisories/new
 
 /** Claims of a certification or a guarantee that nobody has assessed. */
 const UNASSESSED =
-  /(GDPR|CCPA|HIPAA|SOC 2)[- ](compliant|ready|certified)|full compliance|audited by third party|all stored data|no unencrypted|complete data isolation|industry-standard/i;
+  /(GDPR|CCPA|HIPAA|SOC 2)[- ](compliant|ready|certified)|full compliance|audited by third party|all stored data|no unencrypted|complete data isolation|industry-standard|controls (implemented|built in)/i;
 
 it('says on the security page what has not been assessed', () => {
   const { container } = render(<SecurityPage />);
