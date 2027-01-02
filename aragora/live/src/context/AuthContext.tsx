@@ -404,15 +404,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setState(SIGNED_OUT);
           return null;
         }
-        setState({
+        setState(({ tokens: shown }) => ({
           user,
           organization: getStoredActiveOrg(),
           organizations: getStoredUserOrgs(),
-          tokens,
+          // Pages load their data again when this object changes, so keep it while the tokens are the same.
+          tokens: shown?.access_token === tokens.access_token ? shown : tokens,
           isLoading,
           isAuthenticated: true,
           isLoadingOrganizations: false,
-        });
+        }));
         return { user, tokens };
       };
 

@@ -7,6 +7,7 @@ import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { mutate } from 'swr';
 import { AuthProvider, useAuth } from '../AuthContext';
+import { useAuthenticatedFetch } from '@/hooks/useAuthenticatedFetch';
 import { useSWRFetch } from '@/hooks/useSWRFetch';
 
 type Reply = { status?: number; body?: unknown; page?: string } | 'offline' | 'silent';
@@ -319,6 +320,24 @@ describe('an answer that comes too late', () => {
     expect(auth.isAuthenticated).toBe(true);
     expect(stored()).toBe('access-ana-2');
   });
+});
+
+it('does not load a page\'s data again when the check finds nothing new', async () => {
+  function Report() {
+    useAuthenticatedFetch(NOTES);
+    return null;
+  }
+  routes[NOTES] = () => ({ body: {} });
+  const answer = answerLater(CHECK);
+  store('ana');
+  await open(<Report />);
+  expect(timesSent(NOTES)).toBe(1);
+
+  await answer({ body: { user: person('ana') } });
+  await pass(1000);
+
+  expect(timesSent(CHECK)).toBe(1);
+  expect(timesSent(NOTES)).toBe(1);
 });
 
 it('takes the tokens that another tab has renewed without asking the server again', async () => {
