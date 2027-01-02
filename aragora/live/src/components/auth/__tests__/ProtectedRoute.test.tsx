@@ -205,9 +205,8 @@ describe('ProtectedRoute', () => {
         );
 
         expect(screen.getByText('NOT PART OF YOUR PLAN')).toBeInTheDocument();
-        expect(
-          screen.getByText(/This feature requires the PROFESSIONAL tier or higher/)
-        ).toBeInTheDocument();
+        expect(screen.getByText("This page isn't part of your current plan.")).toBeInTheDocument();
+        expect(screen.queryByText(/professional/i)).not.toBeInTheDocument();
         expect(screen.getByText(/Your current tier: STARTER/)).toBeInTheDocument();
       });
 

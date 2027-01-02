@@ -8,7 +8,7 @@ import { PricingSection } from '@/components/landing/PricingSection';
 const FAQ = [
   {
     q: 'Can I get Pro now?',
-    a: 'Not yet. The Free plan is available today.',
+    a: 'Not yet. You can start with the Free plan.',
   },
   {
     q: 'What happens if I exceed my debate limit?',
