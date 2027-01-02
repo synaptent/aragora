@@ -16,11 +16,6 @@ const VERTICALS = {
     color: 'blue',
     description: 'Multi-agent debate for contract review, due diligence, regulatory compliance, and legal risk assessment.',
     heroImage: '/images/verticals/legal-hero.png',
-    stats: [
-      { value: '85%', label: 'Faster contract review' },
-      { value: '99.2%', label: 'Clause detection accuracy' },
-      { value: '40+', label: 'Jurisdiction support' },
-    ],
     useCases: [
       {
         title: 'Contract Review',
@@ -54,24 +49,16 @@ const VERTICALS = {
       { name: 'IP Specialist', specialty: 'Intellectual property & patents', icon: '\ud83d\udca1' },
     ],
     compliance: ['GDPR', 'CCPA', 'SOX', 'HIPAA', 'SEC', 'FTC'],
-    testimonial: {
-      quote: 'Aragora reduced our contract review time by 70% while catching edge cases we would have missed.',
-      author: 'Sarah Chen',
-      role: 'General Counsel',
-      company: 'TechCorp Inc.',
-    },
   },
   healthcare: {
     name: 'Healthcare',
     tagline: 'Clinical AI with Compliance Built In',
     icon: '\ud83c\udfe5',
     color: 'green',
-    description: 'HIPAA-compliant multi-agent analysis for clinical documentation, research validation, and healthcare operations.',
+    description: 'Multi-agent analysis for clinical documentation, research validation, and healthcare operations.',
     heroImage: '/images/verticals/healthcare-hero.png',
     stats: [
       { value: 'HIPAA', label: 'Controls built in' },
-      { value: '95%', label: 'Documentation accuracy' },
-      { value: '50%', label: 'Time saved on reviews' },
     ],
     useCases: [
       {
@@ -106,12 +93,6 @@ const VERTICALS = {
       { name: 'Quality Analyst', specialty: 'Care quality metrics', icon: '\ud83d\udcca' },
     ],
     compliance: ['HIPAA', 'HITECH', 'FDA', '21 CFR Part 11', 'GDPR-Health'],
-    testimonial: {
-      quote: 'The multi-agent approach catches inconsistencies in clinical documentation that single-pass AI misses.',
-      author: 'Dr. Michael Torres',
-      role: 'Chief Medical Officer',
-      company: 'Regional Health System',
-    },
   },
   finance: {
     name: 'Finance',
@@ -121,8 +102,6 @@ const VERTICALS = {
     description: 'Multi-agent financial analysis for investment decisions, risk assessment, and regulatory compliance.',
     heroImage: '/images/verticals/finance-hero.png',
     stats: [
-      { value: '360\u00b0', label: 'Analysis coverage' },
-      { value: 'Real-time', label: 'Market data integration' },
       { value: 'SOC 2', label: 'Controls implemented' },
     ],
     useCases: [
@@ -158,12 +137,6 @@ const VERTICALS = {
       { name: 'Market Strategist', specialty: 'Market dynamics & trends', icon: '\ud83c\udf10' },
     ],
     compliance: ['SEC', 'FINRA', 'SOX', 'GDPR', 'MiFID II', 'Basel III'],
-    testimonial: {
-      quote: 'Aragora\'s adversarial analysis uncovered risks in our portfolio that traditional models missed.',
-      author: 'James Wright',
-      role: 'Chief Risk Officer',
-      company: 'Capital Partners LLC',
-    },
   },
   software: {
     name: 'Software Engineering',
@@ -172,11 +145,6 @@ const VERTICALS = {
     color: 'purple',
     description: 'Multi-agent code review, architecture validation, and security analysis for development teams.',
     heroImage: '/images/verticals/software-hero.png',
-    stats: [
-      { value: '3x', label: 'Faster code reviews' },
-      { value: '92%', label: 'Bug detection rate' },
-      { value: '25+', label: 'Languages supported' },
-    ],
     useCases: [
       {
         title: 'Code Review',
@@ -210,12 +178,6 @@ const VERTICALS = {
       { name: 'Performance Engineer', specialty: 'Optimization & efficiency', icon: '\u26a1' },
     ],
     compliance: ['SOC 2', 'ISO 27001', 'OWASP', 'PCI DSS', 'GDPR'],
-    testimonial: {
-      quote: 'The multi-agent approach catches architectural issues that single-tool analysis completely misses.',
-      author: 'Lisa Park',
-      role: 'VP of Engineering',
-      company: 'ScaleTech Solutions',
-    },
   },
   research: {
     name: 'Academic Research',
@@ -224,11 +186,6 @@ const VERTICALS = {
     color: 'cyan',
     description: 'Multi-agent academic validation for research papers, grant proposals, and literature reviews.',
     heroImage: '/images/verticals/research-hero.png',
-    stats: [
-      { value: '10x', label: 'Faster literature review' },
-      { value: '94%', label: 'Citation accuracy' },
-      { value: '50+', label: 'Research domains' },
-    ],
     useCases: [
       {
         title: 'Paper Review',
@@ -262,12 +219,6 @@ const VERTICALS = {
       { name: 'Skeptic', specialty: 'Critical analysis & challenges', icon: '\ud83e\udd14' },
     ],
     compliance: ['IRB', 'ORCID', 'DOI', 'Open Access Policies'],
-    testimonial: {
-      quote: 'Aragora helped us identify methodological issues in our paper before submission, saving months of revision.',
-      author: 'Dr. Emily Chen',
-      role: 'Associate Professor',
-      company: 'Stanford University',
-    },
   },
 } as const;
 
@@ -377,16 +328,18 @@ export default function VerticalContent({ slug }: VerticalContentProps) {
             </p>
 
             {/* Stats */}
-            <div className="grid grid-cols-3 gap-6 max-w-2xl">
-              {vertical.stats.map((stat, i) => (
-                <div key={i} className="text-center">
-                  <div className={`text-3xl font-theme-data font-bold ${colors.primary}`}>
-                    {stat.value}
+            {'stats' in vertical && (
+              <div className="flex gap-6">
+                {vertical.stats.map((stat, i) => (
+                  <div key={i}>
+                    <div className={`text-3xl font-theme-data font-bold ${colors.primary}`}>
+                      {stat.value}
+                    </div>
+                    <div className="text-sm text-text-muted">{stat.label}</div>
                   </div>
-                  <div className="text-sm text-text-muted">{stat.label}</div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
 
             {/* CTA */}
             <div className="mt-10 flex gap-4">
@@ -472,28 +425,6 @@ export default function VerticalContent({ slug }: VerticalContentProps) {
                   {framework}
                 </span>
               ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Testimonial */}
-        <section className="py-16 px-4 border-b border-border bg-surface/30">
-          <div className="max-w-4xl mx-auto text-center">
-            <blockquote className="text-xl text-text italic mb-6">
-              &ldquo;{vertical.testimonial.quote}&rdquo;
-            </blockquote>
-            <div className="flex items-center justify-center gap-4">
-              <div className={`w-12 h-12 rounded-full ${colors.bg} flex items-center justify-center`}>
-                <span className="text-xl">{vertical.icon}</span>
-              </div>
-              <div className="text-left">
-                <div className={`font-theme-data font-bold ${colors.primary}`}>
-                  {vertical.testimonial.author}
-                </div>
-                <div className="text-sm text-text-muted">
-                  {vertical.testimonial.role}, {vertical.testimonial.company}
-                </div>
-              </div>
             </div>
           </div>
         </section>
