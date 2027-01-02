@@ -1,6 +1,11 @@
 """Accounting (QuickBooks + Gusto) endpoint definitions."""
 
-from aragora.server.openapi.helpers import _ok_response, STANDARD_ERRORS, AUTH_REQUIREMENTS
+from aragora.server.openapi.helpers import (
+    AUTH_REQUIREMENTS,
+    STANDARD_ERRORS,
+    _error_response,
+    _ok_response,
+)
 
 ACCOUNTING_ENDPOINTS = {
     "/api/accounting/status": {
@@ -276,6 +281,9 @@ ACCOUNTING_ENDPOINTS = {
             "responses": {
                 "200": _ok_response("Journal entry", "StandardSuccessResponse"),
                 "404": STANDARD_ERRORS["404"],
+                "422": _error_response(
+                    "422", "The payroll holds something the journal entry has no line for"
+                ),
                 "500": STANDARD_ERRORS["500"],
             },
         }

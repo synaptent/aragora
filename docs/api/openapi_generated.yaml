@@ -1156,6 +1156,13 @@ paths:
                     resource_type: debate
                     resource_id: deb_abc123
                     trace_id: req_abc123xyz
+        '422':
+          description: The payroll holds something the journal entry has no line for
+          headers: *id011
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: Internal server error - Unexpected error occurred
           headers: *id011
@@ -35350,6 +35357,13 @@ paths:
                     resource_type: debate
                     resource_id: deb_abc123
                     trace_id: req_abc123xyz
+        '422':
+          description: The payroll holds something the journal entry has no line for
+          headers: *id223
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           description: Internal server error - Unexpected error occurred
           headers: *id223

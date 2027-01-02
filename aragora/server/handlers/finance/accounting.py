@@ -33,7 +33,7 @@ from typing import Any
 
 from aiohttp import web
 
-from aragora.connectors.accounting.gusto import GustoConnector
+from aragora.connectors.accounting.gusto import GustoConnector, UnsupportedPayrollError
 from aragora.server.handlers.base import BaseHandler, HandlerResult, error_response, json_response
 from aragora.server.handlers.utils import parse_json_body
 from aragora.server.handlers.utils.decorators import require_permission
@@ -1292,7 +1292,8 @@ async def handle_gusto_journal_entry(request: web.Request) -> web.Response:
     """
     POST /api/accounting/gusto/payrolls/{payroll_id}/journal-entry
 
-    Generate a journal entry for a payroll run.
+    Generate a journal entry for a payroll run. Returns 422 with the reason when the
+    payroll holds something the entry has no line for.
     """
     try:
         connector = await get_gusto_connector(request)
@@ -1405,6 +1406,9 @@ async def handle_gusto_journal_entry(request: web.Request) -> web.Response:
             }
         )
 
+    except UnsupportedPayrollError as e:
+        logger.info("Gusto payroll has no journal entry: %s", e)
+        return web.json_response({"error": str(e)}, status=422)
     except (
         ValueError,
         KeyError,

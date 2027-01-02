@@ -28,12 +28,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from aiohttp import web
 
+from aragora.connectors.accounting.gusto import GustoConnector, get_mock_payroll_run
 from aragora.server.handlers.accounting import (
     MOCK_COMPANY,
     MOCK_CUSTOMERS,
@@ -1602,6 +1604,50 @@ class TestGustoJournalEntryHandler:
         ):
             response = await handle_gusto_journal_entry(request)
         assert response.status == 500
+
+    @pytest.mark.asyncio
+    async def test_journal_entry_unsupported_payroll_returns_422_with_reason(
+        self, mock_gusto_connector
+    ):
+        payroll = get_mock_payroll_run()
+        payroll.total_reimbursements = Decimal("51.37")
+        mock_gusto_connector.get_payroll = AsyncMock(return_value=payroll)
+        mock_gusto_connector.generate_journal_entry = GustoConnector().generate_journal_entry
+        request = create_mock_request(
+            body={},
+            match_info={"payroll_id": payroll.id},
+            app_state={},
+        )
+        with patch(
+            "aragora.server.handlers.accounting.get_gusto_connector",
+            return_value=mock_gusto_connector,
+        ):
+            response = await handle_gusto_journal_entry(request)
+
+        assert response.status == 422
+        assert json.loads(response.text) == {
+            "error": "Cannot generate a journal entry for payroll payroll_demo_001: "
+            "it has reimbursements"
+        }
+
+    @pytest.mark.asyncio
+    async def test_journal_entry_unexpected_value_error_hides_its_message(
+        self, mock_gusto_connector
+    ):
+        mock_gusto_connector.get_payroll = AsyncMock(side_effect=ValueError("internal detail"))
+        request = create_mock_request(
+            body={},
+            match_info={"payroll_id": "payroll_123"},
+            app_state={},
+        )
+        with patch(
+            "aragora.server.handlers.accounting.get_gusto_connector",
+            return_value=mock_gusto_connector,
+        ):
+            response = await handle_gusto_journal_entry(request)
+
+        assert response.status == 500
+        assert "internal detail" not in response.text
 
 
 # ===========================================================================

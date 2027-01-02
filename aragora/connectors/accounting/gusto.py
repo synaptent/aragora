@@ -47,6 +47,13 @@ def _decimal(value: Any) -> Decimal:
     return Decimal(str(value or 0))
 
 
+class UnsupportedPayrollError(ValueError):
+    """A payroll that cannot be turned into a correct journal entry.
+
+    The message is safe to show to the caller: it holds no employee names or amounts.
+    """
+
+
 class PayrollStatus(str, Enum):
     """Payroll run status."""
 
@@ -859,6 +866,8 @@ class GustoConnector:
 
         def add_unrecognized(name: str, amount: Decimal) -> None:
             if amount:
+                # Companies can name their own benefits, and these names reach error messages.
+                name = " ".join(name.split())[:80] or "unnamed item"
                 item.unrecognized[name] = item.unrecognized.get(name, Decimal("0")) + amount
 
         for tax in record.get("taxes") or []:
@@ -1033,7 +1042,7 @@ class GustoConnector:
         if min(line_totals) < 0:
             unsupported.append("negative amounts")
         if unsupported:
-            raise ValueError(
+            raise UnsupportedPayrollError(
                 f"Cannot generate a journal entry for payroll {payroll.id}: "
                 f"it has {', '.join(unsupported)}"
             )

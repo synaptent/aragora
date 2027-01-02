@@ -43,6 +43,7 @@ from aragora.connectors.accounting.gusto import (
     PayrollRun,
     PayrollStatus,
     PayType,
+    UnsupportedPayrollError,
     get_mock_employees,
     get_mock_payroll_run,
 )
@@ -1743,13 +1744,31 @@ class TestJournalEntryGeneration:
             api_data["employee_compensations"] = [alice]
         payroll = await _load_payroll(authenticated_connector, api_data)
 
-        with pytest.raises(ValueError, match="payroll payroll-1") as error:
+        with pytest.raises(UnsupportedPayrollError, match="payroll payroll-1") as error:
             authenticated_connector.generate_journal_entry(payroll)
 
         message = str(error.value)
         assert reason in message
         assert "Alice" not in message and "Smith" not in message
         assert ".00" not in message
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("name", "shown"),
+        [("Plan\r\nname " + "x" * 200, "Plan name " + "x" * 70), (" \n ", "unnamed item")],
+    )
+    async def test_unrecognized_names_are_short_and_on_one_line(
+        self, authenticated_connector, api_payroll_detail, name, shown
+    ):
+        api_payroll_detail["employee_compensations"][0]["benefits"].append(
+            _benefit(name, "30.00", "0.00")
+        )
+        payroll = await _load_payroll(authenticated_connector, api_payroll_detail)
+
+        with pytest.raises(UnsupportedPayrollError) as error:
+            authenticated_connector.generate_journal_entry(payroll)
+
+        assert f"it has {shown}, " in str(error.value)
 
     def test_generate_journal_entry_rejects_negative_amounts(self, gusto_connector):
         payroll = get_mock_payroll_run()
@@ -1759,7 +1778,7 @@ class TestJournalEntryGeneration:
         payroll.total_net_pay = Decimal("-90")
         payroll.total_employer_taxes = payroll.total_employer_benefits = Decimal("0")
 
-        with pytest.raises(ValueError, match="negative amounts"):
+        with pytest.raises(UnsupportedPayrollError, match="negative amounts"):
             gusto_connector.generate_journal_entry(payroll)
 
     def test_generate_journal_entry_from_mock_payroll(self, gusto_connector):
