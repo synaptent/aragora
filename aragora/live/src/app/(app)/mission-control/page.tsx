@@ -14,7 +14,13 @@ import {
   useBudgetStatus,
   type CircuitBreakerInfo,
 } from '@/hooks/useSystemHealth';
-import { useSWRFetch } from '@/hooks/useSWRFetch';
+import { NotAvailable, ServerValue, unavailableReason } from '@/components/shared/ServerValue';
+import {
+  useSWRFetch,
+  type ActiveDebate,
+  type ActiveDebatesResponse,
+} from '@/hooks/useSWRFetch';
+import { runningDebates } from '@/lib/runningDebates';
 import { logger } from '@/utils/logger';
 
 // ============================================================================
@@ -29,16 +35,6 @@ interface SystemEvent {
   severity: 'info' | 'warning' | 'error' | 'critical';
   timestamp: string;
   metadata?: Record<string, unknown>;
-}
-
-interface DebateSummary {
-  id: string;
-  task: string;
-  status: 'running' | 'completed' | 'failed' | 'pending';
-  agents: number;
-  round: number;
-  total_rounds: number;
-  created_at: string;
 }
 
 interface QueueStats {
@@ -64,12 +60,14 @@ const statusColors: Record<string, string> = {
   healthy: 'text-[var(--accent)]',
   degraded: 'text-[var(--acid-yellow)]',
   critical: 'text-[var(--crimson)]',
+  unknown: 'text-text-muted',
 };
 
 const statusBgColors: Record<string, string> = {
   healthy: 'bg-[var(--accent)]/10 border-[var(--accent)]/30',
   degraded: 'bg-[var(--acid-yellow)]/10 border-[var(--acid-yellow)]/30',
   critical: 'bg-[var(--crimson)]/10 border-[var(--crimson)]/30',
+  unknown: 'bg-surface border-border',
 };
 
 const eventSeverityColors: Record<string, string> = {
@@ -84,6 +82,11 @@ const breakerStateColors: Record<string, string> = {
   open: 'text-[var(--crimson)] bg-[var(--crimson)]/10 border-[var(--crimson)]/30',
   'half-open': 'text-[var(--acid-yellow)] bg-[var(--acid-yellow)]/10 border-[var(--acid-yellow)]/30',
 };
+
+interface AnswerState {
+  isLoading: boolean;
+  error: Error | null;
+}
 
 function timeAgo(timestamp: string): string {
   const diff = Date.now() - new Date(timestamp).getTime();
@@ -155,7 +158,11 @@ function mapHistoryEvent(event: HistoryEvent): SystemEvent {
 // ============================================================================
 
 function StatusIndicator({ status }: { status: string }) {
-  const color = status === 'healthy' ? 'bg-[var(--accent)]' : status === 'degraded' ? 'bg-[var(--acid-yellow)]' : 'bg-[var(--crimson)]';
+  const color = {
+    healthy: 'bg-[var(--accent)]',
+    degraded: 'bg-[var(--acid-yellow)]',
+    unknown: 'bg-text-muted/50',
+  }[status] ?? 'bg-[var(--crimson)]';
   return (
     <span className={`inline-block w-2 h-2 rounded-full ${color} ${status === 'healthy' ? 'animate-pulse' : ''}`} />
   );
@@ -168,13 +175,16 @@ function MetricCard({
   color = 'text-[var(--accent)]',
 }: {
   label: string;
-  value: string | number;
+  /** Null when there is no value; subValue then says why. */
+  value: string | number | null;
   subValue?: string;
   color?: string;
 }) {
   return (
     <div className="card p-4">
-      <div className={`text-2xl font-theme-data font-bold ${color}`}>{value}</div>
+      <div className={`text-2xl font-theme-data font-bold ${value === null ? 'text-text-muted' : color}`}>
+        {value ?? '--'}
+      </div>
       <div className="text-xs font-theme-data text-text-muted mt-1">{label}</div>
       {subValue && (
         <div className="text-xs font-theme-data text-text-muted/60 mt-0.5">{subValue}</div>
@@ -190,6 +200,7 @@ function UtilizationMeter({
   unit = '',
   warning = 0.75,
   critical = 0.9,
+  status,
 }: {
   label: string;
   value: number;
@@ -197,22 +208,24 @@ function UtilizationMeter({
   unit?: string;
   warning?: number;
   critical?: number;
+  /** Colours the bar where a full one is good; otherwise a full bar is critical. */
+  status?: string;
 }) {
   const ratio = max > 0 ? value / max : 0;
-  const color = ratio >= critical ? 'bg-[var(--crimson)]' : ratio >= warning ? 'bg-[var(--acid-yellow)]' : 'bg-[var(--accent)]';
-  const textColor = ratio >= critical ? 'text-[var(--crimson)]' : ratio >= warning ? 'text-[var(--acid-yellow)]' : 'text-[var(--accent)]';
+  const level = status ?? (ratio >= critical ? 'critical' : ratio >= warning ? 'degraded' : 'healthy');
+  const color = statusColors[level] ?? statusColors.unknown;
 
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between">
         <span className="text-xs font-theme-data text-text-muted">{label}</span>
-        <span className={`text-xs font-theme-data ${textColor}`}>
+        <span className={`text-xs font-theme-data ${color}`}>
           {value}{unit} / {max}{unit}
         </span>
       </div>
       <div className="h-2 bg-surface border border-border rounded-full overflow-hidden">
         <div
-          className={`h-full ${color} transition-all duration-500 rounded-full`}
+          className={`h-full bg-current ${color} transition-all duration-500 rounded-full`}
           style={{ width: `${Math.min(ratio * 100, 100)}%` }}
         />
       </div>
@@ -256,8 +269,8 @@ function CircuitBreakerPanel({ breakers }: { breakers: CircuitBreakerInfo[] }) {
 
   if (openBreakers.length === 0) {
     return (
-      <div className="text-xs font-theme-data text-text-muted text-center py-3">
-        All circuit breakers closed. Systems nominal.
+      <div className="text-xs font-theme-data text-text-muted">
+        {breakers.length === 0 ? 'No circuit breakers registered.' : 'All circuit breakers closed.'}
       </div>
     );
   }
@@ -321,7 +334,7 @@ function DebateQueuePanel({
   debates,
   queue,
 }: {
-  debates: DebateSummary[];
+  debates: ActiveDebate[];
   queue: QueueStats | null;
 }) {
   const debateStatusColors: Record<string, string> = {
@@ -362,7 +375,7 @@ function DebateQueuePanel({
               className="flex items-center justify-between px-2 py-1.5 bg-surface/30 rounded text-xs font-theme-data"
             >
               <div className="flex-1 min-w-0 truncate text-text">
-                {debate.task}
+                {debate.topic}
               </div>
               <div className="flex items-center gap-2 ml-2 flex-shrink-0">
                 {debate.status === 'running' && (
@@ -370,7 +383,7 @@ function DebateQueuePanel({
                     R{debate.round}/{debate.total_rounds}
                   </span>
                 )}
-                <span className={debateStatusColors[debate.status]}>
+                <span className={debateStatusColors[debate.status] ?? 'text-text-muted'}>
                   [{debate.status.toUpperCase()}]
                 </span>
               </div>
@@ -379,7 +392,7 @@ function DebateQueuePanel({
         </div>
       )}
 
-      {debates.length === 0 && !queue && (
+      {debates.length === 0 && (
         <div className="text-xs font-theme-data text-text-muted text-center py-4">
           No active debates.
         </div>
@@ -398,37 +411,48 @@ export default function MissionControlPage() {
   const { showToast } = useToastContext();
   const { tokens } = useAuth();
 
-  // ---- Data hooks ----
-  const { health } = useSystemHealth();
-  const { breakers } = useCircuitBreakers();
-  const { agents, total: totalAgents, active: activeAgents } = useAgentPoolHealth();
-  const { budget } = useBudgetStatus();
+  /** Say why a figure is missing. The error comes first because a retry also counts as loading. */
+  const missingReason = ({ isLoading, error }: AnswerState): string => {
+    if (isLoading && !error) return 'Loading...';
+    const { status } = (error ?? {}) as { status?: number };
+    if (status === 401 && tokens) return "The server didn't accept your sign-in for this.";
+    return unavailableReason(error);
+  };
 
-  // Active debates
-  const { data: debatesData } = useSWRFetch<{ data: { debates: DebateSummary[] } }>(
-    '/api/debates?status=running&limit=10',
-    { refreshInterval: 10000 },
-  );
+  // ---- Data hooks ----
+  const healthAnswer = useSystemHealth();
+  const { health } = healthAnswer;
+  const breakersAnswer = useCircuitBreakers();
+  const breakers = breakersAnswer.available ? breakersAnswer.breakers : null;
+  const agentsAnswer = useAgentPoolHealth();
+  const agentPool = agentsAnswer.available ? agentsAnswer : null;
+  const budgetAnswer = useBudgetStatus();
+  const budget = budgetAnswer.available ? budgetAnswer.budget : null;
+
+  // Running debates. SWR keeps the previous answer after a failed refresh, so an error hides it.
+  const debatesAnswer = useSWRFetch<ActiveDebatesResponse>('/api/v1/debates/active', {
+    refreshInterval: 10000,
+  });
   const activeDebates = useMemo(
-    () => (debatesData?.data?.debates ?? []) as DebateSummary[],
-    [debatesData],
+    () => (debatesAnswer.error ? null : runningDebates(debatesAnswer.data)),
+    [debatesAnswer.data, debatesAnswer.error],
   );
 
   // Queue stats
-  const { data: queueData } = useSWRFetch<QueueStats>(
+  const queueAnswer = useSWRFetch<QueueStats>(
     '/api/control-plane/queue/metrics',
     { refreshInterval: 10000 },
   );
-  const queueStats = queueData ?? null;
+  const queueStats = queueAnswer.error ? null : queueAnswer.data;
 
   // Recent events
-  const { data: eventsData } = useSWRFetch<{ events: HistoryEvent[] }>(
+  const eventsAnswer = useSWRFetch<{ events: HistoryEvent[] }>(
     '/api/history/events?limit=10',
     { refreshInterval: 15000 },
   );
   const recentEvents = useMemo(
-    () => (eventsData?.events ?? []).map(mapHistoryEvent) as SystemEvent[],
-    [eventsData],
+    () => eventsAnswer.data?.events?.map(mapHistoryEvent) ?? null,
+    [eventsAnswer.data],
   );
 
   // ---- Quick actions state ----
@@ -492,15 +516,15 @@ export default function MissionControlPage() {
   }, [executeAction]);
 
   // ---- Derived state ----
-  const overallStatus = health?.overall_status ?? 'healthy';
-  const failingAgents = useMemo(
-    () => agents.filter((a) => a.status === 'failed'),
-    [agents],
-  );
-  const openBreakers = useMemo(
-    () => breakers.filter((b) => b.state === 'open'),
-    [breakers],
-  );
+  // The server also reports "healthy" when it couldn't check some or all of its subsystems.
+  const subsystemStates = Object.values(health?.subsystems ?? {});
+  const anythingChecked = subsystemStates.some((s) => s !== 'unknown');
+  const overallStatus = health && anythingChecked ? health.overall_status : 'unknown';
+  const healthyLabel = subsystemStates.includes('unknown') ? 'NO PROBLEMS FOUND' : 'HEALTHY';
+  const overallLabels: Record<string, string> = { healthy: healthyLabel, unknown: 'STATUS UNKNOWN' };
+  const failingAgents = agentPool?.agents.filter((a) => a.status === 'failed') ?? [];
+  const openBreakers = breakers?.filter((b) => b.state === 'open') ?? [];
+  const closedBreakers = breakers?.filter((b) => b.state === 'closed').length ?? 0;
   const hasAlerts = failingAgents.length > 0 || openBreakers.length > 0;
 
   return (
@@ -525,7 +549,7 @@ export default function MissionControlPage() {
                 <div className={`flex items-center gap-2 px-3 py-1 border rounded-full ${statusBgColors[overallStatus]}`}>
                   <StatusIndicator status={overallStatus} />
                   <span className={`text-xs font-theme-data ${statusColors[overallStatus]}`}>
-                    {overallStatus.toUpperCase()}
+                    {overallLabels[overallStatus] ?? overallStatus.toUpperCase()}
                   </span>
                 </div>
                 {health && (
@@ -541,44 +565,52 @@ export default function MissionControlPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 mb-6">
             <MetricCard
               label="Agents Active"
-              value={activeAgents}
-              subValue={`of ${totalAgents} total`}
-              color={activeAgents > 0 ? 'text-[var(--accent)]' : 'text-text-muted'}
+              value={agentPool?.active ?? null}
+              subValue={agentPool ? `of ${agentPool.total} total` : missingReason(agentsAnswer)}
+              color={agentPool?.active ? 'text-[var(--accent)]' : 'text-text-muted'}
             />
             <MetricCard
               label="Debates Running"
-              value={activeDebates.filter((d) => d.status === 'running').length}
-              subValue={queueStats ? `${queueStats.pending} queued` : undefined}
+              value={activeDebates?.length ?? null}
+              subValue={activeDebates ? undefined : missingReason(debatesAnswer)}
               color="text-[var(--acid-cyan)]"
             />
             <MetricCard
               label="Queue Depth"
-              value={queueStats?.pending ?? 0}
-              subValue={queueStats ? `${queueStats.completed_today} today` : undefined}
+              value={queueStats?.pending ?? null}
+              subValue={queueStats ? `${queueStats.completed_today} today` : missingReason(queueAnswer)}
               color="text-[var(--acid-yellow)]"
             />
             <MetricCard
               label="Circuit Breakers"
-              value={`${breakers.filter((b) => b.state === 'closed').length}/${breakers.length}`}
-              subValue={openBreakers.length > 0 ? `${openBreakers.length} OPEN` : 'all closed'}
+              value={breakers ? `${closedBreakers}/${breakers.length}` : null}
+              subValue={
+                !breakers ? missingReason(breakersAnswer)
+                  : openBreakers.length > 0 ? `${openBreakers.length} OPEN`
+                  : breakers.length === 0 ? 'none registered'
+                  : closedBreakers === breakers.length ? 'all closed'
+                  : 'closed'
+              }
               color={openBreakers.length > 0 ? 'text-[var(--crimson)]' : 'text-[var(--accent)]'}
             />
             <MetricCard
               label="Budget Used"
-              value={budget ? formatPercent(budget.utilization) : '--'}
-              subValue={budget?.forecast ? `EOM: $${budget.forecast.eom.toFixed(0)}` : undefined}
+              value={budget ? formatPercent(budget.utilization) : null}
+              subValue={
+                !budget ? missingReason(budgetAnswer)
+                  : budget.forecast ? `EOM: $${budget.forecast.eom.toFixed(0)}`
+                  : undefined
+              }
               color={
-                budget
-                  ? budget.utilization > 0.9 ? 'text-[var(--crimson)]'
-                    : budget.utilization > 0.75 ? 'text-[var(--acid-yellow)]'
-                    : 'text-[var(--accent)]'
-                  : 'text-text-muted'
+                budget && budget.utilization > 0.9 ? 'text-[var(--crimson)]'
+                  : budget && budget.utilization > 0.75 ? 'text-[var(--acid-yellow)]'
+                  : 'text-[var(--accent)]'
               }
             />
             <MetricCard
               label="Subsystems"
-              value={health ? Object.keys(health.subsystems).length : '--'}
-              subValue={health ? `${health.collection_time_ms}ms scan` : undefined}
+              value={health ? Object.keys(health.subsystems).length : null}
+              subValue={health ? `${health.collection_time_ms}ms scan` : missingReason(healthAnswer)}
               color="text-accent"
             />
           </div>
@@ -629,7 +661,9 @@ export default function MissionControlPage() {
                 <h2 className="text-sm font-theme-data font-bold text-[var(--acid-green)] mb-4 uppercase tracking-wide">
                   {'>'} Debate Queue
                 </h2>
-                <DebateQueuePanel debates={activeDebates} queue={queueStats} />
+                <ServerValue value={activeDebates} {...debatesAnswer}>
+                  {(debates) => <DebateQueuePanel debates={debates} queue={queueStats} />}
+                </ServerValue>
               </div>
             </div>
 
@@ -638,7 +672,9 @@ export default function MissionControlPage() {
               <h2 className="text-sm font-theme-data font-bold text-[var(--acid-green)] mb-4 uppercase tracking-wide">
                 {'>'} Recent Activity
               </h2>
-              <ActivityFeed events={recentEvents} />
+              <ServerValue value={recentEvents} {...eventsAnswer}>
+                {(events) => <ActivityFeed events={events} />}
+              </ServerValue>
             </div>
 
             {/* Column 3: Alerts + Resource Utilization */}
@@ -652,34 +688,33 @@ export default function MissionControlPage() {
                 {/* Open circuit breakers */}
                 <div className="mb-4">
                   <h3 className="text-xs font-theme-data text-text-muted mb-2">Circuit Breakers</h3>
-                  <CircuitBreakerPanel breakers={breakers} />
+                  <ServerValue value={breakers} {...breakersAnswer}>
+                    {(list) => <CircuitBreakerPanel breakers={list} />}
+                  </ServerValue>
                 </div>
 
-                {/* Failing agents */}
-                {failingAgents.length > 0 && (
-                  <div>
-                    <h3 className="text-xs font-theme-data text-text-muted mb-2">Failing Agents</h3>
-                    <div className="space-y-1">
-                      {failingAgents.map((agent) => (
-                        <div
-                          key={agent.agent_id}
-                          className="flex items-center justify-between px-2 py-1.5 bg-[var(--crimson)]/10 border border-[var(--crimson)]/30 rounded text-xs font-theme-data"
-                        >
-                          <span className="text-[var(--crimson)]">{agent.agent_id}</span>
-                          <span className="text-text-muted">
-                            {agent.last_heartbeat ? timeAgo(agent.last_heartbeat) : 'no heartbeat'}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {!hasAlerts && (
-                  <div className="text-xs font-theme-data text-text-muted text-center py-2">
-                    No active alerts. All systems operational.
-                  </div>
-                )}
+                <div>
+                  <h3 className="text-xs font-theme-data text-text-muted mb-2">Failing Agents</h3>
+                  <ServerValue value={agentPool} {...agentsAnswer}>
+                    {() => failingAgents.length === 0 ? (
+                      <div className="text-xs font-theme-data text-text-muted">No failing agents.</div>
+                    ) : (
+                      <div className="space-y-1">
+                        {failingAgents.map((agent) => (
+                          <div
+                            key={agent.agent_id}
+                            className="flex items-center justify-between px-2 py-1.5 bg-[var(--crimson)]/10 border border-[var(--crimson)]/30 rounded text-xs font-theme-data"
+                          >
+                            <span className="text-[var(--crimson)]">{agent.agent_id}</span>
+                            <span className="text-text-muted">
+                              {agent.last_heartbeat ? timeAgo(agent.last_heartbeat) : 'no heartbeat'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </ServerValue>
+                </div>
               </div>
 
               {/* Resource Utilization */}
@@ -688,11 +723,17 @@ export default function MissionControlPage() {
                   {'>'} Resource Utilization
                 </h2>
                 <div className="space-y-3">
-                  <UtilizationMeter
-                    label="Agent Pool"
-                    value={activeAgents}
-                    max={Math.max(totalAgents, 1)}
-                  />
+                  {!agentPool && !budget && !breakers && !health && (
+                    <NotAvailable reason={missingReason(healthAnswer)} />
+                  )}
+                  {agentPool && agentPool.total > 0 && (
+                    <UtilizationMeter
+                      label="Agent Pool"
+                      value={agentPool.active}
+                      max={agentPool.total}
+                      status={health?.subsystems?.agents ?? 'unknown'}
+                    />
+                  )}
                   {budget && (
                     <UtilizationMeter
                       label="API Budget"
@@ -701,16 +742,20 @@ export default function MissionControlPage() {
                       unit="$"
                     />
                   )}
-                  <UtilizationMeter
-                    label="Circuit Breakers Healthy"
-                    value={breakers.filter((b) => b.state === 'closed').length}
-                    max={Math.max(breakers.length, 1)}
-                  />
-                  {health?.adapters && (
+                  {breakers && breakers.length > 0 && (
+                    <UtilizationMeter
+                      label="Circuit Breakers Healthy"
+                      value={closedBreakers}
+                      max={breakers.length}
+                      status={openBreakers.length > 0 ? 'critical' : closedBreakers < breakers.length ? 'degraded' : 'healthy'}
+                    />
+                  )}
+                  {health?.adapters?.available && (
                     <UtilizationMeter
                       label="KM Adapters Active"
                       value={health.adapters.active}
                       max={health.adapters.total}
+                      status={health.subsystems?.adapters ?? 'unknown'}
                     />
                   )}
                 </div>
@@ -728,8 +773,9 @@ export default function MissionControlPage() {
                 {Object.entries(health.subsystems).map(([name, status]) => {
                   const isHealthy = status === 'healthy' || status === 'ok';
                   const isDegraded = status === 'degraded' || status === 'warning';
-                  const color = isHealthy ? 'border-[var(--accent)]/30 text-[var(--accent)]' : isDegraded ? 'border-acid-yellow/30 text-[var(--acid-yellow)]' : 'border-[var(--crimson)]/30 text-[var(--crimson)]';
-                  const bg = isHealthy ? 'bg-[var(--accent)]/5' : isDegraded ? 'bg-acid-yellow/5' : 'bg-[var(--crimson)]/5';
+                  const isUnknown = status === 'unknown';
+                  const color = isUnknown ? 'border-border text-text-muted' : isHealthy ? 'border-[var(--accent)]/30 text-[var(--accent)]' : isDegraded ? 'border-acid-yellow/30 text-[var(--acid-yellow)]' : 'border-[var(--crimson)]/30 text-[var(--crimson)]';
+                  const bg = isUnknown ? 'bg-surface' : isHealthy ? 'bg-[var(--accent)]/5' : isDegraded ? 'bg-acid-yellow/5' : 'bg-[var(--crimson)]/5';
 
                   return (
                     <div

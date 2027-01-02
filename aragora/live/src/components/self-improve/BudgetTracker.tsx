@@ -1,12 +1,14 @@
 'use client';
 
+import { NotAvailable, unavailableReason } from '@/components/shared/ServerValue';
 import { useBudgetStatus } from '@/hooks/useSystemHealth';
 
 export function BudgetTracker() {
-  const { budget, isLoading } = useBudgetStatus();
+  const { budget, available, isLoading, error } = useBudgetStatus();
 
   if (isLoading) return <div className="animate-pulse p-4 text-[var(--text-muted)] font-theme-data">Loading budget...</div>;
-  if (!budget) return <div className="text-[var(--text-muted)] font-theme-data text-sm p-4">Budget tracking not configured.</div>;
+  if (error) return <div className="p-4"><NotAvailable reason={unavailableReason(error)} /></div>;
+  if (!available || !budget) return <div className="text-[var(--text-muted)] font-theme-data text-sm p-4">Budget tracking unavailable.</div>;
 
   const pct = Math.min(100, budget.utilization * 100);
   const barColor = pct > 80 ? 'bg-red-400' : pct > 60 ? 'bg-amber-400' : 'bg-emerald-400';

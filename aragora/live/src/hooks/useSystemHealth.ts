@@ -97,6 +97,11 @@ export interface SystemHealthOverview {
 // Hooks
 // ============================================================================
 
+/** SWR keeps the previous answer after a failed refresh; it is no longer known to be true. */
+function latest<T>({ data, error }: { data: { data: T } | null; error: Error | null }): T | null {
+  return error ? null : (data?.data ?? null);
+}
+
 export function useSystemHealth(
   options?: UseSWRFetchOptions<{ data: SystemHealthOverview }>
 ) {
@@ -110,7 +115,7 @@ export function useSystemHealth(
 
   return {
     ...result,
-    health: result.data?.data ?? null,
+    health: latest(result),
   };
 }
 
@@ -127,8 +132,8 @@ export function useCircuitBreakers(
 
   return {
     ...result,
-    breakers: result.data?.data?.breakers ?? [],
-    available: result.data?.data?.available ?? false,
+    breakers: latest(result)?.breakers ?? [],
+    available: latest(result)?.available ?? false,
   };
 }
 
@@ -145,9 +150,9 @@ export function useSLOStatus(
 
   return {
     ...result,
-    slos: result.data?.data?.slos ?? [],
-    overallHealthy: result.data?.data?.overall_healthy ?? true,
-    available: result.data?.data?.available ?? false,
+    slos: latest(result)?.slos ?? [],
+    overallHealthy: latest(result)?.overall_healthy ?? true,
+    available: latest(result)?.available ?? false,
   };
 }
 
@@ -164,10 +169,10 @@ export function useAgentPoolHealth(
 
   return {
     ...result,
-    agents: result.data?.data?.agents ?? [],
-    total: result.data?.data?.total ?? 0,
-    active: result.data?.data?.active ?? 0,
-    available: result.data?.data?.available ?? false,
+    agents: latest(result)?.agents ?? [],
+    total: latest(result)?.total ?? 0,
+    active: latest(result)?.active ?? 0,
+    available: latest(result)?.available ?? false,
   };
 }
 
@@ -184,7 +189,7 @@ export function useBudgetStatus(
 
   return {
     ...result,
-    budget: result.data?.data ?? null,
-    available: result.data?.data?.available ?? false,
+    budget: latest(result),
+    available: latest(result)?.available ?? false,
   };
 }

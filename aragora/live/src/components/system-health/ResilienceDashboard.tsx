@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { NotAvailable, unavailableReason } from '@/components/shared/ServerValue';
 import { useSystemHealth, useCircuitBreakers, type CircuitBreakerInfo } from '@/hooks/useSystemHealth';
 
 // ============================================================================
@@ -27,6 +28,47 @@ const STATE_BADGE: Record<string, { text: string; border: string; bg: string; do
     dot: 'bg-acid-yellow shadow-[0_0_4px_var(--acid-yellow)]',
   },
 };
+
+const UNKNOWN_BADGE = {
+  text: 'text-text-muted',
+  border: 'border-border',
+  bg: 'bg-surface',
+  dot: 'bg-text-muted',
+};
+
+const OVERALL: Record<string, { color: string; dot: string; label: string }> = {
+  healthy: {
+    color: 'text-[var(--accent)]',
+    dot: 'bg-[var(--accent)] shadow-[0_0_12px_var(--acid-green)] animate-pulse',
+    label: 'RESILIENCE: ALL CIRCUITS HEALTHY',
+  },
+  degraded: {
+    color: 'text-[var(--acid-yellow)]',
+    dot: 'bg-acid-yellow shadow-[0_0_12px_var(--acid-yellow)] animate-pulse',
+    label: 'RESILIENCE: DEGRADED - CIRCUITS RECOVERING',
+  },
+  critical: {
+    color: 'text-red-400',
+    dot: 'bg-red-400 shadow-[0_0_12px_#f87171] animate-pulse',
+    label: 'RESILIENCE: CRITICAL - OPEN CIRCUITS DETECTED',
+  },
+  unknown: {
+    color: 'text-text-muted',
+    dot: 'bg-text-muted',
+    label: 'RESILIENCE: STATE OF SOME CIRCUITS UNKNOWN',
+  },
+  empty: {
+    color: 'text-text-muted',
+    dot: 'bg-text-muted',
+    label: 'RESILIENCE: NO CIRCUITS TO CHECK',
+  },
+};
+
+function successRateColor(rate: number | null): string {
+  if (rate === null) return 'text-text-muted';
+  if (rate > 0.95) return 'text-[var(--accent)]';
+  return rate > 0.7 ? 'text-[var(--acid-yellow)]' : 'text-red-400';
+}
 
 function formatTimestamp(ts: string | null): string {
   if (!ts) return 'Never';
@@ -73,7 +115,7 @@ function HealthSummaryCard({
 // ============================================================================
 
 function CircuitBreakerCard({ breaker }: { breaker: CircuitBreakerInfo }) {
-  const badge = STATE_BADGE[breaker.state] || STATE_BADGE.closed;
+  const badge = STATE_BADGE[breaker.state] || UNKNOWN_BADGE;
 
   const barColor =
     breaker.success_rate > 0.95
@@ -143,7 +185,7 @@ function CircuitBreakerCard({ breaker }: { breaker: CircuitBreakerInfo }) {
 
 export function ResilienceDashboard() {
   const { health, isLoading: healthLoading } = useSystemHealth();
-  const { breakers, isLoading: breakersLoading, available } = useCircuitBreakers();
+  const { breakers, isLoading: breakersLoading, error, available } = useCircuitBreakers();
 
   const isLoading = healthLoading || breakersLoading;
 
@@ -158,12 +200,14 @@ export function ResilienceDashboard() {
     const avgSuccessRate =
       total > 0
         ? breakers.reduce((sum, b) => sum + b.success_rate, 0) / total
-        : 1;
+        : null;
 
     // Overall status
-    let overallStatus: 'healthy' | 'degraded' | 'critical' = 'healthy';
-    if (open > 0) overallStatus = 'critical';
+    let overallStatus = 'healthy';
+    if (total === 0) overallStatus = 'empty';
+    else if (open > 0) overallStatus = 'critical';
     else if (halfOpen > 0) overallStatus = 'degraded';
+    else if (closed < total) overallStatus = 'unknown';
 
     return { total, closed, open, halfOpen, avgSuccessRate, overallStatus };
   }, [breakers]);
@@ -197,41 +241,26 @@ export function ResilienceDashboard() {
     );
   }
 
-  const statusColor =
-    summary.overallStatus === 'healthy'
-      ? 'text-[var(--accent)]'
-      : summary.overallStatus === 'degraded'
-        ? 'text-[var(--acid-yellow)]'
-        : 'text-red-400';
+  if (error || !available) {
+    return (
+      <div className="card p-6">
+        <NotAvailable
+          reason={error ? unavailableReason(error) : 'Resilience registry unavailable.'}
+        />
+      </div>
+    );
+  }
 
-  const statusGlow =
-    summary.overallStatus === 'healthy'
-      ? 'shadow-[0_0_12px_var(--acid-green)]'
-      : summary.overallStatus === 'degraded'
-        ? 'shadow-[0_0_12px_var(--acid-yellow)]'
-        : 'shadow-[0_0_12px_#f87171]';
-
-  const statusBg =
-    summary.overallStatus === 'healthy'
-      ? 'bg-[var(--accent)]'
-      : summary.overallStatus === 'degraded'
-        ? 'bg-acid-yellow'
-        : 'bg-red-400';
+  const overall = OVERALL[summary.overallStatus];
 
   return (
     <div className="space-y-4">
       {/* Overall Status Banner */}
       <div className="card p-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className={`w-3 h-3 rounded-full ${statusBg} ${statusGlow} animate-pulse`} />
+          <div className={`w-3 h-3 rounded-full ${overall.dot}`} />
           <div>
-            <h3 className={`font-theme-data text-sm font-bold ${statusColor}`}>
-              {summary.overallStatus === 'healthy'
-                ? 'RESILIENCE: ALL CIRCUITS HEALTHY'
-                : summary.overallStatus === 'degraded'
-                  ? 'RESILIENCE: DEGRADED - CIRCUITS RECOVERING'
-                  : 'RESILIENCE: CRITICAL - OPEN CIRCUITS DETECTED'}
-            </h3>
+            <h3 className={`font-theme-data text-sm font-bold ${overall.color}`}>{overall.label}</h3>
             {health && (
               <p className="font-theme-data text-[10px] text-text-muted">
                 Last check: {health.last_check ? new Date(health.last_check).toLocaleTimeString() : 'N/A'}
@@ -252,8 +281,8 @@ export function ResilienceDashboard() {
         />
         <HealthSummaryCard
           label="Avg Success Rate"
-          value={`${(summary.avgSuccessRate * 100).toFixed(1)}%`}
-          color={summary.avgSuccessRate > 0.95 ? 'text-[var(--accent)]' : summary.avgSuccessRate > 0.7 ? 'text-[var(--acid-yellow)]' : 'text-red-400'}
+          value={summary.avgSuccessRate === null ? '--' : `${(summary.avgSuccessRate * 100).toFixed(1)}%`}
+          color={successRateColor(summary.avgSuccessRate)}
         />
         <HealthSummaryCard
           label="Open Circuits"
@@ -312,13 +341,7 @@ export function ResilienceDashboard() {
       )}
 
       {/* Circuit Breaker Grid */}
-      {!available ? (
-        <div className="card p-6">
-          <p className="text-text-muted font-theme-data text-xs text-center">
-            Resilience registry unavailable. The circuit breaker subsystem may not be initialized.
-          </p>
-        </div>
-      ) : sortedBreakers.length === 0 ? (
+      {sortedBreakers.length === 0 ? (
         <div className="card p-6">
           <p className="text-text-muted font-theme-data text-xs text-center">
             No circuit breakers registered. Breakers are created automatically when services are called.
