@@ -119,16 +119,6 @@ const USE_CASES: UseCase[] = [
     features: ['PR analysis', 'Security checks', 'Best practices'],
   },
   {
-    id: 'document-audit',
-    title: 'Document Audit',
-    description: 'Analyze documents with multiple AI perspectives',
-    icon: '|',
-    href: '/audit',
-    minMode: 'standard',
-    tags: ['legal', 'compliance'],
-    features: ['Multi-doc analysis', 'Risk detection', 'Recommendations'],
-  },
-  {
     id: 'stress-test',
     title: 'Stress Test',
     description: 'Put ideas through a gauntlet of AI scrutiny',

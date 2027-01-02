@@ -120,10 +120,6 @@ const navSections: NavSection[] = [
       { label: 'Decision Integrity', href: '/decision-integrity', icon: '\u2726' },
       { label: 'Gauntlet', href: '/gauntlet', icon: '\u26A1' },
       { label: 'Compliance', href: '/compliance', icon: '\u2713' },
-      { label: 'Audit', href: '/audit', icon: '\u2611' },
-      { label: 'New Audit', href: '/audit/new', icon: '\u271A', minMode: 'advanced' },
-      { label: 'Audit Templates', href: '/audit/templates', icon: '\u2610', minMode: 'advanced' },
-      { label: 'Audit View', href: '/audit/view', icon: '\u2630', minMode: 'advanced' },
       { label: 'Dashboard', href: '/control-plane', icon: '\u25CE' },
       { label: 'Receipts', href: '/receipts', icon: '$' },
       { label: 'Policy', href: '/policy', icon: '\u2696' },
@@ -238,16 +234,13 @@ const navSections: NavSection[] = [
   },
 
   /* === DEVELOPMENT SECTION === Progressive disclosure group
-   * Code review, codebase audit, security scanning, sandbox, feature flags.
+   * Developer tools, sandbox, feature flags.
    */
   {
     title: 'Development',
     key: 'development',
     minMode: 'standard',
     items: [
-      { label: 'Code Review', href: '/code-review', icon: '</>' },
-      { label: 'Codebase Audit', href: '/codebase-audit', icon: '\u2611' },
-      { label: 'Security Scan', href: '/security-scan', icon: '\u26BF' },
       { label: 'Developer', href: '/developer', icon: '>_', minMode: 'advanced' },
       { label: 'Sandbox', href: '/sandbox', icon: '\u25A1', minMode: 'advanced' },
       { label: 'Feature Flags', href: '/feature-flags', icon: '\u2691', minMode: 'advanced' },

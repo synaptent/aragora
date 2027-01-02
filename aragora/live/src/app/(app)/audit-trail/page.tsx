@@ -276,16 +276,6 @@ export default function AuditTrailPage() {
         <div className="container mx-auto px-4 py-6">
           {/* Header */}
           <div className="mb-6">
-            <div className="flex items-center gap-2 mb-2">
-              <Link
-                href="/audit"
-                className="text-xs font-theme-data text-[var(--text-muted)] hover:text-[var(--acid-green)] transition-colors"
-              >
-                Audit
-              </Link>
-              <span className="text-[var(--text-muted)]">/</span>
-              <span className="text-xs font-theme-data text-[var(--acid-green)]">Trail</span>
-            </div>
             <h1 className="text-xl font-theme-data text-[var(--acid-green)]">
               {'>'} AUDIT TRAIL & DECISION RECEIPTS
             </h1>
@@ -597,12 +587,6 @@ export default function AuditTrailPage() {
 
           {/* Quick Links */}
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link
-              href="/audit"
-              className="px-3 py-2 text-xs font-theme-data bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:border-[var(--acid-green)]/30 transition-colors"
-            >
-              Audit Dashboard
-            </Link>
             <Link
               href="/gauntlet"
               className="px-3 py-2 text-xs font-theme-data bg-[var(--surface)] text-[var(--text-muted)] border border-[var(--border)] hover:border-[var(--acid-green)]/30 transition-colors"

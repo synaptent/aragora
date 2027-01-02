@@ -45,8 +45,6 @@ const startItems: NavItem[] = [
   { label: 'Try Now', href: '/demo/instant', icon: '\u26A1' },
   { label: 'Playbooks', href: '/playbooks', icon: 'P', minMode: 'standard' },
   { label: 'Stress-Test', href: '/gauntlet', icon: '%', minMode: 'standard' },
-  { label: 'Code Review', href: '/code-review', icon: '<', minMode: 'standard' },
-  { label: 'Document Audit', href: '/audit', icon: '|', minMode: 'standard' },
 ];
 
 /* === PIPELINE SECTION === Progressive disclosure group */
@@ -147,9 +145,6 @@ const enterpriseItems: NavItem[] = [
   { label: 'Policy', href: '/policy', icon: '\u2696', minMode: 'standard' },
   { label: 'Privacy', href: '/privacy', icon: '\u229E', minMode: 'standard' },
   { label: 'Audit Trail', href: '/audit-trail', icon: '\u2610', minMode: 'standard' },
-  { label: 'Audit View', href: '/audit/view', icon: '\u2630', minMode: 'advanced' },
-  { label: 'Audit Templates', href: '/audit/templates', icon: '\u2610', minMode: 'advanced' },
-  { label: 'New Audit', href: '/audit/new', icon: '\u271A', minMode: 'advanced' },
   { label: 'Backup', href: '/backup', icon: '\u2B73', minMode: 'advanced' },
   { label: 'Moderation', href: '/moderation', icon: '\u2691', minMode: 'standard' },
   { label: 'Security', href: '/security', icon: '\u26BF', minMode: 'advanced' },
@@ -177,8 +172,6 @@ const memoryItems: NavItem[] = [
 
 /* === DEVELOPMENT SECTION === Progressive disclosure group */
 const developmentItems: NavItem[] = [
-  { label: 'Codebase Audit', href: '/codebase-audit', icon: '\u2611', minMode: 'standard' },
-  { label: 'Security Scan', href: '/security-scan', icon: '\u26BF', minMode: 'standard' },
   { label: 'Developer', href: '/developer', icon: '>_', minMode: 'advanced' },
   { label: 'Sandbox', href: '/sandbox', icon: '\u25A1', minMode: 'advanced' },
   { label: 'Feature Flags', href: '/feature-flags', icon: '\u2691', minMode: 'advanced' },

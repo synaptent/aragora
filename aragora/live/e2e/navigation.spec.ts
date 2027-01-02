@@ -165,7 +165,7 @@ test.describe('Navigation - Sidebar', () => {
     await page.waitForLoadState('domcontentloaded');
 
     // Navigate to a nested page to trigger breadcrumbs
-    await page.goto('/audit/templates');
+    await page.goto('/debates/graph');
     await aragoraPage.dismissAllOverlays();
     await page.waitForLoadState('domcontentloaded');
 
@@ -178,7 +178,7 @@ test.describe('Navigation - Sidebar', () => {
     const hasBreadcrumb = await breadcrumb.isVisible({ timeout: 3000 }).catch(() => false);
 
     if (hasBreadcrumb) {
-      // Breadcrumb should reflect current path (e.g. "Audit > Templates")
+      // Breadcrumb should reflect current path (e.g. "Debates > Graph")
       const text = await breadcrumb.textContent();
       expect(text).toBeTruthy();
 

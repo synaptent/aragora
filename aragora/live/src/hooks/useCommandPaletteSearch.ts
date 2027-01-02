@@ -18,11 +18,6 @@ const NAVIGATION_PAGES: SearchResult[] = [
   { id: 'page-arena', type: 'pages', title: 'New Debate', subtitle: 'Start / Create a debate', href: '/arena', icon: '!', keywords: ['create', 'start', 'debate'] },
   { id: 'page-playbooks', type: 'pages', title: 'Playbooks', subtitle: 'Start / Decision playbooks', href: '/playbooks', icon: 'P', keywords: ['playbook', 'recipe'] },
   { id: 'page-gauntlet', type: 'pages', title: 'Stress Test', subtitle: 'Start / Decision gauntlet', href: '/gauntlet', icon: '%', keywords: ['gauntlet', 'stress', 'test'] },
-  { id: 'page-code-review', type: 'pages', title: 'Code Review', subtitle: 'Start / Security code review', href: '/code-review', icon: '<', keywords: ['code', 'review', 'security'] },
-  { id: 'page-audit', type: 'pages', title: 'Document Audit', subtitle: 'Start / Compliance audit', href: '/audit', icon: '|', keywords: ['audit', 'document', 'compliance'] },
-  { id: 'page-audit-new', type: 'pages', title: 'New Audit', subtitle: 'Start / Create new audit', href: '/audit/new', icon: '|', keywords: ['audit', 'new', 'create'] },
-  { id: 'page-audit-templates', type: 'pages', title: 'Audit Templates', subtitle: 'Start / Audit templates', href: '/audit/templates', icon: '|', keywords: ['audit', 'template'] },
-  { id: 'page-audit-view', type: 'pages', title: 'View Audit', subtitle: 'Start / View audit results', href: '/audit/view', icon: '|', keywords: ['audit', 'view', 'results'] },
 
   // -- Pipeline --
   { id: 'page-pipeline', type: 'pages', title: 'Pipeline', subtitle: 'Pipeline / Idea-to-Execution', href: '/pipeline', icon: '|', keywords: ['pipeline', 'execution'] },
@@ -109,8 +104,6 @@ const NAVIGATION_PAGES: SearchResult[] = [
   { id: 'page-rlm', type: 'pages', title: 'RLM', subtitle: 'Memory / Recursive Language Models', href: '/rlm', icon: '\u21BA', keywords: ['rlm', 'recursive', 'language'] },
 
   // -- Development --
-  { id: 'page-codebase-audit', type: 'pages', title: 'Codebase Audit', subtitle: 'Development / Codebase auditor', href: '/codebase-audit', icon: '\u2611', keywords: ['codebase', 'audit', 'scan'] },
-  { id: 'page-security-scan', type: 'pages', title: 'Security Scan', subtitle: 'Development / Security scanner', href: '/security-scan', icon: '\u26BF', keywords: ['security', 'scan', 'vulnerability'] },
   { id: 'page-developer', type: 'pages', title: 'Developer', subtitle: 'Development / Developer tools', href: '/developer', icon: '>_', keywords: ['developer', 'tools', 'dev'] },
   { id: 'page-sandbox', type: 'pages', title: 'Sandbox', subtitle: 'Development / Safe code execution', href: '/sandbox', icon: '\u25A1', keywords: ['sandbox', 'code', 'execute'] },
   { id: 'page-reviews', type: 'pages', title: 'Code Reviews', subtitle: 'Development / Security reviews', href: '/reviews', icon: '<', keywords: ['reviews', 'code', 'security'] },

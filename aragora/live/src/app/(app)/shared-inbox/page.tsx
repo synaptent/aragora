@@ -1016,9 +1016,6 @@ export default function SharedInboxPage() {
             <Link href="/inbox" className="hover:text-accent">
               PERSONAL
             </Link>
-            <Link href="/audit" className="hover:text-accent">
-              AUDITS
-            </Link>
           </div>
         </div>
       </footer>

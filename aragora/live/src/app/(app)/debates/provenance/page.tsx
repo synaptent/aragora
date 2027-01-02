@@ -98,7 +98,7 @@ function ProvenancePageContent() {
             GRAPH VIEW
           </Link>
           <Link
-            href="/audit"
+            href="/audit-trail"
             className="block w-full px-3 py-2 text-xs font-theme-data text-center bg-[var(--acid-green)]/10 text-[var(--acid-green)] border border-[var(--acid-green)]/30 hover:bg-[var(--acid-green)]/20 transition-colors"
           >
             FULL AUDIT LOG

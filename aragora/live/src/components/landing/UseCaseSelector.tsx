@@ -47,14 +47,13 @@ export const USE_CASES: UseCase[] = [
     id: 'compliance',
     title: 'Compliance',
     icon: '📋',
-    description: 'GDPR, HIPAA, SOX, and regulatory audits',
+    description: 'GDPR and HIPAA checks',
     color: 'text-blue-400 bg-blue-500/10 border-blue-500/30',
     endpoints: ['/api/gauntlet/gdpr', '/api/audit/*'],
     items: [
       { id: 'gdpr', label: 'GDPR Check', description: 'European data protection compliance', href: '/gauntlet?mode=gdpr' },
       { id: 'hipaa', label: 'HIPAA Audit', description: 'Healthcare data privacy review', href: '/gauntlet?mode=hipaa' },
-      { id: 'sox', label: 'SOX Compliance', description: 'Financial reporting controls', href: '/audit?type=sox', advancedOnly: true },
-      { id: 'audit-log', label: 'Audit Trail', description: 'View all compliance audit history', href: '/audit', advancedOnly: true },
+      { id: 'audit-log', label: 'Audit Trail', description: 'View all compliance audit history', href: '/audit-trail', advancedOnly: true },
     ],
   },
   {
