@@ -5,64 +5,78 @@ import { API_BASE_URL } from '@/config';
 
 const POLL_INTERVAL = 30_000;
 const TIMEOUT_MS = 5_000;
+const HEIGHT_PROPERTY = '--offline-notice-height';
 
 /**
- * Global API connectivity banner.
+ * Whether the answer came from the server itself.
  *
- * Pings the health endpoint on mount and every 30 seconds.
- * Shows a fixed-bottom banner when the API is unreachable.
- * Dismissible per-session (resets on page refresh).
+ * The health check uses 503 for "degraded", so the HTTP status alone can't tell a struggling
+ * server from a proxy reporting that there is no server.
+ */
+async function isServerAnswer(response: Response): Promise<boolean> {
+  if (response.status === 429) return true;
+  try {
+    const body = await response.json();
+    return typeof body?.status === 'string';
+  } catch {
+    return false;
+  }
+}
+
+/** Publish the notice's height, so the layout and bottom-fixed items can make room for it. */
+function reserveHeight(element: HTMLDivElement) {
+  const { style } = document.documentElement;
+  const update = () => style.setProperty(HEIGHT_PROPERTY, `${element.offsetHeight}px`);
+  const observer = new ResizeObserver(update);
+  update();
+  observer.observe(element);
+  return () => {
+    observer.disconnect();
+    style.removeProperty(HEIGHT_PROPERTY);
+  };
+}
+
+/**
+ * Notice shown on every page while the server isn't answering.
+ *
+ * Checks on mount and every 30 seconds. It can't be dismissed, because pages may fall back to
+ * example figures for as long as the server is away.
  */
 export function ConnectionStatusBanner() {
-  const [mounted, setMounted] = useState(false);
-  const [reachable, setReachable] = useState(true);
-  const [dismissed, setDismissed] = useState(false);
+  const [answering, setAnswering] = useState(true);
 
   const checkHealth = useCallback(async () => {
     try {
       const response = await fetch(`${API_BASE_URL}/api/health`, {
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      setReachable(response.ok);
+      setAnswering(await isServerAnswer(response));
     } catch {
-      setReachable(false);
+      setAnswering(false);
     }
   }, []);
 
   useEffect(() => {
-    setMounted(true);
     checkHealth();
     const interval = setInterval(checkHealth, POLL_INTERVAL);
     return () => clearInterval(interval);
   }, [checkHealth]);
 
-  if (!mounted || reachable || dismissed) return null;
+  if (answering) return null;
 
   return (
     <div
-      className="fixed bottom-0 left-0 right-0 z-[100] px-4 py-2 text-xs font-theme-data"
+      ref={reserveHeight}
+      className="fixed bottom-0 left-0 right-0 z-40 px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] text-xs text-center font-theme-data"
       style={{
         backgroundColor: 'var(--surface)',
         borderTop: '1px solid var(--crimson, #dc2626)',
-        color: 'var(--text-muted)',
+        color: 'var(--text)',
       }}
       role="alert"
     >
-      <div className="container mx-auto flex items-center justify-between gap-4">
-        <div className="flex-1">
-          <span className="font-bold mr-2" style={{ color: 'var(--crimson, #dc2626)' }}>
-            API UNREACHABLE
-          </span>
-          Backend at {API_BASE_URL} is not responding.
-        </div>
-        <button
-          onClick={() => setDismissed(true)}
-          className="px-2 py-0.5 border border-current hover:opacity-70 transition-opacity"
-          aria-label="Dismiss connectivity warning"
-        >
-          [DISMISS]
-        </button>
-      </div>
+      <strong>Aragora&apos;s server isn&apos;t answering.</strong> Figures on this page may be
+      examples, not real data.
     </div>
   );
 }

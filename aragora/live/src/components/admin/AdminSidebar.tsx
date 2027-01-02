@@ -44,7 +44,7 @@ export function AdminSidebar({ collapsed = false, onToggleCollapse }: AdminSideb
   return (
     <aside
       className={`
-        fixed top-12 left-0 h-[calc(100vh-48px)] bg-surface border-r border-[var(--accent)]/30 z-30
+        fixed top-12 left-0 h-[calc(100vh-48px-var(--offline-notice-height,0px))] bg-surface border-r border-[var(--accent)]/30 z-30
         transition-all duration-200 ease-out
         ${collapsed ? 'w-16' : 'w-56'}
       `}

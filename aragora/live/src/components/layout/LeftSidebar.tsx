@@ -714,7 +714,7 @@ export function LeftSidebar() {
   return (
     <aside
       aria-label="Main navigation"
-      className="fixed top-12 left-0 h-[calc(100vh-48px)] bg-[var(--surface)] border-r border-[var(--border)] z-30 transition-all duration-200"
+      className="fixed top-12 left-0 h-[calc(100vh-48px-var(--offline-notice-height,0px))] bg-[var(--surface)] border-r border-[var(--border)] z-30 transition-all duration-200"
       style={{ width: leftSidebarWidth }}
     >
       {sidebarContent}

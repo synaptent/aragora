@@ -36,7 +36,7 @@ export function ToastContainer({ toasts, onRemove }: ToastContainerProps) {
 
   return (
     <div
-      className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 max-w-sm"
+      className="fixed bottom-[calc(1rem+var(--offline-notice-height,0px))] right-4 z-[100] flex flex-col gap-2 max-w-sm"
       role="region"
       aria-label="Notifications"
       aria-live="polite"

@@ -118,4 +118,15 @@ describe('BackendSelector', () => {
       );
     });
   });
+
+  it('marks the chosen server as chosen, without saying that it works', async () => {
+    localStorage.setItem('aragora-backend', 'production');
+    render(<BackendSelector />);
+
+    const production = await screen.findByRole('button', { name: /prod/i });
+    await waitFor(() => expect(production).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByRole('button', { name: /dev/i })).toHaveAttribute('aria-pressed', 'false');
+    expect(production).toHaveTextContent('selected');
+    expect(production).not.toHaveTextContent(/✓|always-on/);
+  });
 });

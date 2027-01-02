@@ -131,7 +131,7 @@ export function GlobalConnectionStatus() {
   );
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 font-theme-data text-xs">
+    <div className="fixed bottom-[calc(1rem+var(--offline-notice-height,0px))] right-4 z-50 font-theme-data text-xs">
       {/* Minimal indicator for connected state */}
       {overallStatus === 'connected' && !isExpanded && (
         <button
