@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { useBackend } from '@/components/BackendSelector';
+import { unavailableReason } from '@/components/shared/ServerValue';
 import { useAuth } from '@/context/AuthContext';
+import { AccountingUnavailable, useAccountingData } from './accountingData';
 
 interface BankAccount {
   id: string;
@@ -26,60 +28,9 @@ interface PlaidStatus {
 export function BankConnectionCard() {
   const { config: backendConfig } = useBackend();
   const { tokens } = useAuth();
-  const [status, setStatus] = useState<PlaidStatus | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { data: status, loading, unavailable, reload } = useAccountingData<PlaidStatus>('/api/accounting/bank/status');
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const fetchStatus = useCallback(async () => {
-    try {
-      const response = await fetch(`${backendConfig.api}/api/accounting/bank/status`, {
-        headers: { Authorization: `Bearer ${tokens?.access_token || ''}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setStatus(data);
-      } else {
-        // Use mock data for demo
-        setStatus({
-          connected: true,
-          accounts: [
-            {
-              id: 'acc_demo_checking',
-              name: 'Business Checking',
-              mask: '4521',
-              type: 'depository',
-              subtype: 'checking',
-              balanceCurrent: 45672.89,
-              balanceAvailable: 44500.00,
-              institution: 'Chase',
-              lastSync: new Date().toISOString(),
-            },
-            {
-              id: 'acc_demo_savings',
-              name: 'Business Savings',
-              mask: '7832',
-              type: 'depository',
-              subtype: 'savings',
-              balanceCurrent: 125000.00,
-              balanceAvailable: 125000.00,
-              institution: 'Chase',
-              lastSync: new Date().toISOString(),
-            },
-          ],
-          lastSync: new Date().toISOString(),
-        });
-      }
-    } catch {
-      setError('Failed to fetch bank status');
-    } finally {
-      setLoading(false);
-    }
-  }, [backendConfig.api, tokens?.access_token]);
-
-  useEffect(() => {
-    fetchStatus();
-  }, [fetchStatus]);
 
   const handleConnect = useCallback(async () => {
     try {
@@ -113,14 +64,16 @@ export function BankConnectionCard() {
         },
       });
       if (response.ok) {
-        await fetchStatus();
+        reload();
       }
     } catch {
       setError('Failed to sync bank data');
     } finally {
       setSyncing(false);
     }
-  }, [backendConfig.api, tokens?.access_token, fetchStatus]);
+  }, [backendConfig.api, tokens?.access_token, reload]);
+
+  if (unavailable) return <AccountingUnavailable title="Bank Accounts" reason={unavailable} />;
 
   if (loading) {
     return (
@@ -131,7 +84,11 @@ export function BankConnectionCard() {
     );
   }
 
-  if (!status?.connected) {
+  if (typeof status?.connected !== 'boolean' || (status.connected && !status.accounts)) {
+    return <AccountingUnavailable title="Bank Accounts" reason={unavailableReason(null)} />;
+  }
+
+  if (!status.connected) {
     return (
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded p-6 text-center">
         <div className="text-3xl mb-3">🏦</div>
