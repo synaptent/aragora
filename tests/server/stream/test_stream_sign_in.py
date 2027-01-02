@@ -1,6 +1,7 @@
 """Whose debate it is when one is started on the combined HTTP and WebSocket server."""
 
 import asyncio
+import contextlib
 import hashlib
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,7 @@ from aiohttp import web
 
 import aragora.billing.auth.config as jwt_config
 from aragora.billing.auth.tokens import create_access_token
+from aragora.server.startup import accounts as startup
 from aragora.server.stream.servers import AiohttpUnifiedServer
 from aragora.server.stream.sign_in import (
     register_local_accounts,
@@ -214,25 +216,29 @@ async def test_running_server_has_the_accounts_ready(tmp_path):
     "outcome, status",
     [(200, 200), (404, 404), (401, 503), (403, 503), (500, 503), (MembershipLookupError, 503)],
 )
-async def test_signed_in_callers_get_503_while_postgresql_is_awaited(
-    tmp_path, accounts, outcome, status, raised
+async def test_signed_in_callers_get_503_when_accounts_cannot_be_read(
+    tmp_path, accounts, outcome, status, raised, monkeypatch
 ):
     site = "http://localhost:3000"
+    monkeypatch.setattr(startup, "_last_failure", float("-inf"))
 
-    async def page(_request):
+    def postgresql_does_not_answer():
+        with contextlib.suppress(MembershipLookupError):
+            startup._unreadable()
+
+    async def page(request):
+        if request.fails:
+            postgresql_does_not_answer()
         if outcome is MembershipLookupError:
             raise outcome
         if raised:
             raise next(c for c in EVERY_REFUSAL if c.status_code == outcome)
         return web.Response(status=outcome)
 
-    async def ask(bearer, waiting):
+    async def ask(bearer, fails):
         sent = {"Authorization": f"Bearer {bearer}"} if bearer else {}
-        request = MagicMock(headers={**sent, "Origin": site})
-        with (
-            patch("aragora.server.stream.sign_in.waiting_for_accounts", lambda: waiting),
-            patch("aragora.server.stream.servers.WS_ALLOWED_ORIGINS", [site]),
-        ):
+        request = MagicMock(headers={**sent, "Origin": site}, fails=fails)
+        with patch("aragora.server.stream.servers.WS_ALLOWED_ORIGINS", [site]):
             try:
                 return await middleware(request, page)
             except web.HTTPException as answer:
@@ -242,13 +248,13 @@ async def test_signed_in_callers_get_503_while_postgresql_is_awaited(
         AiohttpUnifiedServer(nomic_dir=tmp_path)._cors_headers
     )
     for bearer in accounts.sign_ins.values():
-        answer = await ask(bearer, waiting=True)
+        answer = await ask(bearer, fails=True)
         assert answer.status == status
         if status == 503:
             assert answer.headers["Access-Control-Allow-Origin"] == site
     if outcome is not MembershipLookupError:
-        assert (await ask(None, waiting=True)).status == outcome
-        assert (await ask(accounts.sign_ins["jwt"], waiting=False)).status == outcome
+        assert (await ask(None, fails=True)).status == outcome
+        assert (await ask(accounts.sign_ins["jwt"], fails=False)).status == outcome
 
 
 async def test_usage_limit_is_the_current_organizations(tmp_path, accounts, bearer):

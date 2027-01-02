@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 
 import aiohttp.web as web
 
-from aragora.server.startup.accounts import waiting_for_accounts
+from aragora.server.startup.accounts import accounts_unreadable_since
 from aragora.tenancy.membership import (
     MembershipLookupError,
     account_store,
@@ -59,19 +60,22 @@ def signed_in_caller(headers: Any) -> SignedInCaller | ScopeDenial | None:
 
 
 def unreadable_accounts_answer_503(cors_headers: Callable[[str | None], dict[str, str]]) -> Any:
-    """Keep "accounts can't be read yet" from looking like a bad sign-in or a broken page."""
+    """Keep "accounts can't be read" from looking like a bad sign-in or a broken page."""
     not_the_callers_fault = (401, 403, 500)
 
     @web.middleware
     async def middleware(request: web.Request, handler: Any) -> web.StreamResponse:
-        if not waiting_for_accounts() or _personal_token(request.headers) is None:
+        if _personal_token(request.headers) is None:
             return await handler(request)
+        started = time.monotonic()
         try:
             response = await handler(request)
-            if response.status not in not_the_callers_fault:
+            if response.status not in not_the_callers_fault or not accounts_unreadable_since(
+                started
+            ):
                 return response
         except web.HTTPException as raised:
-            if raised.status not in not_the_callers_fault:
+            if raised.status not in not_the_callers_fault or not accounts_unreadable_since(started):
                 raise
         except MembershipLookupError:
             pass
