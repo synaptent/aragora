@@ -37,7 +37,7 @@ export function ReviewResults({ result, onNewReview }: ReviewResultsProps) {
 
   // Count findings by severity
   const severityCounts = result.findings.reduce((acc, f) => {
-    acc[f.severity] = (acc[f.severity] || 0) + 1;
+    if (f.severity) acc[f.severity] = (acc[f.severity] || 0) + 1;
     return acc;
   }, {} as Record<string, number>);
 
@@ -57,10 +57,10 @@ export function ReviewResults({ result, onNewReview }: ReviewResultsProps) {
       {/* Metrics */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         <MetricCard label="Files Reviewed" value={result.metrics.filesReviewed} />
-        <MetricCard label="Lines Analyzed" value={result.metrics.linesAnalyzed.toLocaleString()} />
+        <MetricCard label="Lines Analyzed" value={result.metrics.linesAnalyzed?.toLocaleString()} />
         <MetricCard label="Agents" value={result.metrics.agentsParticipated} />
         <MetricCard label="Debate Rounds" value={result.metrics.debateRounds} />
-        <MetricCard label="Duration" value={`${(result.metrics.duration / 1000).toFixed(1)}s`} />
+        <MetricCard label="Duration" value={result.metrics.duration && `${(result.metrics.duration / 1000).toFixed(1)}s`} />
       </div>
 
       {/* Severity Summary */}
@@ -113,7 +113,7 @@ export function ReviewResults({ result, onNewReview }: ReviewResultsProps) {
         <div className="space-y-3 max-h-[500px] overflow-y-auto">
           {result.findings.length === 0 ? (
             <div className="p-4 text-center text-[var(--text-muted)]">
-              No findings to display
+              The review reported no findings.
             </div>
           ) : (
             result.findings.map(finding => (
@@ -132,6 +132,11 @@ export function ReviewResults({ result, onNewReview }: ReviewResultsProps) {
 
       {activeTab === 'debate' && (
         <div className="space-y-4 max-h-[500px] overflow-y-auto">
+          {result.debateRounds.length === 0 && (
+            <div className="p-4 text-center text-[var(--text-muted)]">
+              The server&apos;s answer didn&apos;t include a debate.
+            </div>
+          )}
           {result.debateRounds.map(round => (
             <div key={round.round} className="p-4 bg-[var(--surface)] border border-[var(--border)] rounded">
               <div className="flex items-center gap-2 mb-3">
@@ -173,10 +178,11 @@ export function ReviewResults({ result, onNewReview }: ReviewResultsProps) {
 
 interface MetricCardProps {
   label: string;
-  value: string | number;
+  value?: string | number;
 }
 
 function MetricCard({ label, value }: MetricCardProps) {
+  if (value === undefined) return null;
   return (
     <div className="p-3 bg-[var(--surface)] border border-[var(--border)] rounded text-center">
       <div className="text-lg font-theme-data text-[var(--acid-green)]">{value}</div>
@@ -192,8 +198,8 @@ interface FindingCardProps {
 }
 
 function FindingCard({ finding, isExpanded, onToggle }: FindingCardProps) {
-  const severityStyle = SEVERITY_STYLES[finding.severity];
-  const categoryIcon = CATEGORY_ICONS[finding.category] || '📋';
+  const severityStyle = SEVERITY_STYLES[finding.severity ?? 'info'];
+  const categoryIcon = (finding.category && CATEGORY_ICONS[finding.category]) || '📋';
 
   return (
     <div className={`border rounded ${severityStyle}`}>
@@ -204,8 +210,10 @@ function FindingCard({ finding, isExpanded, onToggle }: FindingCardProps) {
         <span className="text-xl flex-shrink-0">{categoryIcon}</span>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-theme-data uppercase">{finding.severity}</span>
-            <span className="text-xs text-[var(--text-muted)]">by {finding.agent}</span>
+            <span className="text-xs font-theme-data uppercase">{finding.severity ?? 'No severity given'}</span>
+            {finding.agent && (
+              <span className="text-xs text-[var(--text-muted)]">by {finding.agent}</span>
+            )}
           </div>
           <h4 className="font-theme-data text-sm">{finding.title}</h4>
           {finding.file && (

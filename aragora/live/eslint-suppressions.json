@@ -1003,11 +1003,6 @@
       "count": 1
     }
   },
-  "src/components/code-review/CodeReviewWorkflow.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/components/codebase/DependencySecurityPanel.tsx": {
     "complexity": {
       "count": 1
