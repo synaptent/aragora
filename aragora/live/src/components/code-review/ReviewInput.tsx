@@ -28,7 +28,7 @@ export function ReviewInput({
   setFocus,
   onStartReview,
 }: ReviewInputProps) {
-  const [inputMode, setInputMode] = useState<InputMode>('pr');
+  const [inputMode, setInputMode] = useState<InputMode>(diffContent && !prUrl ? 'diff' : 'pr');
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const hasValidInput = inputMode === 'pr' ? prUrl.trim().length > 0 : diffContent.trim().length > 0;
