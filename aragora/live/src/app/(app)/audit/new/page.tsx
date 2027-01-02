@@ -1,19 +1,23 @@
 'use client';
 
-import { useState, useEffect, useCallback, Suspense } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { AsciiBannerCompact } from '@/components/AsciiBanner';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { BackendSelector, useBackend } from '@/components/BackendSelector';
+import { NotAvailable, unavailableReason } from '@/components/shared/ServerValue';
 import { useAuth } from '@/context/AuthContext';
+import { useSWRFetch } from '@/hooks/useSWRFetch';
+import { auditRequest, requestProblem } from '../auditSessions';
 
 interface Document {
   id: string;
   filename: string;
-  status: string;
-  chunk_count: number;
+  // The server leaves these out of some answers.
+  status?: string;
+  chunk_count?: number;
 }
 
 const AUDIT_TYPES = [
@@ -35,13 +39,12 @@ function NewAuditContent() {
   const { config: backendConfig } = useBackend();
   const { tokens } = useAuth();
 
-  const [documents, setDocuments] = useState<Document[]>([]);
   const [selectedDocs, setSelectedDocs] = useState<Set<string>>(new Set());
   const [selectedTypes, setSelectedTypes] = useState<Set<string>>(new Set(['security', 'compliance', 'consistency', 'quality']));
   const [selectedModel, setSelectedModel] = useState('gemini-3-pro');
   const [sessionName, setSessionName] = useState('');
-  const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [createdId, setCreatedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -51,25 +54,14 @@ function NewAuditContent() {
     }
   }, [searchParams]);
 
-  const fetchDocuments = useCallback(async () => {
-    try {
-      const response = await fetch(`${backendConfig.api}/api/documents`, {
-        headers: { 'Authorization': `Bearer ${tokens?.access_token || ''}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setDocuments((data.documents || []).filter((d: Document) => d.status === 'completed'));
-      }
-    } catch {
-      setError('Failed to fetch documents');
-    } finally {
-      setLoading(false);
-    }
-  }, [backendConfig.api, tokens?.access_token]);
-
-  useEffect(() => {
-    fetchDocuments();
-  }, [fetchDocuments]);
+  const {
+    data: documentsAnswer,
+    error: documentsError,
+    isLoading: loading,
+  } = useSWRFetch<{ documents?: Document[] }>('/api/documents', { baseUrl: backendConfig.api });
+  const documents = Array.isArray(documentsAnswer?.documents)
+    ? documentsAnswer.documents.filter((d) => !d.status || d.status === 'completed')
+    : null;
 
   const handleCreate = async () => {
     if (selectedDocs.size === 0) {
@@ -80,13 +72,10 @@ function NewAuditContent() {
     setCreating(true);
     setError(null);
 
+    let problem = 'The audit was not created.';
     try {
-      const response = await fetch(`${backendConfig.api}/api/audit/sessions`, {
+      const response = await auditRequest(`${backendConfig.api}/api/audit/sessions`, tokens?.access_token, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${tokens?.access_token || ''}`,
-        },
         body: JSON.stringify({
           name: sessionName || undefined,
           document_ids: Array.from(selectedDocs),
@@ -94,30 +83,25 @@ function NewAuditContent() {
           model: selectedModel,
         }),
       });
+      const { id } = await response.json();
 
-      if (!response.ok) {
-        throw new Error('Failed to create audit session');
-      }
-
-      const data = await response.json();
-
-      // Start the audit
-      await fetch(`${backendConfig.api}/api/audit/sessions/${data.id}/start`, {
+      setCreatedId(id);
+      problem = 'The audit was created, but it did not start.';
+      await auditRequest(`${backendConfig.api}/api/audit/sessions/${id}/start`, tokens?.access_token, {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${tokens?.access_token || ''}` },
       });
-
-      router.push(`/audit/view?id=${data.id}`);
+      router.push(`/audit/view?id=${id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create audit');
+      setError(`${problem} ${requestProblem(err)}`);
     } finally {
       setCreating(false);
     }
   };
 
-  const totalChunks = documents
+  const chunks = (documents ?? [])
     .filter((d) => selectedDocs.has(d.id))
-    .reduce((sum, d) => sum + d.chunk_count, 0);
+    .flatMap((d) => d.chunk_count ?? []);
+  const totalChunks = chunks.reduce((sum, count) => sum + count, 0);
 
   return (
     <div className="min-h-screen bg-background">
@@ -146,10 +130,13 @@ function NewAuditContent() {
         </div>
 
         {error && (
-          <div className="card p-4 mb-6 border-acid-red bg-acid-red/10">
+          <div role="alert" className="card p-4 mb-6 border-acid-red bg-acid-red/10">
             <div className="flex items-center gap-2 text-acid-red">
               <span>⚠️</span>
               <span className="font-theme-data text-sm">{error}</span>
+              {createdId && (
+                <Link href={`/audit/view?id=${createdId}`} className="underline text-sm">Open it</Link>
+              )}
               <button onClick={() => setError(null)} className="ml-auto">✕</button>
             </div>
           </div>
@@ -170,10 +157,15 @@ function NewAuditContent() {
         {/* Document Selection */}
         <div className="card p-4 mb-4">
           <label className="block text-sm font-theme-data text-muted mb-2">
-            SELECT DOCUMENTS ({selectedDocs.size} selected, {totalChunks.toLocaleString()} chunks)
+            SELECT DOCUMENTS ({selectedDocs.size} selected
+            {chunks.length > 0 && `, ${totalChunks.toLocaleString()} chunks`})
           </label>
           {loading ? (
             <div className="p-4 text-center text-muted animate-pulse">Loading...</div>
+          ) : documentsError || !documents ? (
+            <div role="alert" className="p-4 text-center">
+              <NotAvailable reason={unavailableReason(documentsError)} />
+            </div>
           ) : documents.length === 0 ? (
             <div className="p-4 text-center">
               <div className="text-muted mb-2">No processed documents available</div>
@@ -199,7 +191,9 @@ function NewAuditContent() {
                   />
                   <div className="flex-1 min-w-0">
                     <div className="font-theme-data text-sm truncate">{doc.filename}</div>
-                    <div className="text-xs text-muted">{doc.chunk_count} chunks</div>
+                    {doc.chunk_count !== undefined && (
+                      <div className="text-xs text-muted">{doc.chunk_count} chunks</div>
+                    )}
                   </div>
                 </label>
               ))}
@@ -264,7 +258,7 @@ function NewAuditContent() {
           <Link href="/audit" className="btn btn-ghost">← Back to Dashboard</Link>
           <button
             onClick={handleCreate}
-            disabled={selectedDocs.size === 0 || selectedTypes.size === 0 || creating}
+            disabled={selectedDocs.size === 0 || selectedTypes.size === 0 || creating || createdId !== null}
             className="btn btn-primary"
           >
             {creating ? 'CREATING...' : '🔍 START AUDIT'}

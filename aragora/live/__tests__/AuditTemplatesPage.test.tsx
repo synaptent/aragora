@@ -13,6 +13,7 @@
 
 import { renderWithProviders, screen, waitFor } from '@/test-utils';
 import { useRouter } from 'next/navigation';
+import { SWRConfig } from 'swr';
 
 // Mock Next.js router
 jest.mock('next/navigation', () => ({
@@ -113,7 +114,14 @@ describe('AuditTemplatesPage', () => {
   beforeAll(async () => {
     // Dynamic import after mocks are set up
     const module = await import('../src/app/(app)/audit/templates/page');
-    AuditTemplatesPage = module.default;
+    const Page = module.default;
+    AuditTemplatesPage = function PageWithOwnCache() {
+      return (
+        <SWRConfig value={{ provider: () => new Map() }}>
+          <Page />
+        </SWRConfig>
+      );
+    };
   });
 
   beforeEach(() => {

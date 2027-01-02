@@ -1,13 +1,13 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { AsciiBannerCompact } from '@/components/AsciiBanner';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { BackendSelector, useBackend } from '@/components/BackendSelector';
-import { useAuth } from '@/context/AuthContext';
+import { NotAvailable, unavailableReason } from '@/components/shared/ServerValue';
+import { useSWRFetch } from '@/hooks/useSWRFetch';
 
 interface AuditPreset {
   name: string;
@@ -44,42 +44,14 @@ const PRESET_COLORS: Record<string, string> = {
 export default function AuditTemplatesPage() {
   const router = useRouter();
   const { config: backendConfig } = useBackend();
-  const { tokens } = useAuth();
-  const [presets, setPresets] = useState<AuditPreset[]>([]);
-  const [auditTypes, setAuditTypes] = useState<AuditType[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchData = useCallback(async () => {
-    try {
-      const [presetsRes, typesRes] = await Promise.all([
-        fetch(`${backendConfig.api}/api/audit/presets`, {
-          headers: { 'Authorization': `Bearer ${tokens?.access_token || ''}` },
-        }),
-        fetch(`${backendConfig.api}/api/audit/types`, {
-          headers: { 'Authorization': `Bearer ${tokens?.access_token || ''}` },
-        }),
-      ]);
-
-      if (presetsRes.ok) {
-        const data = await presetsRes.json();
-        setPresets(data.presets || []);
-      }
-
-      if (typesRes.ok) {
-        const data = await typesRes.json();
-        setAuditTypes(data.audit_types || []);
-      }
-    } catch {
-      setError('Failed to fetch audit configuration');
-    } finally {
-      setLoading(false);
-    }
-  }, [backendConfig.api, tokens?.access_token]);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+  const presetsRequest = useSWRFetch<{ presets?: AuditPreset[] }>('/api/audit/presets', {
+    baseUrl: backendConfig.api,
+  });
+  const typesRequest = useSWRFetch<{ audit_types?: AuditType[] }>('/api/audit/types', {
+    baseUrl: backendConfig.api,
+  });
+  const presets = presetsRequest.error ? undefined : presetsRequest.data?.presets;
+  const auditTypes = typesRequest.error ? undefined : typesRequest.data?.audit_types;
 
   const handleUsePreset = (preset: AuditPreset) => {
     const params = new URLSearchParams({
@@ -121,19 +93,10 @@ export default function AuditTemplatesPage() {
           </div>
         </div>
 
-        {error && (
-          <div className="card p-4 mb-6 border-acid-red bg-acid-red/10">
-            <div className="flex items-center gap-2 text-acid-red">
-              <span>⚠️</span>
-              <span className="font-theme-data text-sm">{error}</span>
-            </div>
-          </div>
-        )}
-
         {/* Industry Presets */}
         <section className="mb-8">
           <h2 className="text-lg font-theme-data text-muted mb-4">INDUSTRY PRESETS</h2>
-          {loading ? (
+          {presetsRequest.isLoading ? (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {[1, 2, 3].map((i) => (
                 <div key={i} className="card p-6 animate-pulse">
@@ -142,6 +105,10 @@ export default function AuditTemplatesPage() {
                   <div className="h-4 bg-surface rounded w-3/4" />
                 </div>
               ))}
+            </div>
+          ) : !presets ? (
+            <div role="alert" className="card p-8 text-center">
+              <NotAvailable reason={unavailableReason(presetsRequest.error)} />
             </div>
           ) : presets.length === 0 ? (
             <div className="card p-8 text-center">
@@ -190,8 +157,13 @@ export default function AuditTemplatesPage() {
         {/* Audit Types */}
         <section>
           <h2 className="text-lg font-theme-data text-muted mb-4">AVAILABLE AUDIT TYPES</h2>
+          {!auditTypes && !typesRequest.isLoading && (
+            <div role="alert" className="card p-8 text-center">
+              <NotAvailable reason={unavailableReason(typesRequest.error)} />
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {auditTypes.map((type) => (
+            {auditTypes?.map((type) => (
               <div key={type.id} className="card p-4">
                 <div className="flex items-start justify-between mb-2">
                   <div>
