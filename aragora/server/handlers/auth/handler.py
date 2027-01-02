@@ -595,19 +595,15 @@ class AuthHandler(SecureHandler):
     @handle_errors("logout")
     def _handle_logout(self, handler: Any) -> HandlerResult:
         """Handle user logout (token invalidation)."""
-        # RBAC check: authentication.revoke permission required
-        if error := self._check_permission(handler, "authentication.revoke"):
-            return error
+        auth_ctx = extract_user_from_request(handler, self._get_user_store())
+        if not auth_ctx.is_authenticated or not auth_ctx.user_id:
+            return error_response("Authentication required", 401)
 
         from aragora.billing.jwt_auth import (
             get_token_blacklist,
             revoke_token_persistent,
         )
         from aragora.server.middleware.auth import extract_token
-
-        # Get current user (already verified by _check_permission)
-        user_store = self._get_user_store()
-        auth_ctx = extract_user_from_request(handler, user_store)
 
         # Revoke the current token using both persistent and in-memory blacklists
         # IMPORTANT: Persist first, then in-memory for atomic revocation
@@ -653,9 +649,10 @@ class AuthHandler(SecureHandler):
         existing JWT tokens for this user across all devices.
         Also revokes the current token for immediate effect.
         """
-        # RBAC check: authentication.revoke permission required
-        if error := self._check_permission(handler, "authentication.revoke"):
-            return error
+        user_store = self._get_user_store()
+        auth_ctx = extract_user_from_request(handler, user_store)
+        if not auth_ctx.is_authenticated or not auth_ctx.user_id:
+            return error_response("Authentication required", 401)
 
         from aragora.billing.jwt_auth import (
             get_token_blacklist,
@@ -663,12 +660,8 @@ class AuthHandler(SecureHandler):
         )
         from aragora.server.middleware.auth import extract_token
 
-        # Get current user (already verified by _check_permission)
-        user_store = self._get_user_store()
         if not user_store:
             return error_response("User service unavailable", 503)
-
-        auth_ctx = extract_user_from_request(handler, user_store)
 
         # Increment token version to invalidate all existing tokens
         new_version = user_store.increment_token_version(auth_ctx.user_id)
@@ -759,21 +752,16 @@ class AuthHandler(SecureHandler):
     @handle_errors("get user info")
     async def _handle_get_me(self, handler: Any) -> HandlerResult:
         """Get current user information."""
-        logger.info("[/me] Step 1: Checking authentication.read permission")
-        # RBAC check: authentication.read permission required
-        if error := self._check_permission(handler, "authentication.read"):
-            logger.warning("[/me] Permission check failed")
-            return error
-
-        # Get current user (already verified by _check_permission)
-        logger.info("[/me] Step 2: Permission OK, extracting auth context")
+        logger.info("[/me] Step 1: Extracting auth context")
         user_store = self._get_user_store()
         auth_ctx = extract_user_from_request(handler, user_store)
         logger.info(
-            "[/me] Step 3: Auth context: authenticated=%s, user_id=%s",
+            "[/me] Step 2: Auth context: authenticated=%s, user_id=%s",
             auth_ctx.is_authenticated,
             auth_ctx.user_id,
         )
+        if not auth_ctx.is_authenticated or not auth_ctx.user_id:
+            return error_response("Authentication required", 401)
 
         # Get user store
         if not user_store:
@@ -784,7 +772,7 @@ class AuthHandler(SecureHandler):
 
         # Get full user data using async methods to avoid run_async() on a
         # running event loop (this coroutine is awaited from async handle()).
-        logger.info("[/me] Step 4: Looking up user by ID (store=%s)", type(user_store).__name__)
+        logger.info("[/me] Step 3: Looking up user by ID (store=%s)", type(user_store).__name__)
         get_by_id_async = getattr(user_store, "get_user_by_id_async", None)
         if get_by_id_async and asyncio.iscoroutinefunction(get_by_id_async):
             user = await get_by_id_async(auth_ctx.user_id)
@@ -797,7 +785,7 @@ class AuthHandler(SecureHandler):
         # e.g. multi-worker SQLite, connection pool refresh, or replication lag).
         if not user and auth_ctx.email:
             logger.warning(
-                "[/me] Step 4b: User ID %s not found, trying email fallback (%s)",
+                "[/me] Step 3b: User ID %s not found, trying email fallback (%s)",
                 auth_ctx.user_id,
                 auth_ctx.email,
             )
@@ -809,12 +797,12 @@ class AuthHandler(SecureHandler):
                 user = get_by_email(auth_ctx.email) if callable(get_by_email) else None
             if user:
                 logger.info(
-                    "[/me] Step 4b: Email fallback found user %s (JWT had ID %s)",
+                    "[/me] Step 3b: Email fallback found user %s (JWT had ID %s)",
                     user.id,
                     auth_ctx.user_id,
                 )
 
-        logger.info("[/me] Step 5: User lookup result: %s", "found" if user else "not found")
+        logger.info("[/me] Step 4: User lookup result: %s", "found" if user else "not found")
         if not user:
             logger.error(
                 "[/me] User not found: user_id=%s, email=%s, store=%s",
@@ -864,13 +852,10 @@ class AuthHandler(SecureHandler):
     @handle_errors("update user info")
     def _handle_update_me(self, handler: Any) -> HandlerResult:
         """Update current user information."""
-        # RBAC check: authentication.read permission required (user updating own info)
-        if error := self._check_permission(handler, "authentication.read"):
-            return error
-
-        # Get current user (already verified by _check_permission)
         user_store = self._get_user_store()
         auth_ctx = extract_user_from_request(handler, user_store)
+        if not auth_ctx.is_authenticated or not auth_ctx.user_id:
+            return error_response("Authentication required", 401)
 
         # Parse request body
         body = self.read_json_body(handler)
@@ -916,21 +901,20 @@ class AuthHandler(SecureHandler):
     @rate_limit(requests_per_minute=10, limiter_name="auth_revoke_token")
     @handle_errors("revoke token")
     def _handle_revoke_token(self, handler: Any) -> HandlerResult:
-        """Explicitly revoke a specific token."""
-        # RBAC check: session.revoke permission required
-        if error := self._check_permission(handler, "session.revoke"):
-            return error
+        """Explicitly revoke a specific token.
+
+        Your own token needs only your sign-in. Someone else's needs session.revoke.
+        """
+        auth_ctx = extract_user_from_request(handler, self._get_user_store())
+        if not auth_ctx.is_authenticated or not auth_ctx.user_id:
+            return error_response("Authentication required", 401)
 
         from aragora.billing.jwt_auth import (
-            extract_user_from_request,
+            decode_jwt,
             get_token_blacklist,
             revoke_token_persistent,
         )
         from aragora.server.middleware.auth import extract_token
-
-        # Get current user (already verified by _check_permission)
-        user_store = self._get_user_store()
-        auth_ctx = extract_user_from_request(handler, user_store)
 
         # Parse request body
         body = self.read_json_body(handler)
@@ -939,6 +923,10 @@ class AuthHandler(SecureHandler):
         token_to_revoke = None
         if body and "token" in body:
             token_to_revoke = body["token"]
+            payload = decode_jwt(token_to_revoke) if token_to_revoke else None
+            if payload and payload.user_id != auth_ctx.user_id:
+                if error := self._check_permission(handler, "session.revoke"):
+                    return error
         else:
             token_to_revoke = extract_token(handler)
 

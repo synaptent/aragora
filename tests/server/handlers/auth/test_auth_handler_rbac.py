@@ -140,12 +140,6 @@ class TestAuthHandlerPermissionKeys:
     @pytest.mark.parametrize(
         "method_name,permission_key",
         [
-            ("_handle_logout", "authentication.revoke"),
-            ("_handle_logout_all", "authentication.revoke"),
-            ("_handle_get_me", "authentication.read"),
-            ("_handle_update_me", "authentication.read"),
-            ("_handle_change_password", "authentication.read"),
-            ("_handle_revoke_token", "session.revoke"),
             ("_handle_generate_api_key", "api_key.create"),
             ("_handle_revoke_api_key", "api_key.revoke"),
             ("_handle_mfa_setup", "authentication.create"),

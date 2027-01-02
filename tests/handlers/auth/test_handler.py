@@ -377,14 +377,12 @@ class TestLogout:
         body = _body(result)
         assert body["message"] == "Logged out successfully"
 
-    @patch("aragora.server.handlers.auth.handler.AuthHandler._check_permission")
-    def test_logout_permission_denied(self, mock_perm, handler):
-        from aragora.server.handlers.base import error_response
-
-        mock_perm.return_value = error_response("Permission denied", 403)
+    @patch("aragora.server.handlers.auth.handler.extract_user_from_request")
+    def test_logout_requires_sign_in(self, mock_extract, handler):
+        mock_extract.return_value = MockAuthCtx(is_authenticated=False)
         http = MockHTTPHandler(method="POST")
         result = _run(handler.handle("/api/auth/logout", {}, http, "POST"))
-        assert _status(result) == 403
+        assert _status(result) == 401
 
     @patch("aragora.server.handlers.auth.handler.AuthHandler._check_permission", return_value=None)
     @patch("aragora.server.middleware.auth.extract_token", return_value=None)
@@ -551,11 +549,9 @@ class TestGetMe:
         assert body["organization"]["id"] == "org-001"
         assert len(body["organizations"]) == 1
 
-    @patch("aragora.server.handlers.auth.handler.AuthHandler._check_permission")
-    def test_get_me_permission_denied(self, mock_perm):
-        from aragora.server.handlers.base import error_response
-
-        mock_perm.return_value = error_response("Authentication required", 401)
+    @patch("aragora.server.handlers.auth.handler.extract_user_from_request")
+    def test_get_me_requires_sign_in(self, mock_extract):
+        mock_extract.return_value = MockAuthCtx(is_authenticated=False)
         h = AuthHandler(server_context={})
         http = MockHTTPHandler(method="GET")
         result = _run(h.handle("/api/auth/me", {}, http, "GET"))
