@@ -315,7 +315,7 @@ The following illustrates the complete flow of a clinical decision through Arago
 
 The `compliance` values are the same in every receipt and not the result of a check. Don't rely on them.
 
-The receipt is designed for inclusion in clinical records and quality improvement programs. The SHA-256 integrity hash ensures the receipt has not been modified after generation.
+The receipt is designed for inclusion in clinical records and quality improvement programs. The SHA-256 integrity hash covers the receipt ID, the input hash, the consensus, the confidence and the time. It does not cover the rest of the text.
 
 ---
 

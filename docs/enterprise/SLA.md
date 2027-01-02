@@ -183,7 +183,7 @@ The following are **not** counted as downtime:
 ### 7.2 Data Handling
 
 - **Stored Secrets**: Some are encrypted (AES-256-GCM)
-- **TLS**: TLS 1.2 or newer
+- **TLS**: TLS 1.2 or newer when the server has a certificate
 - **Data Retention**: Configurable per tenant (default 90 days)
 
 ### 7.3 Compliance Status
