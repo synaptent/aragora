@@ -753,6 +753,20 @@ describe('useDebateWebSocket', () => {
     });
   });
 
+  it('connects again when the server could not check the debate', () => {
+    const { result } = renderHook(() => useDebateWebSocket({ debateId: 'test-debate-1' }));
+    act(() => {
+      getLatestWs().simulateOpen();
+      getLatestWs().simulateMessage({ type: 'error', data: { code: 503, message: 'Try again shortly', fatal: false } });
+      getLatestWs().simulateClose(1013);
+    });
+    expect(result.current.status).toBe('connecting');
+    act(() => {
+      jest.advanceTimersByTime(1500);
+    });
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
+
   describe('runtime backend fallback', () => {
     it('uses the selected runtime backend for HTTP status fallback', async () => {
       localStorage.setItem('aragora-backend', 'production');

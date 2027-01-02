@@ -34,6 +34,7 @@ from .server_base import ServerBase
 from .state_manager import LoopInstance
 from .watch_access import (
     WEBSOCKET_PROTOCOL,
+    TRY_AGAIN_LATER,
     DebateWatch,
     close_code,
     refusal_message,
@@ -1399,11 +1400,14 @@ class DebateStreamServer(ServerBase):
                     # This ensures clients only receive events for debates they subscribed to
                     debate_id = data.get("debate_id") or data.get("loop_id")
                     if debate_id:
+                        watch.stop()
                         denial = await watch.refusal(debate_id)
                         if denial is not None:
-                            watch.stop()
                             self._client_subscriptions.pop(ws_id, None)
                             await websocket.send(json.dumps(refusal_message(denial)))
+                            # Clients ask once per connection, so they have to connect again
+                            if close_code(denial) == TRY_AGAIN_LATER:
+                                await self._end_watch(websocket, denial)
                         else:
                             self._client_subscriptions[ws_id] = debate_id
                             watch.keep_checking(partial(self._end_watch, websocket))
