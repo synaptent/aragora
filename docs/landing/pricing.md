@@ -127,9 +127,6 @@ Demo mode works without any API keys. On your own server, you set your own keys 
 ### What happens if I exceed my debate limit?
 New debates are paused. Your existing debates stay available.
 
-### Is my data used for training?
-Never. Your inputs and outputs are never used to train AI models.
-
 ### Can I get Pro now?
 Not yet. You can start with the Free plan.
 
