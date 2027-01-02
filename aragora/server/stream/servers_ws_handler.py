@@ -106,6 +106,7 @@ class WebSocketHandlerMixin:
         _client_subscriptions: Any
         _debate_states_lock: Any
         debate_states: Any
+        get_debate_state: Any
         _timeout_sender: Any
         _running: Any
         update_loop_state: Any
@@ -571,6 +572,9 @@ class WebSocketHandlerMixin:
         ws = web.WebSocketResponse(
             max_msg_size=WS_MAX_MESSAGE_SIZE,
             compress=True,  # Enable permessage-deflate compression
+            # Without an answer browsers drop the connection, and aiohttp logs what they
+            # offered, which includes the sign-in
+            protocols=("aragora-v1",),
         )
         await ws.prepare(request)
 

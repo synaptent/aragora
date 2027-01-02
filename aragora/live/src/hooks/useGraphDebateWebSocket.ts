@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { logger } from '@/utils/logger';
+import { debateFeedProtocols } from '@/lib/api';
 
 const DEFAULT_WS_URL = process.env.NEXT_PUBLIC_WS_URL || 'wss://api.aragora.ai/ws';
 
@@ -144,7 +145,7 @@ export function useGraphDebateWebSocket({
       const url = wsUrl.endsWith('/') ? wsUrl.slice(0, -1) : wsUrl;
       logger.debug(`Connecting to Graph WebSocket: ${url}`);
 
-      const ws = new WebSocket(url);
+      const ws = new WebSocket(url, debateFeedProtocols());
       wsRef.current = ws;
       setStatus('connecting');
       setError(null);

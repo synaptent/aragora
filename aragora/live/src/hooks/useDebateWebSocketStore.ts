@@ -3,6 +3,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useDebateStore } from '@/store';
 import type { StreamEvent } from '@/types/events';
+import { debateFeedProtocols } from '@/lib/api';
 import { logger } from '@/utils/logger';
 
 const DEFAULT_WS_URL = process.env.NEXT_PUBLIC_WS_URL || 'wss://api.aragora.ai/ws';
@@ -282,6 +283,10 @@ export function useDebateWebSocketStore({
       // Error events
       else if (data.type === 'error') {
         errorCallbackRef.current?.(data.data?.message || 'Unknown error');
+        if (data.data?.fatal) {
+          setConnectionStatus('error');
+          setError(data.data.message || 'Unknown error');
+        }
       }
 
       // Stream events (audience, citations, etc.)
@@ -312,7 +317,7 @@ export function useDebateWebSocketStore({
   }, [
     debateId, updateSequence, setTask, setAgents, addAgent, addMessage,
     startStream, appendStreamToken, endStream, addStreamEvent,
-    setConnectionStatus, setHasCitations
+    setConnectionStatus, setError, setHasCitations
   ]);
 
   // Setup orphaned stream cleanup
@@ -360,7 +365,7 @@ export function useDebateWebSocketStore({
     let ws: WebSocket;
 
     try {
-      ws = new WebSocket(wsUrl);
+      ws = new WebSocket(wsUrl, debateFeedProtocols());
       wsRef.current = ws;
     } catch (e) {
       logger.error('[WebSocket] Failed to create connection:', e);
