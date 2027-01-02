@@ -81,6 +81,22 @@ const USER_KEY = 'aragora_user';
 const ACTIVE_ORG_KEY = 'aragora_active_org';
 const USER_ORGS_KEY = 'aragora_user_orgs';
 
+/** How long an opening page waits for the server before it shows the stored sign-in. */
+const OPENING_WAIT_MS = 10_000;
+/** A lost answer to a renewal costs the sign-in, because the old token works only once. */
+const RENEWAL_TIMEOUT_MS = 30_000;
+const RENEWAL_RETRY_MS = 30_000;
+
+const SIGNED_OUT: AuthState = {
+  user: null,
+  organization: null,
+  organizations: [],
+  tokens: null,
+  isLoading: false,
+  isAuthenticated: false,
+  isLoadingOrganizations: false,
+};
+
 function getStoredTokens(): Tokens | null {
   if (typeof window === 'undefined') return null;
   const stored = localStorage.getItem(TOKENS_KEY);
@@ -160,6 +176,74 @@ function clearAuth(): void {
   clearCachedAnswers();
 }
 
+const hasExpired = (tokens: Tokens) => new Date(tokens.expires_at) <= new Date();
+
+/** Without a complete answer in time, this fails like any network error. */
+async function askServer(path: string, init: RequestInit, timeoutMs: number) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${API_BASE}${path}`, { ...init, signal: controller.signal });
+    return { response, data: response.ok ? await response.json() : null };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * Only a refusal by the server ends a session. An outage, a timeout or any other
+ * answer keeps it. The server refuses in JSON; a firewall sends its own 403 page.
+ */
+function isRefusal({ status, headers }: Response): boolean {
+  return status === 401 || (status === 403 && !!headers.get('content-type')?.includes('json'));
+}
+
+type Renewal = Tokens | 'refused' | null;
+
+let lastTurn: Promise<Renewal> = Promise.resolve(null);
+
+/** One renewal at a time in all tabs. Pages without HTTPS have no locks, and only share a tab's turns. */
+async function inTurn(work: () => Promise<Renewal>): Promise<Renewal> {
+  if (navigator.locks) return navigator.locks.request('aragora_renew_sign_in', work);
+  lastTurn = lastTurn.then(work);
+  return lastTurn;
+}
+
+/**
+ * Exchange the refresh token for new tokens. It works only once, and all tabs share it, so a
+ * tab whose token is no longer the stored one takes the stored tokens. Null means: no new tokens.
+ */
+function renewTokens(userId: string | undefined, own: Tokens | null): Promise<Renewal> {
+  const storedTokens = () => (userId && getStoredUser()?.id === userId ? getStoredTokens() : null);
+
+  return inTurn(async () => {
+    const sent = storedTokens();
+    if (!sent?.refresh_token) return null;
+    if (own && own.refresh_token !== sent.refresh_token) return sent;
+
+    try {
+      const { response, data } = await askServer('/api/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: sent.refresh_token }),
+      }, RENEWAL_TIMEOUT_MS);
+      const tokens: Tokens | undefined = data?.tokens;
+
+      // Signed out, or someone else signed in, while the server was answering.
+      const current = storedTokens();
+      if (current?.refresh_token !== sent.refresh_token) return current;
+
+      if (isRefusal(response)) return 'refused';
+      if (!tokens?.access_token) throw new Error(`status ${response.status}`);
+      localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
+      return tokens;
+    } catch (err) {
+      logger.warn('[AuthContext] Could not renew the sign-in, keeping it:', err);
+      return null;
+    }
+  });
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({
     user: null,
@@ -174,6 +258,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Track whether we've already attempted to fetch organizations this session
   // to prevent infinite refetch loops when the endpoint returns 403/empty
   const orgsFetchAttemptedRef = useRef(false);
+
+  const endSession = useCallback((reason: string) => {
+    clearAuth();
+    setState(SIGNED_OUT);
+    window.dispatchEvent(new CustomEvent('auth:session-expired', { detail: { reason } }));
+  }, []);
+
+  const renewSession = useCallback(async (userId: string | undefined, own: Tokens | null) => {
+    const tokens = await renewTokens(userId, own);
+    if (tokens === 'refused') endSession('refresh_rejected');
+    if (!tokens || tokens === 'refused') return false;
+
+    setState(prev => (prev.user?.id === userId ? { ...prev, tokens } : prev));
+    // Requests made with the expired token were refused, and refused requests are not repeated.
+    if (own && hasExpired(own)) void mutate(() => true);
+    return true;
+  }, [endSession]);
 
   // Fetch user's organizations
   const fetchOrganizations = useCallback(async (accessToken: string): Promise<UserOrganization[]> => {
@@ -296,113 +397,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
 
     const validateStoredSession = async () => {
-      const tokens = getStoredTokens();
-      const user = getStoredUser();
-      const activeOrg = getStoredActiveOrg();
-      const userOrgs = getStoredUserOrgs();
-
-      if (!tokens || !user) {
-        if (active) {
-          setState(prev => ({ ...prev, isLoading: false }));
+      const showStored = (isLoading: boolean) => {
+        const tokens = getStoredTokens();
+        const user = getStoredUser();
+        if (!tokens || !user) {
+          setState(SIGNED_OUT);
+          return null;
         }
-        return;
-      }
+        setState({
+          user,
+          organization: getStoredActiveOrg(),
+          organizations: getStoredUserOrgs(),
+          tokens,
+          isLoading,
+          isAuthenticated: true,
+          isLoadingOrganizations: false,
+        });
+        return { user, tokens };
+      };
 
-      const expiresAt = new Date(tokens.expires_at);
-      if (expiresAt <= new Date()) {
-        clearAuth();
-        if (active) {
-          setState({
-            user: null,
-            organization: null,
-            organizations: [],
-            tokens: null,
-            isLoading: false,
-            isAuthenticated: false,
-            isLoadingOrganizations: false,
-          });
-          window.dispatchEvent(new CustomEvent('auth:session-expired', {
-            detail: { reason: 'token_expired' },
-          }));
-        }
-        return;
+      const known = getStoredTokens();
+      if (known && getStoredUser() && hasExpired(known)) {
+        // Signed in and loading: the signed-out page must not appear while this runs.
+        showStored(true);
+        await Promise.race([
+          renewSession(getStoredUser()?.id, known),
+          new Promise(resolve => setTimeout(resolve, OPENING_WAIT_MS)),
+        ]);
+        if (!active) return;
       }
 
       // Optimistic: show dashboard immediately with cached data.
       // Backend validation happens in the background below.
-      if (active) {
-        setState({
-          user,
-          organization: activeOrg,
-          organizations: userOrgs,
-          tokens,
-          isLoading: false,
-          isAuthenticated: true,
-          isLoadingOrganizations: false,
-        });
-      }
-
-      // Background validation — silently updates user data or clears auth
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10_000);
+      const shown = showStored(false);
+      // The check would refuse an expired token, although it can still be renewed later.
+      if (!shown || (hasExpired(shown.tokens) && shown.tokens.refresh_token)) return;
+      const { user, tokens } = shown;
 
       try {
-      const response = await fetch(`${API_BASE}/api/auth/me`, {
-        headers: {
-          'Authorization': `Bearer ${tokens.access_token}`,
-        },
-        signal: controller.signal,
-      });
+        const { response, data } = await askServer('/api/auth/me', {
+          headers: { 'Authorization': `Bearer ${tokens.access_token}` },
+        }, OPENING_WAIT_MS);
 
-        clearTimeout(timeoutId);
-
-        if (!response.ok) {
-          throw new Error(`Auth validation failed: ${response.status}`);
+        // Ignore the answer if the sign-in was ended, renewed or replaced meanwhile.
+        if (!active || getStoredTokens()?.access_token !== tokens.access_token) return;
+        if (isRefusal(response)) {
+          endSession('validation_failed');
+          return;
         }
+        if (!data) throw new Error(`status ${response.status}`);
 
-        const data = await response.json();
-        const validatedUser = data.user || user;
-        const validatedOrg = data.organization ?? activeOrg;
-        const validatedOrgs = data.organizations || userOrgs;
-
-        storeAuth(validatedUser, tokens);
-        storeActiveOrg(validatedOrg);
-        storeUserOrgs(validatedOrgs);
-
-        if (active) {
-          setState({
-            user: validatedUser,
-            organization: validatedOrg,
-            organizations: validatedOrgs,
-            tokens,
-            isLoading: false,
-            isAuthenticated: true,
-            isLoadingOrganizations: false,
-          });
-        }
+        storeAuth(data.user || user, tokens);
+        storeActiveOrg(data.organization ?? getStoredActiveOrg());
+        storeUserOrgs(data.organizations || getStoredUserOrgs());
+        showStored(false);
       } catch (err) {
-        clearTimeout(timeoutId);
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          logger.warn('[AuthContext] Session validation timed out, keeping cached session');
-          // Timeout: backend unreachable — keep optimistic auth, don't lock user out
-        } else {
-          logger.warn('[AuthContext] Stored session invalid, clearing auth');
-          clearAuth();
-          window.dispatchEvent(new CustomEvent('auth:session-expired', {
-            detail: { reason: 'validation_failed' },
-          }));
-          if (active) {
-            setState({
-              user: null,
-              organization: null,
-              organizations: [],
-              tokens: null,
-              isLoading: false,
-              isAuthenticated: false,
-              isLoadingOrganizations: false,
-            });
-          }
-        }
+        logger.warn('[AuthContext] Could not check the stored session, keeping it:', err);
       }
     };
 
@@ -411,7 +461,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [endSession, renewSession]);
 
   // Fetch organizations when authenticated (once per session)
   // Guard with orgsFetchAttemptedRef to prevent infinite loop when
@@ -533,68 +583,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     clearAuth();
     orgsFetchAttemptedRef.current = false;
-    setState({
-      user: null,
-      organization: null,
-      organizations: [],
-      tokens: null,
-      isLoading: false,
-      isAuthenticated: false,
-      isLoadingOrganizations: false,
-    });
+    setState(SIGNED_OUT);
   }, [state.tokens?.access_token]);
 
-  const refreshToken = useCallback(async () => {
-    const tokens = getStoredTokens();
-    if (!tokens?.refresh_token) return false;
-
-    try {
-      const response = await fetch(`${API_BASE}/api/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: tokens.refresh_token }),
-      });
-
-      if (!response.ok) {
-        // Only clear auth on definitive rejection (401/403), not transient errors
-        if (response.status === 401 || response.status === 403) {
-          clearAuth();
-          setState({
-            user: null,
-            organization: null,
-            organizations: [],
-            tokens: null,
-            isLoading: false,
-            isAuthenticated: false,
-            isLoadingOrganizations: false,
-          });
-          window.dispatchEvent(new CustomEvent('auth:session-expired', {
-            detail: { reason: 'refresh_rejected' },
-          }));
-        } else {
-          logger.warn(`[AuthContext] Token refresh failed with ${response.status}, keeping session`);
-        }
-        return false;
-      }
-
-      const data = await response.json();
-      const newTokens = data.tokens;
-
-      setState(prev => {
-        const user = prev.user || getStoredUser();
-        if (user) {
-          storeAuth(user, newTokens);
-        }
-        return { ...prev, tokens: newTokens };
-      });
-
-      return true;
-    } catch {
-      // Network error — don't clear auth, keep session alive
-      logger.warn('[AuthContext] Token refresh network error, keeping session');
-      return false;
-    }
-  }, []);
+  const userId = state.user?.id;
+  const refreshToken = useCallback(
+    () => renewSession(userId, state.tokens),
+    [renewSession, userId, state.tokens]
+  );
 
   // Set tokens from OAuth callback - fetches user profile from API
   const setTokens = useCallback(async (accessToken: string, refreshTokenValue: string, signal?: AbortSignal, expiresIn?: number) => {
@@ -750,21 +746,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Auto-refresh token before expiry
+  // Renew the sign-in one minute before it expires, and keep trying while the server is away.
   useEffect(() => {
-    if (!state.tokens?.expires_at) return;
+    if (state.isLoading || !state.tokens?.expires_at) return;
 
-    const expiresAt = new Date(state.tokens.expires_at);
-    const refreshTime = expiresAt.getTime() - Date.now() - 60000; // 1 min before expiry
-
-    if (refreshTime <= 0) {
-      refreshToken();
-      return;
-    }
-
-    const timeout = setTimeout(refreshToken, refreshTime);
-    return () => clearTimeout(timeout);
-  }, [state.tokens?.expires_at, refreshToken]);
+    let timeout: ReturnType<typeof setTimeout>;
+    let active = true;
+    const renew = async () => {
+      const renewed = await refreshToken();
+      if (!renewed && active) timeout = setTimeout(renew, RENEWAL_RETRY_MS);
+    };
+    const timeLeft = new Date(state.tokens.expires_at).getTime() - Date.now();
+    timeout = setTimeout(renew, timeLeft > 0 ? Math.max(0, timeLeft - 60000) : RENEWAL_RETRY_MS);
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+    };
+  }, [state.isLoading, state.tokens?.expires_at, refreshToken]);
 
   const contextValue = useMemo<AuthContextType>(() => ({
     ...state,
