@@ -437,18 +437,18 @@ DEFAULT_ROUTE_PERMISSIONS = [
     # OAuth - public start and callbacks
     RoutePermission(r"^/api/(v1/)?auth/oauth/[^/]+$", "GET", "", allow_unauthenticated=True),
     RoutePermission(r"^/api/(v1/)?auth/oauth/[^/]+/callback$", "*", "", allow_unauthenticated=True),
-    # Authenticated user endpoints
-    RoutePermission(r"^/api/(v1/)?auth/me$", "GET", "authentication.read"),
-    RoutePermission(r"^/api/(v1/)?auth/me$", "PATCH", "authentication.read"),
-    RoutePermission(r"^/api/(v1/)?auth/me$", "PUT", "authentication.read"),
-    RoutePermission(r"^/api/(v1/)?auth/logout$", "POST", "authentication.revoke"),
-    RoutePermission(r"^/api/(v1/)?auth/logout-all$", "POST", "authentication.revoke"),
-    RoutePermission(r"^/api/(v1/)?auth/password$", "POST", "authentication.read"),
-    RoutePermission(r"^/api/(v1/)?auth/change-password$", "POST", "authentication.read"),
+    # A person's own account needs only their sign-in, whatever their role
+    RoutePermission(r"^/api/(v1/)?auth/me$", "GET", ""),
+    RoutePermission(r"^/api/(v1/)?auth/me$", "PATCH", ""),
+    RoutePermission(r"^/api/(v1/)?auth/me$", "PUT", ""),
+    RoutePermission(r"^/api/(v1/)?auth/logout$", "POST", ""),
+    RoutePermission(r"^/api/(v1/)?auth/logout-all$", "POST", ""),
+    RoutePermission(r"^/api/(v1/)?auth/revoke$", "POST", ""),
+    RoutePermission(r"^/api/(v1/)?auth/password$", "POST", ""),
+    RoutePermission(r"^/api/(v1/)?auth/change-password$", "POST", ""),
     # Session management
     RoutePermission(r"^/api/(v1/)?auth/sessions$", "GET", "session.list_active"),
     RoutePermission(r"^/api/(v1/)?auth/sessions/([^/]+)$", "DELETE", "session.revoke", 1),
-    RoutePermission(r"^/api/(v1/)?auth/revoke$", "POST", "session.revoke"),
     # MFA management
     RoutePermission(r"^/api/(v1/)?auth/mfa/setup$", "POST", "authentication.create"),
     RoutePermission(r"^/api/(v1/)?auth/mfa/enable$", "POST", "authentication.update"),

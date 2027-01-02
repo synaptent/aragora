@@ -66,13 +66,10 @@ def extract_user_from_request(handler, user_store):
 @handle_errors("change password")
 def handle_change_password(handler_instance: AuthHandler, handler) -> HandlerResult:
     """Change user password."""
-    # RBAC check: authentication.read permission required
-    if error := handler_instance._check_permission(handler, "authentication.read"):
-        return error
-
-    # Get current user (already verified by _check_permission)
     user_store = handler_instance._get_user_store()
     auth_ctx = extract_user_from_request(handler, user_store)
+    if not auth_ctx.is_authenticated or not auth_ctx.user_id:
+        return error_response("Authentication required", 401)
 
     # Parse request body
     body = handler_instance.read_json_body(handler)

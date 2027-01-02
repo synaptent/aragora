@@ -227,16 +227,16 @@ class TestChangePassword:
         )
         store.increment_token_version.assert_called_once_with(user.id)
 
-    def test_permission_denied(self, handler_instance, http):
-        from aragora.server.handlers.base import error_response
-
+    @patch("aragora.server.handlers.auth.password.extract_user_from_request")
+    def test_requires_sign_in(self, mock_extract, handler_instance, http):
+        mock_extract.return_value = MockAuthCtx(is_authenticated=False)
         hi, store = handler_instance
-        hi._check_permission = MagicMock(return_value=error_response("Permission denied", 403))
         result = handle_change_password(
             hi,
-            http(body={"current_password": "x", "new_password": VALID_PASSWORD}),
+            http(body={"current_password": "correct-password", "new_password": VALID_PASSWORD}),
         )
-        assert _status(result) == 403
+        assert _status(result) == 401
+        store.update_user.assert_not_called()
 
     def test_invalid_json_body(self, handler_instance):
         hi, _ = handler_instance
