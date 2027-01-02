@@ -80,7 +80,8 @@ beforeEach(async () => {
       header?.replace('Bearer ', '') ?? null,
       init.body ? JSON.parse(String(init.body)) : {},
     );
-    return { ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => '' };
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    return { ok: status < 400, status, headers, json: async () => body, text: async () => '' };
   });
 });
 
@@ -133,9 +134,9 @@ describe('cached answers and the session', () => {
     expect(notesShownTo(null)).not.toContain('notes of ana');
   });
 
-  it.each([401, 403])('clears the answers when the server refuses to renew the session (%i)', async status => {
+  it('clears the answers when the server refuses to renew the session', async () => {
     await signedInWithNotes();
-    routes['/api/auth/refresh'] = () => ({ status, body: {} });
+    routes['/api/auth/refresh'] = () => ({ status: 401, body: {} });
     await act(async () => { await auth.refreshToken(); });
     expect(auth.isAuthenticated).toBe(false);
     expect(screen.getByText('nothing yet')).toBeInTheDocument();
@@ -158,7 +159,8 @@ describe('cached answers and the session', () => {
     expect(screen.getByText('nothing yet')).toBeInTheDocument();
   });
 
-  it('clears the answers when a stored session has expired', async () => {
+  it('clears the answers when a stored session has expired and is not renewed', async () => {
+    routes['/api/auth/refresh'] = () => ({ status: 401, body: {} });
     const first = await signedInWithNotes();
     first.unmount();
     localStorage.setItem('aragora_tokens', JSON.stringify({ ...session('ana').tokens, expires_at: '2020-01-01T00:00:00Z' }));

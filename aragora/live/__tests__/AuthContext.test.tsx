@@ -349,7 +349,7 @@ describe('AuthContext', () => {
       expect(result.current.tokens).toBeTruthy();
     });
 
-    it('clears expired tokens from localStorage', async () => {
+    it('clears expired tokens that the server refuses to renew', async () => {
       const expiredTokens = {
         ...mockTokens,
         expires_at: new Date(Date.now() - 3600000).toISOString(), // 1 hour ago
@@ -358,7 +358,7 @@ describe('AuthContext', () => {
       mockLocalStorage['aragora_tokens'] = JSON.stringify(expiredTokens);
       mockLocalStorage['aragora_user'] = JSON.stringify(mockUser);
 
-      // No /api/auth/me mock needed - expired tokens are caught before the fetch
+      mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: () => Promise.resolve({}) });
 
       const { result } = renderHook(() => useAuth(), { wrapper });
 
@@ -366,8 +366,8 @@ describe('AuthContext', () => {
         expect(result.current.isLoading).toBe(false);
       });
 
-      // Expired tokens should be cleared
       expect(result.current.isAuthenticated).toBe(false);
+      expect(mockLocalStorage['aragora_tokens']).toBeUndefined();
     });
   });
 });
