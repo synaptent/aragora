@@ -390,6 +390,25 @@ def patch_user_auth_context(
         pass
 
 
+def sign_in_with_account(monkeypatch: Any, user: Any) -> None:
+    """Sign every request in as ``user``, with a stored account that says the same.
+
+    ``aragora.tenancy.record_scope`` reads the org and role from the user store.
+    """
+    from aragora.tenancy.membership import CurrentAccount
+
+    monkeypatch.setattr(
+        "aragora.billing.jwt_auth.extract_user_from_request",
+        lambda handler, user_store=None: user,
+    )
+    monkeypatch.setattr(
+        "aragora.tenancy.record_scope.current_account",
+        lambda user_id, user_store=None: (
+            CurrentAccount(user.org_id, user.role) if user_id == user.user_id else None
+        ),
+    )
+
+
 def setup_full_auth_bypass(
     monkeypatch: Any,
     auth_context: MockAuthorizationContext | None = None,

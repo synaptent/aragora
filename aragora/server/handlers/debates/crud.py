@@ -71,8 +71,8 @@ class _DebatesHandlerProtocol(Protocol):
 
     ctx: dict[str, Any]
 
-    def get_storage(self) -> Any | None:
-        """Get debate storage instance."""
+    def get_storage(self) -> Any:
+        """Get debate storage instance (``@require_storage`` routes never see None)."""
         ...
 
     def read_json_body(self, handler: Any, max_size: int | None = None) -> dict[str, Any] | None:
@@ -308,7 +308,7 @@ class CrudOperationsMixin:
                 )
                 user_org_id = getattr(user, "org_id", None)
 
-                if debate_org_id and user_org_id and debate_org_id != user_org_id:
+                if debate_org_id and debate_org_id != user_org_id:
                     # Cross-tenant access attempt
                     logger.warning(
                         "Tenant isolation: user %s (org=%s) denied access to debate %s (org=%s)",

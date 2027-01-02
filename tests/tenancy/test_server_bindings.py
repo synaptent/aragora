@@ -69,9 +69,12 @@ async def test_helpers_call_the_registered_bindings(no_bindings: None) -> None:
         record_scope.carries_static_api_token({"Authorization": f"Bearer {token}"})
         for token in ("static", "signed", "other")
     ] == [True, True, False]
-    member = SimpleNamespace(user_id="u-1", org_id="org-1", roles=["admin"], headers={})
+    account = SimpleNamespace(org_id="org-1", role="admin", is_active=True)
+    accounts = SimpleNamespace(get_user_by_id=lambda user_id: account)
+    app = SimpleNamespace(state=SimpleNamespace(context={"user_store": accounts}))
+    member = SimpleNamespace(user_id="u-1", headers={}, app=app)
     assert await record_scope.require_org_scope_fastapi(member) == OrgScope("org-1", "u-1", "admin")
-    anonymous = SimpleNamespace(user_id="anonymous", org_id=None, roles=[], headers={})
+    anonymous = SimpleNamespace(user_id="anonymous", headers={}, app=app)
     with pytest.raises(LookupError) as denied:
         await record_scope.require_org_scope_fastapi(anonymous)
     assert denied.value.args == ("Authentication required", 401, "auth_required")

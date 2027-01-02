@@ -1,8 +1,9 @@
 """Org membership lookups against the user store.
 
 Answers "which organizations does this user belong to right now" from the user
-store, for code that holds a user id but no request: ownership backfills and
-background re-checks of a scheduling user.
+store, for the org-scope helpers in :mod:`aragora.tenancy.record_scope`, and for
+code that holds a user id but no request: ownership backfills and background
+re-checks of a scheduling user.
 
 The user store is, in order: the one passed explicitly, the one the server
 registered with :func:`register_user_store` (the store it authenticates
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 OrgMembershipResolver = Callable[[str], frozenset[str]]
@@ -27,18 +29,43 @@ class MembershipLookupError(RuntimeError):
     """The user store could not be consulted, so membership is undetermined."""
 
 
+@dataclass(frozen=True, slots=True)
+class CurrentAccount:
+    """What the user store says about an active account right now."""
+
+    org_id: str | None
+    role: str | None
+
+
 def register_user_store(user_store: Any | None) -> None:
     """Make ``user_store`` the default for membership lookups (None clears it)."""
     global _registered_user_store
     _registered_user_store = user_store
 
 
+def registered_user_store() -> Any | None:
+    """Return the store the server registered, or None outside a running server."""
+    return _registered_user_store
+
+
 def user_org_ids(
     user_id: str, user_store: Any | None = None, *, require_active: bool = False
 ) -> frozenset[str]:
     """Return the orgs ``user_id`` belongs to; none if deactivated and ``require_active``."""
+    account = _stored_account(user_id, user_store, require_active=require_active)
+    return frozenset({account.org_id} if account is not None and account.org_id else ())
+
+
+def current_account(user_id: str, user_store: Any | None = None) -> CurrentAccount | None:
+    """Return the active account behind ``user_id``, or None when there isn't one."""
+    return _stored_account(user_id, user_store, require_active=True)
+
+
+def _stored_account(
+    user_id: str, user_store: Any | None, *, require_active: bool
+) -> CurrentAccount | None:
     if not isinstance(user_id, str) or not user_id.strip():
-        return frozenset()
+        return None
     store = user_store if user_store is not None else _registered_user_store
     if store is None:
         store = _singleton_user_store()
@@ -46,17 +73,31 @@ def user_org_ids(
         raise MembershipLookupError("no user store is available")
     try:
         user = store.get_user_by_id(user_id)
-        if require_active and getattr(user, "is_active", True) is False:
-            return frozenset()
-        org_id = getattr(user, "org_id", None) if user is not None else None
+        if user is None and _stands_in_for_postgresql(store):
+            raise LookupError("the accounts are in PostgreSQL")
+        if user is None or (require_active and getattr(user, "is_active", True) is False):
+            return None
+        role = getattr(user, "role", None)
+        org_id = getattr(user, "org_id", None)
         if not isinstance(org_id, str) or not org_id.strip():
-            return frozenset()
+            return CurrentAccount(None, role)
         get_organization = getattr(store, "get_organization_by_id", None)
         if callable(get_organization) and get_organization(org_id) is None:
-            return frozenset()
+            return CurrentAccount(None, role)
     except Exception as exc:  # noqa: BLE001 - any store failure leaves membership undetermined
         raise MembershipLookupError(f"user store lookup failed: {type(exc).__name__}") from exc
-    return frozenset({org_id})
+    return CurrentAccount(org_id, role)
+
+
+def _stands_in_for_postgresql(store: Any) -> bool:
+    """True for the local file a server falls back to while PostgreSQL can't be reached."""
+    from aragora.storage.connection_factory import StorageBackendType, resolve_database_config
+
+    # Only the SQLite store has a file path
+    return (
+        getattr(store, "db_path", None) is not None
+        and resolve_database_config("user").backend_type != StorageBackendType.SQLITE
+    )
 
 
 def _singleton_user_store() -> Any | None:
@@ -70,8 +111,11 @@ def _singleton_user_store() -> Any | None:
 
 
 __all__ = [
+    "CurrentAccount",
     "MembershipLookupError",
     "OrgMembershipResolver",
+    "current_account",
     "register_user_store",
+    "registered_user_store",
     "user_org_ids",
 ]

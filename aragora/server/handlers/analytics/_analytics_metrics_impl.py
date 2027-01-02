@@ -43,6 +43,7 @@ except ImportError:
 from aragora.server.handlers.utils.rbac_guard import rbac_fail_closed
 
 from aragora.server.versioning.compat import strip_version_prefix
+from aragora.tenancy.record_scope import ORG_REQUIRED
 
 from ..base import (
     HandlerResult,
@@ -270,6 +271,9 @@ class AnalyticsMetricsHandler(
         # Platform admins can access any org
         if "platform_admin" in user_roles or "admin" in user_roles:
             return requested_org_id, None
+
+        if auth_context is not None and not user_org_id:
+            return None, error_response(ORG_REQUIRED.message, 403, code=ORG_REQUIRED.code)
 
         # If no org requested, use user's org
         if not requested_org_id:

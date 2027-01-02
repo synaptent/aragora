@@ -17,6 +17,9 @@ from aragora.utils.request_ip import extract_client_ip
 
 logger = logging.getLogger(__name__)
 
+# Not a role anyone can hold. An empty role would be read as "member" further on.
+NO_ROLE = "none"
+
 
 @dataclass
 class UserAuthContext:
@@ -123,11 +126,43 @@ def extract_user_from_request(handler: Any, user_store=None) -> UserAuthContext:
             context.org_id = payload.org_id
             context.role = payload.role
             context.token_type = "access"  # noqa: S105 -- token category label
+            _use_current_account(context, user_store)
         else:
             logger.warning("JWT validation failed: validate_access_token returned None")
             context.error_reason = "JWT validation failed"
 
     return context
+
+
+def _use_current_account(context: UserAuthContext, user_store: Any | None) -> None:
+    """Replace the token's org and role, fixed at sign-in, with the stored ones.
+
+    If the account can't be read, the caller stays signed in with no org and a role that
+    grants nothing, because clients drop their stored sign-in on a 401.
+    Without a passed or registered store (no server running) the token's values stay.
+    """
+    from aragora.tenancy.membership import (
+        MembershipLookupError,
+        current_account,
+        registered_user_store,
+    )
+
+    store = user_store if user_store is not None else registered_user_store()
+    if store is None or context.user_id is None:
+        return
+    try:
+        account = current_account(context.user_id, store)
+    except MembershipLookupError as exc:
+        logger.warning("Org and role withheld, account lookup failed: %s", exc)
+        context.org_id = None
+        context.role = NO_ROLE
+        return
+    if account is None:
+        context.authenticated = False
+        context.error_reason = "No active account for this sign-in"
+        return
+    context.org_id = account.org_id
+    context.role = account.role or "member"
 
 
 def _api_key_expired(user: Any) -> bool:

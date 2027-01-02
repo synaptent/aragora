@@ -11,6 +11,7 @@ from aragora.pipeline.backbone_contracts import BackboneStage, RunLedger, RunSta
 from aragora.pipeline.execution_mode import ExecutionMode
 from aragora.pipeline.plan_store import PlanStore
 from aragora.server.handlers.runs import RunsHandler, handle_run_detail, handle_runs_list
+from tests.fixtures.shared.auth import sign_in_with_account
 
 
 _ORG = "org-a"
@@ -86,10 +87,7 @@ def authorized_http_handler(monkeypatch: pytest.MonkeyPatch) -> Any:
     auth_ctx.role = "admin"
     auth_ctx.error_reason = None
 
-    monkeypatch.setattr(
-        "aragora.billing.jwt_auth.extract_user_from_request",
-        lambda handler, user_store=None: auth_ctx,
-    )
+    sign_in_with_account(monkeypatch, auth_ctx)
     monkeypatch.setattr(
         handler_decorators,
         "has_permission",
@@ -337,10 +335,7 @@ def test_runs_handler_requires_org(
     no_org.org_id = None
     no_org.role = "admin"
     no_org.error_reason = None
-    monkeypatch.setattr(
-        "aragora.billing.jwt_auth.extract_user_from_request",
-        lambda handler, user_store=None: no_org,
-    )
+    sign_in_with_account(monkeypatch, no_org)
 
     result = RunsHandler({"plan_store": isolated_plan_store}).handle(
         "/api/runs",

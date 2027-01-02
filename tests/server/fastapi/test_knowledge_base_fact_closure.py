@@ -13,6 +13,7 @@ GET /search stays closed: 401 to anonymous callers, the closure 403 to every rol
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -107,7 +108,17 @@ class _ApiKeyUser:
 
 
 class _ApiKeyUserStore:
-    """Accepts ``API_KEY`` for an org-B owner if anything looks it up."""
+    """Holds the accounts ``_bearer`` signs in, and accepts ``API_KEY`` for an org-B owner."""
+
+    def __init__(self) -> None:
+        self._users = {
+            _user_id(role, org_id): SimpleNamespace(org_id=org_id, role=role, is_active=True)
+            for role in ROLES
+            for org_id in (ORG_A, ORG_B, ORG_C, None)
+        }
+
+    def get_user_by_id(self, user_id: str) -> SimpleNamespace | None:
+        return self._users.get(user_id)
 
     def get_user_by_api_key(self, key: str) -> _ApiKeyUser | None:
         return _ApiKeyUser() if key == API_KEY else None
@@ -143,8 +154,12 @@ def seeded(fastapi_app) -> dict[str, Any]:
     }
 
 
+def _user_id(role: str, org_id: str | None) -> str:
+    return f"user-{org_id}-{role}"
+
+
 def _bearer(role: str, org_id: str | None = "org-b") -> dict[str, str]:
-    token = create_access_token(f"user-{org_id}-{role}", f"{role}@{org_id}.example", org_id, role)
+    token = create_access_token(_user_id(role, org_id), f"{role}@{org_id}.example", org_id, role)
     return {"Authorization": f"Bearer {token}"}
 
 

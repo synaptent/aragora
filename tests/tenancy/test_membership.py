@@ -11,7 +11,9 @@ import pytest
 from aragora.storage.user_store.sqlite_store import UserStore
 from aragora.tenancy import membership
 from aragora.tenancy.membership import (
+    CurrentAccount,
     MembershipLookupError,
+    current_account,
     register_user_store,
     user_org_ids,
 )
@@ -53,6 +55,16 @@ def test_user_without_org_and_unknown_user_have_no_org(user_store: UserStore) ->
     assert user_org_ids("", user_store) == frozenset()
 
 
+def test_current_account_follows_the_store(user_store: UserStore) -> None:
+    user = _user(user_store, "owner@example.com")
+    assert current_account(user, user_store) == CurrentAccount(None, "member")
+    org = user_store.create_organization("Org A", owner_id=user)
+    assert current_account(user, user_store) == CurrentAccount(org.id, "owner")
+    user_store.update_user(user, is_active=False)
+    assert current_account(user, user_store) is None
+    assert current_account("user-that-does-not-exist", user_store) is None
+
+
 def test_org_missing_from_store_is_not_a_membership() -> None:
     store = SimpleNamespace(
         get_user_by_id=lambda user_id: SimpleNamespace(id=user_id, org_id="org-gone"),
@@ -60,6 +72,7 @@ def test_org_missing_from_store_is_not_a_membership() -> None:
     )
 
     assert user_org_ids("user-1", store) == frozenset()
+    assert current_account("user-1", store) == CurrentAccount(None, None)
 
 
 def test_store_failure_is_a_lookup_error() -> None:
@@ -68,6 +81,15 @@ def test_store_failure_is_a_lookup_error() -> None:
 
     with pytest.raises(MembershipLookupError):
         user_org_ids("user-1", SimpleNamespace(get_user_by_id=_boom))
+
+
+def test_unknown_user_in_a_postgresql_stand_in_is_a_lookup_error(
+    user_store: UserStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ARAGORA_DB_BACKEND", "postgres")
+    monkeypatch.setenv("ARAGORA_POSTGRES_DSN", "postgresql://db.invalid/aragora")
+    with pytest.raises(MembershipLookupError):
+        current_account("user-1", user_store)
 
 
 def test_registered_store_is_used_before_the_singleton(

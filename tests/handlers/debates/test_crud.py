@@ -286,8 +286,9 @@ class TestGetDebateBySlug:
         body = _body(result)
         assert body["status"] == "running"
 
-    def test_get_debate_cross_tenant_denied(self):
-        """User from org-A cannot access debate owned by org-B."""
+    @pytest.mark.parametrize("org_id", ["test-org-001", None])
+    def test_get_debate_cross_tenant_denied(self, org_id):
+        """Users from org-A or without an org cannot access debate owned by org-B."""
         storage = MagicMock()
         storage.get_debate.return_value = {
             "id": "d1",
@@ -295,7 +296,7 @@ class TestGetDebateBySlug:
             "status": "active",
             "org_id": "other-org-999",
         }
-        h = _make_handler(storage=storage)
+        h = _make_handler(storage=storage, user=MagicMock(org_id=org_id))
         handler = _mock_http_handler()
         result = h._get_debate_by_slug(handler, "d1")
         assert _status(result) == 404

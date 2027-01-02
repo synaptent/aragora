@@ -50,6 +50,10 @@ _Post-v2.11.1 changes land here until the next stable tag._
 ### Removed
 - **SDK and client methods for unserved routes:** TypeScript `ModesAPI.getMode` and `SpectateAPI.connectSSE`, with Python SDK `get_mode` and `connect_sse` (#9112); TypeScript `crossPollination.unsubscribe`, `apAutomation.addAPInvoice` and `policies.resolveViolation` (contract-drift batch 5, #10204); TypeScript `AragoraClient.exportReplay` (#10279); the in-package `aragora.client` `ReplayAPI.export` and `export_async` (#10388). No server route is removed. Details and replacements are in `sdk/python/BREAKING_CHANGES.md`, `sdk/typescript/BREAKING_CHANGES.md` and `docs/reference/BREAKING_CHANGES.md`. npm `@aragora/sdk` 2.11.1 (2026-09-28) already carries the #10138 removals; these reach npm and PyPI with the next SDK publish.
 
+### Security
+
+- **Organization and role come from the stored account, not the sign-in token.** A JWT sign-in keeps its organization and role for up to 24 hours. Requests now use the account's current values, so removing, moving, demoting, deactivating or deleting someone applies to their next request. A sign-in without an active stored account answers 401. While accounts can't be read, signed-in callers stay signed in but have no organization and no permissions; an account missing from the local file a PostgreSQL server fell back to counts as unreadable. Starting a debate on the combined HTTP and WebSocket server (`AiohttpUnifiedServer`) still uses the token's organization.
+
 
 ## [2.11.1] - 2026-09-28
 

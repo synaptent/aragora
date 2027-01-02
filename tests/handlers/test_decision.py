@@ -18,6 +18,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.fixtures.shared.auth import sign_in_with_account
+
 pytestmark = pytest.mark.usefixtures("org_scoped_request_user")
 
 ORG = "test-org-001"
@@ -2301,13 +2303,13 @@ class TestOrgOwnership:
         assert _status(result) == 401
 
     @pytest.mark.asyncio
-    async def test_authenticated_user_without_org_is_rejected(self, handler):
+    async def test_authenticated_user_without_org_is_rejected(self, handler, monkeypatch):
         _use_fallback_only()
         user = MagicMock(is_authenticated=True, user_id=USER, org_id=None, role="admin")
-        with patch("aragora.billing.jwt_auth.extract_user_from_request", return_value=user):
-            result = await handler.handle_post(
-                "/api/v1/decisions", {}, _make_http_handler({"content": "Q?"})
-            )
+        sign_in_with_account(monkeypatch, user)
+        result = await handler.handle_post(
+            "/api/v1/decisions", {}, _make_http_handler({"content": "Q?"})
+        )
 
         assert _status(result) == 403
         assert _body(result)["code"] == "org_required"
