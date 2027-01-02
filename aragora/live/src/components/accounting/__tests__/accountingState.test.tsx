@@ -22,9 +22,7 @@ const QBO_ANSWER = {
 
 const BANK_ANSWER = {
   connected: true,
-  accounts: [
-    { id: 'a', name: 'Everyday', mask: '0001', type: 'depository', subtype: 'checking', balanceCurrent: 75, institution: 'Example Bank' },
-  ],
+  accounts: [{ id: 'a', name: 'Everyday', mask: '0001', type: 'depository', subtype: 'checking', balanceCurrent: 75, institution: 'Example Bank' }],
 };
 
 const PAYROLL_ANSWER = { connected: true, companyName: 'Example Bakery', recentRuns: [], ytdGross: 400, ytdTaxes: 90 };
@@ -34,18 +32,14 @@ const RECONCILIATION_ANSWER = {
     status: 'completed', progress: 100, totalTransactions: 9, matchedTransactions: 9,
     unmatchedBank: 0, unmatchedBook: 0, discrepancies: 0,
   },
-  summaries: [
-    { period: 'Example period', bankBalance: 75, bookBalance: 75, difference: 0, matchRate: 100, status: 'reconciled' },
-  ],
+  summaries: [{ period: 'Example period', bankBalance: 75, bookBalance: 75, difference: 0, matchRate: 100, status: 'reconciled' }],
 };
 
 const DISCREPANCIES_ANSWER = {
-  discrepancies: [
-    {
-      id: 'd', type: 'missing_book', status: 'pending',
-      bankTransaction: { id: 'b', date: '2027-01-01', description: 'Example purchase', amount: -12 },
-    },
-  ],
+  discrepancies: [{
+    id: 'd', type: 'missing_book', status: 'pending',
+    bankTransaction: { id: 'b', date: '2027-01-01', description: 'Example purchase', amount: -12 },
+  }],
 };
 
 const PANELS: Array<[string, ReactElement, unknown, string | RegExp]> = [
@@ -88,6 +82,8 @@ beforeEach(() => {
   mockFetch.mockReset();
   global.fetch = mockFetch as unknown as typeof fetch;
 });
+
+afterEach(() => jest.useRealTimers());
 
 describe.each(PANELS)('%s', (title, panel, body, shown) => {
   it("shows the server's answer", async () => {
@@ -149,9 +145,7 @@ describe.each(PANELS)('%s', (title, panel, body, shown) => {
 });
 
 it("doesn't present the server's built-in example company as a real one", async () => {
-  mockFetch.mockResolvedValue(
-    answer({ ...QBO_ANSWER, company: { name: 'Demo Company', legalName: 'Demo Company LLC' } }),
-  );
+  mockFetch.mockResolvedValue(answer({ ...QBO_ANSWER, company: { name: 'Demo Company', legalName: 'Demo Company LLC' } }));
   await show(<QBODashboard />);
 
   expectNothingShown('The server only has its built-in example company.');
@@ -182,15 +176,9 @@ it.each([
   [503, 2],
 ])('after an answer of %i, has asked %i time(s) in all', async (status, requests) => {
   jest.useFakeTimers();
-  try {
-    mockFetch.mockResolvedValue(answer({ error: 'refused' }, status));
-    await show(<BankConnectionCard />, signedInAs('user-1'), new Map(), { errorRetryCount: 1 });
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(60000);
-    });
+  mockFetch.mockResolvedValue(answer({ error: 'refused' }, status));
+  await show(<BankConnectionCard />, signedInAs('user-1'), new Map(), { errorRetryCount: 1 });
+  await act(() => jest.advanceTimersByTimeAsync(60000));
 
-    expect(mockFetch).toHaveBeenCalledTimes(requests);
-  } finally {
-    jest.useRealTimers();
-  }
+  expect(mockFetch).toHaveBeenCalledTimes(requests);
 });
