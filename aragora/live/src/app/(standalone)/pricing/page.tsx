@@ -11,10 +11,6 @@ const FAQ = [
     a: 'Yes, you can upgrade or downgrade at any time. Changes take effect immediately and billing is prorated.',
   },
   {
-    q: 'Do I need to provide my own API keys?',
-    a: 'Yes. Aragora never marks up LLM costs — you bring your own keys for Anthropic, OpenAI, etc. and pay providers directly.',
-  },
-  {
     q: 'What happens if I exceed my debate limit?',
     a: 'You\u2019ll see a prompt to upgrade. Existing debates remain accessible, but new ones are paused until the next billing cycle or an upgrade.',
   },
