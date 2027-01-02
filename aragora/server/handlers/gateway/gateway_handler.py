@@ -43,6 +43,7 @@ from aragora.server.handlers.base import (
 )
 from aragora.server.handlers.utils.rate_limit import rate_limit
 from aragora.server.http_utils import run_async
+from aragora.tenancy.membership import account_of
 
 # RBAC imports (fail-closed in production)
 from aragora.server.handlers.utils.rbac_guard import rbac_fail_closed
@@ -186,11 +187,11 @@ class GatewayHandler(BaseHandler):
             return None
 
         user = user_store.get_user_by_id(auth_ctx.user_id) if user_store else None
-        roles = set([user.role]) if user and user.role else set()
+        role = account_of(user, user_store).role if user else None
 
         return AuthorizationContext(
             user_id=auth_ctx.user_id,
-            roles=roles,
+            roles={role} if role else set(),
             org_id=auth_ctx.org_id,
         )
 

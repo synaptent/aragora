@@ -448,7 +448,9 @@ class TestDecoratedRouteExecution:
     def test_health_route_executes_with_admin_secure_signature(self):
         """The health route should resolve through the admin-secure wrapper."""
         user_store = MagicMock()
-        user_store.get_user_by_id.return_value = SimpleNamespace(id="admin-1", role="admin")
+        user_store.get_user_by_id.return_value = SimpleNamespace(
+            id="admin-1", role="admin", org_id="org-1"
+        )
         handler = SecurityHandler(ctx={"user_store": user_store})
         mock_http = _make_http_handler()
 

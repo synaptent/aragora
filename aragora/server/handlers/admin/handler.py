@@ -26,6 +26,7 @@ from aragora.auth.lockout import get_lockout_tracker  # noqa: F401
 from aragora.billing.jwt_auth import create_access_token  # noqa: F401
 from aragora.billing.jwt_auth import extract_user_from_request
 from aragora.server.middleware.mfa import enforce_admin_mfa_policy
+from aragora.tenancy.membership import account_of
 
 from ..base import (
     SAFE_ID_PATTERN,
@@ -69,8 +70,9 @@ try:
         check_permission,
         PermissionDeniedError,
     )
-    from aragora.rbac.decorators import require_permission
+    from aragora.rbac.decorators import require_permission as _require_permission
 
+    require_permission = _require_permission
     RBAC_AVAILABLE = True
 except ImportError:
     RBAC_AVAILABLE = False
@@ -161,7 +163,7 @@ def admin_secure_endpoint(
                     return error_response("Service unavailable", 503)
 
                 user = user_store.get_user_by_id(auth_context.user_id)
-                if not user or user.role not in ADMIN_ROLES:
+                if not user or account_of(user, user_store).role not in ADMIN_ROLES:
                     logger.warning("Non-admin user %s attempted admin access", auth_context.user_id)
                     record_blocked_request("admin_required", "user")
                     return error_response("Admin access required", 403)
@@ -194,7 +196,7 @@ def admin_secure_endpoint(
                 # 6. Audit if requested
                 if audit:
                     action_name = audit_action or func.__name__.lstrip("_")
-                    resource_id = str(kwargs.get(resource_id_param, "system"))
+                    resource_id = str(kwargs.get(resource_id_param or "", "system"))
                     await get_audit_log().append(
                         event_type=f"admin.{action_name}",
                         actor=auth_context.user_id,
@@ -301,7 +303,7 @@ class AdminHandler(
 
         # Check if user has admin role
         user = user_store.get_user_by_id(auth_ctx.user_id)
-        if not user or user.role not in ADMIN_ROLES:
+        if not user or account_of(user, user_store).role not in ADMIN_ROLES:
             logger.warning("Non-admin user %s attempted admin access", auth_ctx.user_id)
             return None, error_response("Admin access required", 403)
 
@@ -351,8 +353,8 @@ class AdminHandler(
             if user_store is None:
                 return None
             user = user_store.get_user_by_id(auth_ctx.user_id)
-            roles = [user.role] if user else []
-            user_role = user.role if user else None
+            user_role = account_of(user, user_store).role if user else None
+            roles = [user_role] if user_role else []
 
             rbac_context = AuthorizationContext(
                 user_id=auth_ctx.user_id,

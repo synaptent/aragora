@@ -7,7 +7,8 @@ belongs to another organization.
 
 Reads need ``knowledge:read``, changes ``knowledge:write`` and deletes ``knowledge:delete``.
 Another organization's fact answers the same 404 as a missing id and is never returned,
-counted or changed; a caller without an organization gets 403 ``knowledge_org_required``.
+counted or changed. A caller without an organization gets 403: ``knowledge_org_required`` on
+reads, a missing permission on changes, because an owner role needs an organization.
 GET /search stays closed: 401 to anonymous callers, the closure 403 to every role.
 """
 
@@ -235,13 +236,15 @@ def test_another_orgs_fact_answers_the_same_404_as_a_missing_one(
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ROUTES, ids=ROUTE_IDS)
-def test_caller_without_an_org_gets_knowledge_org_required(
-    fastapi_client, seeded, method, path, body
-) -> None:
+def test_caller_without_an_org_gets_403(fastapi_client, seeded, method, path, body) -> None:
     response = _send(fastapi_client, seeded, method, path, body, _bearer("owner", None))
 
     assert response.status_code == 403
-    assert response.json()["code"] == "knowledge_org_required"
+    permission = _permission(method, path)
+    if permission == "knowledge:read":
+        assert response.json()["code"] == "knowledge_org_required"
+    else:
+        assert response.json() == {"detail": f"Permission denied: {permission}"}
     _assert_untouched(seeded)
 
 
@@ -421,11 +424,11 @@ def test_import_answers_401_to_anonymous(fastapi_client, seeded) -> None:
     _assert_untouched(seeded)
 
 
-def test_import_without_an_org_answers_knowledge_org_required(fastapi_client, seeded) -> None:
+def test_import_without_an_org_answers_403(fastapi_client, seeded) -> None:
     response = _import(fastapi_client, [{"statement": ORG_A_STATEMENT}], _bearer("owner", None))
 
     assert response.status_code == 403
-    assert response.json()["code"] == "knowledge_org_required"
+    assert response.json() == {"detail": "Permission denied: knowledge:write"}
     _assert_untouched(seeded)
 
 

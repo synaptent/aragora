@@ -53,6 +53,7 @@ _Post-v2.11.1 changes land here until the next stable tag._
 ### Security
 
 - **Organization and role come from the stored account, not the sign-in token.** A JWT sign-in keeps its organization and role for up to 24 hours. Requests now use the account's current values, so removing, moving, demoting, deactivating or deleting someone applies to their next request. A sign-in without an active stored account answers 401. While accounts can't be read, signed-in callers stay signed in but have no organization and no permissions; an account missing from the local file a PostgreSQL server fell back to counts as unreadable. Starting a debate on the combined HTTP and WebSocket server (`AiohttpUnifiedServer`) still uses the token's organization.
+- **An organization role applies only while the account has an organization.** An owner or admin whose account has no organization, or whose organization no longer exists, now has a member's permissions at most. The other built-in roles become `viewer`, and roles outside that list, `superadmin`, `super_admin`, `security_admin`, `org_admin` and `workspace_admin` included, give nothing. Nobody gets more than before. This applies to sign-ins and user API keys on both servers. **To get access back,** the account needs an organization; see `docs/reference/BREAKING_CHANGES.md`.
 
 
 ## [2.11.1] - 2026-09-28

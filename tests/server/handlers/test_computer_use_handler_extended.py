@@ -2000,6 +2000,7 @@ class TestGetAuthContext:
 
         mock_user = MagicMock()
         mock_user.role = "admin"
+        mock_user.org_id = "org-456"
 
         mock_user_store = MagicMock()
         mock_user_store.get_user_by_id = MagicMock(return_value=mock_user)

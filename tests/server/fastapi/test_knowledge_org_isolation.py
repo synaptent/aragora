@@ -158,13 +158,15 @@ def test_callers_without_an_org_get_403_and_no_row(world) -> None:
     before = _rows(world.store)
     client, bearer = _v2(world), _token(world, "no-org")
     hdr = {"Authorization": f"Bearer {bearer}"}
+    # The stored owner role gives nothing beyond a member's without an organization
+    denied = (403, {"detail": "Permission denied: knowledge:write"})
     r = client.post(
         V2 + "/facts", json={"statement": "Orphan", "workspace_id": "default"}, headers=hdr
     )
-    assert r.status_code == 403 and r.json()["code"] == "knowledge_org_required"
+    assert (r.status_code, r.json()) == denied
     items = [{"statement": "Orphan import", "workspace_id": "default"}]
     r = client.post(V2 + "/import", json={"facts": items}, headers=hdr)
-    assert r.status_code == 403 and r.json()["code"] == "knowledge_org_required"
+    assert (r.status_code, r.json()) == denied
     result = _v1(world)._handle_create_fact(_Request(world, bearer, {"statement": "Orphan v1"}))
     assert result.status_code == 403 and _v1_code(_body(result)) == "knowledge_org_required"
     assert _rows(world.store) == before
