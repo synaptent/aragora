@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Created: {user.created_at}")
     print(f"  User id: {user.id}")
     print("Anyone can register with any address, so make sure this is the right person's account.")
-    print("\nStart the server with this setting:")
+    print("\nStart the server with this setting. Keep any other ids it already names there:")
     print(f"  {SERVER_ADMIN_SETTING}={','.join(sorted(server_admin_ids() | {user.id}))}")
     return 0
 

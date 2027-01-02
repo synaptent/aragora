@@ -42,28 +42,14 @@ _SERVER_WIDE_FAMILIES = frozenset(
     review-queue self-improve slo slos system-intelligence tenants training
     """.split()
 )
-_SERVER_WIDE_PAGES = (
-    "analytics/endpoints",
-    "auth/oauth/diagnostics",
-    "auth/sessions/health",
-    "auth/sessions/sweep",
-    "auth/stats",
-    "autonomous/improve",
-    "autonomous/monitoring",
-    "compliance/audit-events",
-    "compliance/audit-log",
-    "compliance/rbac-coverage",
-    "feedback/nps/summary",
-    "gateway/config",
-    "health/database",
-    "health/slow-debates",
-    "health/workers/all",
-    "playground/landing/events/summary",
-    "playground/landing/feedback",
-    "rbac/assignments",
-    "rbac/roles",
-    "scheduler/status",
-    "system/maintenance",
+_SERVER_WIDE_PAGES = tuple(
+    """
+    analytics/endpoints auth/oauth/diagnostics auth/sessions/health auth/sessions/sweep auth/stats
+    autonomous/improve autonomous/monitoring compliance/audit-events compliance/audit-log
+    compliance/rbac-coverage feedback/nps/summary gateway/config health/database health/job-queue
+    health/platform health/slow-debates health/workers playground/landing/events/summary
+    playground/landing/feedback rbac/assignments rbac/roles scheduler/status system/maintenance
+    """.split()
 )
 # Browsers report crashes and visitors send feedback without an account.
 _OPEN_OPERATIONS = frozenset(

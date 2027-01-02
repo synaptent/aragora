@@ -92,7 +92,7 @@ class _World:
         request.user_store = self.store
         request.rbac = unified_server.UnifiedHandler._get_rbac()
         request._send_json = MagicMock()
-        if request._check_rbac(path, method):
+        if request._check_rbac(path, method) and request._check_admin_mfa(path):
             return 200, request
         sent = request._send_json.call_args
         return sent.kwargs["status"], sent.args[0]
@@ -223,6 +223,10 @@ def test_signing_in_as_someone_is_recorded_first_and_never_as_an_administrator(w
         ("GET", "/api/v1/debates", False),
         ("GET", "/api/v1/administrators", False),
         ("GET", "/api/v1/health", False),
+        ("GET", "/api/v1/health/stores", False),
+        ("GET", "/api/v1/health/workers", True),
+        ("GET", "/api/health/job-queue", True),
+        ("GET", "/api/v1/health/platform", True),
         ("GET", "/admin", False),
     ],
 )
