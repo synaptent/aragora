@@ -28,6 +28,7 @@ from ..base import (
     json_response,
     require_storage,
 )
+from .crud import _debate_read_denial
 
 if TYPE_CHECKING:
     pass
@@ -113,8 +114,8 @@ class _DebatesHandlerProtocol(Protocol):
 
     ctx: dict[str, Any]
 
-    def get_storage(self) -> Any | None:
-        """Get debate storage instance."""
+    def get_storage(self) -> Any:
+        """Get debate storage instance (``@require_storage`` routes never see None)."""
         ...
 
     def _process_batch_export(self, job: BatchExportJob) -> Any:
@@ -541,6 +542,8 @@ class ExportOperationsMixin:
             return error_response(f"Invalid format: {format}. Valid: {valid_formats}", 400)
 
         storage = self.get_storage()
+        if denied := _debate_read_denial(handler, storage, debate_id, unowned=False):
+            return denied
         try:
             debate = storage.get_debate(debate_id)
             if not debate:
