@@ -117,7 +117,6 @@ When processing debates, user content may be sent to AI providers:
 - **Applicable Laws:** PIPEDA, provincial laws
 - **Data Location:** US with cross-border safeguards
 - **Controls:**
-  - Privacy policy compliant with PIPEDA
   - Breach notification to OPC if required
 
 ---
@@ -283,9 +282,9 @@ Customer (Global)
 
 | Certification | Status | Valid Until |
 |---------------|--------|-------------|
-| SOC 2 Type II | In Progress | - |
+| SOC 2 Type II | Not certified | - |
 | ISO 27001 | Roadmap | - |
-| GDPR Compliance | Self-assessed | Ongoing |
+| GDPR | Not assessed by an outside party | - |
 
 ### Infrastructure Provider Certifications
 

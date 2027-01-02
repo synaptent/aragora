@@ -68,7 +68,7 @@ The existing examples in this directory also work without API keys:
 
 - `basic_debate.py` -- Another debate example using the `Debate` and `ReceiptBuilder` APIs
 - `code_review.py` -- Multi-model code review with SARIF output
-- `healthcare_review.py` -- Clinical decision review with HIPAA-compliant receipt
+- `healthcare_review.py` -- Clinical decision review with a decision receipt
 
 ## Next Steps
 

@@ -26,13 +26,15 @@ Aragora is designed with privacy and security as core principles. This document 
 
 ### Compliance Summary
 
+Aragora has no certification for any of these, and no outside party has assessed it against them. The status says how far this document maps features to the framework.
+
 | Framework | Status | Notes |
 |-----------|--------|-------|
-| GDPR | Supported | Full data subject rights |
-| SOC 2 Type II | Mappable | Controls documented below |
-| HIPAA | Partial | Requires BAA and additional config |
-| EU AI Act | Supported | Risk assessment available |
-| CCPA | Supported | Full consumer rights |
+| GDPR | Mappable | See the article mapping below |
+| SOC 2 Type II | Mappable, not certified | Controls documented below |
+| HIPAA | Partial | Technical safeguards below. Aragora offers no Business Associate Agreement |
+| EU AI Act | Mappable | Risk assessment available |
+| CCPA | Mappable | See the consumer rights below |
 | ISO 27001 | Mappable | Controls align with Annex A |
 
 ---
@@ -171,7 +173,7 @@ consent_record = {
 | Security monitoring | CC7.2 | Audit logs, Prometheus alerts |
 | Incident response | CC7.3 | Documented procedures |
 | Incident recovery | CC7.4 | Backup/restore tested |
-| Security testing | CC7.5 | Penetration testing (annual) |
+| Security testing | CC7.5 | Static analysis and dependency scanning in CI. No outside penetration test has been done |
 
 #### Availability
 
@@ -195,7 +197,7 @@ consent_record = {
 | Control | C# | Aragora Implementation |
 |---------|-----|------------------------|
 | Confidential info identification | C1.1 | Data classification |
-| Confidential info protection | C1.2 | Encryption at rest/transit |
+| Confidential info protection | C1.2 | Encryption of some stored secrets, TLS |
 
 #### Privacy
 
@@ -228,7 +230,7 @@ python scripts/compliance_report.py --framework soc2 --output soc2_evidence.json
 
 ## HIPAA Considerations
 
-> **Note:** Aragora is not HIPAA-certified by default. Additional configuration and a Business Associate Agreement (BAA) are required for PHI handling.
+> **Note:** No outside party has assessed Aragora against HIPAA, and Aragora offers no Business Associate Agreement (BAA). Get advice before you use it with PHI.
 
 ### Technical Safeguards
 
@@ -248,7 +250,7 @@ python scripts/compliance_report.py --framework soc2 --output soc2_evidence.json
 | Workforce training | 164.308(a)(5) | Customer responsibility |
 | Incident procedures | 164.308(a)(6) | ✅ Documented |
 | Contingency plan | 164.308(a)(7) | ✅ DR runbook |
-| BAA requirements | 164.308(b)(1) | Contact sales |
+| BAA requirements | 164.308(b)(1) | Aragora offers no BAA |
 
 ### Physical Safeguards
 
@@ -256,21 +258,7 @@ python scripts/compliance_report.py --framework soc2 --output soc2_evidence.json
 |-----------|---|-------|
 | Facility access | 164.310(a)(1) | Cloud provider responsibility |
 | Workstation use | 164.310(b) | Customer responsibility |
-| Device controls | 164.310(d)(1) | Encryption at rest |
-
-### HIPAA-Ready Configuration
-
-```bash
-# Enable HIPAA-ready mode
-export ARAGORA_HIPAA_MODE=1
-
-# This enables:
-# - Enhanced audit logging
-# - Automatic session timeout (15 minutes)
-# - Mandatory MFA for all users
-# - Encrypted local storage
-# - PHI data classification warnings
-```
+| Device controls | 164.310(d)(1) | Encryption of some stored secrets |
 
 ---
 
@@ -413,7 +401,7 @@ POST /api/privacy/preferences # Update settings
                     |              |
                     v              v
              [LLM Providers]  [SQLite/PostgreSQL]
-             (External APIs)     (Encrypted)
+             (External APIs)
 ```
 
 ### Data Processing Activities
@@ -430,10 +418,10 @@ POST /api/privacy/preferences # Update settings
 
 | Processor | Purpose | Data Shared | Safeguards |
 |-----------|---------|-------------|------------|
-| Anthropic | Claude API | Debate prompts | DPA, encryption |
-| OpenAI | GPT API | Debate prompts | DPA, encryption |
-| Google | Gemini API | Debate prompts | DPA, encryption |
-| Sentry | Error tracking | Stack traces (no PII) | Data processing agreement |
+| Anthropic | Claude API | Debate prompts | TLS. The terms of the API account apply |
+| OpenAI | GPT API | Debate prompts | TLS. The terms of the API account apply |
+| Google | Gemini API | Debate prompts | TLS. The terms of the API account apply |
+| Sentry | Error tracking | Stack traces | Off unless you set `SENTRY_DSN` |
 | Prometheus | Metrics | Aggregated stats only | Self-hosted option |
 
 ---

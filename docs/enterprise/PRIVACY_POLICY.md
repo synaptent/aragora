@@ -192,11 +192,7 @@ For users outside the US, we rely on:
 
 ### EU/EEA Users
 
-We comply with GDPR requirements including:
-- Lawful basis for processing
-- Data subject rights
-- Data protection impact assessments
-- Breach notification (72-hour requirement)
+EU/EEA users have the rights listed under [Your Rights](#your-rights).
 
 ---
 
@@ -204,10 +200,10 @@ We comply with GDPR requirements including:
 
 ### Technical Measures
 
-- Encryption at rest (AES-256)
-- Encryption in transit (TLS 1.3)
+- Encryption of some stored secrets, such as webhook secrets (AES-256-GCM)
+- Encrypted connections (TLS)
 - Multi-factor authentication for admin access
-- Regular security audits and penetration testing
+- Automated code and dependency scans. No outside penetration test has been done
 
 ### Organizational Measures
 
@@ -216,13 +212,9 @@ We comply with GDPR requirements including:
 - Incident response procedures
 - Vendor security assessments
 
-### SOC 2 Certification
+### SOC 2
 
-We maintain SOC 2 Type II certification covering:
-- Security
-- Availability
-- Processing Integrity
-- Confidentiality
+Not certified. Aragora has not been audited for SOC 2.
 
 ---
 

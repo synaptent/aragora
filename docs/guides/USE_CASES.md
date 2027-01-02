@@ -10,7 +10,7 @@ Ten real-world scenarios where adversarial multi-agent debate improves decision 
 
 **Aragora Solution**: Route the clinical question through a structured debate with the `healthcare_hipaa` weight profile, which up-weights accuracy and safety dimensions. Multiple models independently evaluate the treatment plan, challenge each other on drug interactions, contraindications, and evidence quality, then produce a consensus with calibrated confidence.
 
-**Connectors Used**: FHIR/HL7 ingestors for patient data, debate engine with healthcare rubrics, receipt exporter for HIPAA-compliant documentation.
+**Connectors Used**: FHIR/HL7 ingestors for patient data, debate engine with healthcare rubrics, receipt exporter for the clinical record.
 
 **Receipt Output**: A Decision Receipt containing the treatment recommendation, dissent points (where models disagreed on risk), evidence citations, confidence calibration, and a SHA-256 signed audit hash. Exported as HTML for the clinical record and SARIF for integration with quality management systems.
 

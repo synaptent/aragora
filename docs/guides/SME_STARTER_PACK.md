@@ -183,8 +183,8 @@ All tiers include:
 
 | Control | Implementation | Status |
 |---------|----------------|--------|
-| Encryption at rest | AES-256-GCM | Production-ready |
-| Encryption in transit | TLS 1.3 | Production-ready |
+| Encryption of some stored secrets | AES-256-GCM | Production-ready |
+| TLS | TLS 1.2 or newer, with your certificate | Production-ready |
 | API authentication | JWT + API keys | Production-ready |
 | Session management | Secure cookies, 24h expiry | Production-ready |
 

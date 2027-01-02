@@ -385,7 +385,7 @@ store, SLO alerting. 40+ registered adapters auto-built from Arena subsystems; b
 **Enterprise & security (✅, production-ready).** OIDC/SAML SSO, TOTP/HOTP MFA, SCIM 2.0
 (Okta/Azure/OneLogin), scoped API keys; RBAC v2 (360+ permissions, 7 roles, hierarchy,
 decorators, middleware, audit); multi-tenancy (SQL auto-filtering, quotas, metering);
-AES-256-GCM field encryption with Cloud KMS + key rotation, PII anonymization, GDPR
+AES-256-GCM encryption of some stored secrets with Cloud KMS + key rotation, PII anonymization, GDPR
 erasure; circuit breakers, rate limiting, SSRF protection, security headers; incremental
 backup/DR with drills.
 
@@ -393,8 +393,7 @@ backup/DR with drills.
 14/15 with risk classification (🔄, bundle ~90/100 complete; enforcement deadline **Aug 2,
 2026**); SOC 2 Type II controls implemented (🔄 ~98%; **blocker: external penetration test
 not yet commissioned** — *not certified*); GDPR DSAR/erasure/consent/retention (✅);
-HIPAA field encryption, Safe Harbor de-identification, breach-notification workflows (✅
-controls); SOX-oriented audit profiles (✅). *(docs/strategy/HONEST_ASSESSMENT.md, docs/GA_CHECKLIST.md)*
+HIPAA-oriented de-identification and breach-notification workflows (not assessed; no BAA); SOX-oriented audit profiles (✅). *(docs/strategy/HONEST_ASSESSMENT.md, docs/GA_CHECKLIST.md)*
 
 **Integrations & connectors (✅, 50+).** Chat: Slack, Discord, Teams, Google Chat,
 Telegram, WhatsApp (with TTS/voice). Streaming: Kafka, RabbitMQ (DLQ, bidirectional).
@@ -441,7 +440,7 @@ tracked openly, not hidden *(docs/FEATURE_GAP_LIST.md dormant table)*:
 ### Vertical specialists *(docs/verticals/, 🔄 guides exist; packaged offerings 🔮)*
 
 - **Healthcare** — FHIR R4 (Epic/Cerner via SMART-on-FHIR), drug-interaction and
-  contraindication analysis, treatment-pathway debate, HIPAA-compliant receipts.
+  contraindication analysis, treatment-pathway debate, decision receipts.
 - **Financial services** — credit underwriting, fraud investigation, investment-committee
   review, stress-testing, audit-grade dissent trails (SOX/SOC 2 workflows).
 - **Legal** — clause-by-clause adversarial contract analysis, counterparty modeling,

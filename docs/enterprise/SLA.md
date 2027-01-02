@@ -174,25 +174,21 @@ The following are **not** counted as downtime:
 
 ### 7.1 Data Locations
 
-| Region | Primary | Backup | Compliance |
-|--------|---------|--------|------------|
-| US | us-east-1 | us-west-2 | SOC 2, HIPAA |
-| EU | eu-west-1 | eu-central-1 | GDPR, SOC 2 |
-| APAC | ap-southeast-1 | ap-northeast-1 | SOC 2 |
+| Region | Primary | Backup |
+|--------|---------|--------|
+| US | us-east-1 | us-west-2 |
+| EU | eu-west-1 | eu-central-1 |
+| APAC | ap-southeast-1 | ap-northeast-1 |
 
 ### 7.2 Data Handling
 
-- **Encryption at Rest**: AES-256-GCM
-- **Encryption in Transit**: TLS 1.3
-- **Key Management**: AWS KMS with customer-managed keys (Enterprise+)
+- **Stored Secrets**: Some are encrypted (AES-256-GCM)
+- **TLS**: TLS 1.2 or newer when the server has a certificate
 - **Data Retention**: Configurable per tenant (default 90 days)
 
-### 7.3 Compliance Certifications
+### 7.3 Compliance Status
 
-- SOC 2 Type II (in progress)
-- ISO 27001 (planned Q3 2026)
-- GDPR compliant
-- HIPAA compliant (with BAA)
+Aragora has no compliance certifications. It has not been audited for SOC 2 or ISO 27001, and no outside party has assessed it against GDPR or HIPAA.
 
 ---
 

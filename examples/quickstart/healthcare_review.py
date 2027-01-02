@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Healthcare Clinical Decision Review with HIPAA-Compliant Receipt.
+Healthcare Clinical Decision Review with a Decision Receipt.
 
 Demonstrates a clinical decision support workflow:
 1. Patient data is ingested (de-identified for this demo)
@@ -55,7 +55,7 @@ class ModelPosition:
 
 @dataclass
 class ClinicalReceipt:
-    """HIPAA-compliant decision receipt for clinical decisions."""
+    """Decision receipt for clinical decisions."""
 
     receipt_id: str
     timestamp: str
