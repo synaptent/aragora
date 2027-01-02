@@ -212,11 +212,6 @@
       "count": 1
     }
   },
-  "src/app/(app)/compliance/page.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/app/(app)/connectors/page.tsx": {
     "complexity": {
       "count": 2
