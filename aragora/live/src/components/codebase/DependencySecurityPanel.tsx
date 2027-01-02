@@ -79,9 +79,9 @@ export function DependencySecurityPanel({
   const [path, setPath] = useState(repoPath);
   const [analysis, setAnalysis] = useState<DependencyAnalysis | null>(null);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
-  const [licenseConflicts, setLicenseConflicts] = useState<LicenseConflict[]>(
-    []
-  );
+  const [licenseConflicts, setLicenseConflicts] = useState<
+    LicenseConflict[] | null
+  >(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
@@ -111,6 +111,9 @@ export function DependencySecurityPanel({
       const data = await res.json();
       if (data.status === 'success') {
         setAnalysis(data.data);
+        setScanResult(null);
+        setLicenseConflicts(null);
+        setSbomContent(null);
       } else {
         setError(data.message || 'Analysis failed');
       }
@@ -308,7 +311,7 @@ export function DependencySecurityPanel({
                     ({scanResult.total_vulnerabilities})
                   </span>
                 )}
-                {tab === 'licenses' && licenseConflicts.length > 0 && (
+                {tab === 'licenses' && !!licenseConflicts?.length && (
                   <span className="ml-1 text-yellow-400">
                     ({licenseConflicts.length})
                   </span>
@@ -517,7 +520,11 @@ export function DependencySecurityPanel({
         {/* Licenses Tab */}
         {!loading && activeTab === 'licenses' && (
           <div className="space-y-4">
-            {licenseConflicts.length === 0 ? (
+            {!licenseConflicts ? (
+              <div className="text-center py-8 text-[var(--text-muted)] text-sm font-theme-data">
+                Click "Check Licenses" to look for license conflicts
+              </div>
+            ) : licenseConflicts.length === 0 ? (
               <div className="text-center py-8 text-green-400 text-sm font-theme-data">
                 No license conflicts detected
               </div>

@@ -178,7 +178,7 @@ export function FindingsSummary({ result }: FindingsSummaryProps) {
         {filteredFindings.length === 0 ? (
           <div className="p-8 text-center text-[var(--text-muted)] font-theme-data text-sm">
             {severityFilter === 'all'
-              ? 'No security issues found. Great job!'
+              ? 'The scan reported no findings.'
               : `No ${severityFilter} severity findings.`}
           </div>
         ) : (
