@@ -31,6 +31,7 @@ from aragora.server.debate_factory import (
     DebateConfig,
     DebateFactory,
 )
+from aragora.events.context import streaming_debate_context
 from aragora.server.debate_utils import (
     _active_debates,
     _active_debates_lock,
@@ -1025,9 +1026,6 @@ class DebateController:
         # Periodic cleanup
         cleanup_stale_debates()
 
-        # Set loop_id on emitter
-        self.emitter.set_loop_id(debate_id)
-
         # Parse agent names for immediate event (handle string, list of dicts, or specs)
         agent_names = _normalize_agent_names(agents_str)
 
@@ -1356,7 +1354,12 @@ class DebateController:
         return selected_result, selected_config, selected_quality_meta, comparison_meta
 
     def _run_debate(self, config: DebateConfig, debate_id: str) -> None:
-        """Execute debate in background thread.
+        """Execute debate in background thread, labelling its stream events."""
+        with streaming_debate_context(debate_id):
+            self._run_labelled_debate(config, debate_id)
+
+    def _run_labelled_debate(self, config: DebateConfig, debate_id: str) -> None:
+        """Execute the debate and record its outcome.
 
         Args:
             config: Debate configuration
@@ -1518,6 +1521,7 @@ class DebateController:
                 StreamEvent(
                     type=StreamEventType.ERROR,
                     data={"error": safe_msg, "debate_id": debate_id},
+                    loop_id=debate_id,
                 )
             )
             # Emit DEBATE_END so frontend knows debate is finished
@@ -1545,6 +1549,7 @@ class DebateController:
                 StreamEvent(
                     type=StreamEventType.ERROR,
                     data={"error": safe_msg, "debate_id": debate_id},
+                    loop_id=debate_id,
                 )
             )
             # Emit DEBATE_END so frontend knows debate is finished
@@ -1688,6 +1693,7 @@ class DebateController:
                             for a in top_agents
                         ],
                     },
+                    loop_id=debate_id,
                 )
             )
         except (AttributeError, KeyError, TypeError, RuntimeError, ValueError, OSError) as e:
