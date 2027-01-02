@@ -173,6 +173,15 @@ def test_other_servers_keep_accounts_in_the_shared_database(database, monkeypatc
     assert database.addresses == [SUPABASE]
 
 
+def test_with_the_shared_pool_off_a_stores_own_setting_counts(database, monkeypatch):
+    monkeypatch.setenv("ARAGORA_USE_SHARED_POOL", "false")
+    monkeypatch.setenv("SUPABASE_POSTGRES_DSN", SUPABASE)
+    monkeypatch.setenv("ARAGORA_USER_STORE_BACKEND", "supabase")
+    database.up = True
+    database.start_server()
+    assert database.addresses == [SUPABASE, ADDRESS]
+
+
 def test_without_a_shared_database_each_store_has_its_own(database, monkeypatch):
     monkeypatch.setenv("ARAGORA_DB_BACKEND", "sqlite")
     monkeypatch.setenv("SUPABASE_POSTGRES_DSN", SUPABASE)
@@ -191,7 +200,9 @@ def test_recovers_when_postgresql_comes_back(database, caplog):
     assert_nothing_can_be_used()
     database.up = True
     database.wait_until_used()
-    assert len([r for r in caplog.records if r.name == startup.__name__]) == 2
+    warnings = [r.getMessage() for r in caplog.records if r.name == startup.__name__]
+    assert len(warnings) == 2
+    assert "ConnectionRefusedError" in warnings[0]
 
 
 @pytest.mark.parametrize("table", ["accounts", "signed out"])
@@ -249,9 +260,12 @@ def test_refused_change_is_not_an_outage(database, refusal):
 def test_nothing_can_be_used_after_the_server_stopped(database):
     database.up = True
     database.start_server()
+    still_held = registered_user_store()
     database.opened.stop()
     database.opened.stop()
     assert_nothing_can_be_used()
+    with pytest.raises(MembershipLookupError):
+        still_held.get_user_by_id("someone")
     database.pools[0].close.assert_awaited_once()
 
 
