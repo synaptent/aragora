@@ -5,13 +5,14 @@
  *
  * Unified dashboard integrating all decision integrity subsystems:
  * debates, consensus, compliance, audit, memory, receipts, and agent performance.
- * Each section fetches data independently and degrades gracefully on 404.
+ * Each section fetches data independently and says so when its data isn't available.
  */
 
 import { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { Scanlines, CRTVignette } from '@/components/MatrixRain';
 import { PanelErrorBoundary } from '@/components/PanelErrorBoundary';
+import { NotAvailable, unavailableReason } from '@/components/shared/ServerValue';
 import {
   useDecisionIntegrity,
   type AuditEvent,
@@ -47,8 +48,8 @@ function StatusDot({ status }: { status: 'good' | 'warn' | 'critical' | 'unknown
   return <span className={`inline-block w-2 h-2 rounded-full ${color} ${pulse}`} />;
 }
 
-function scoreToStatus(score: number): 'good' | 'warn' | 'critical' | 'unknown' {
-  if (score <= 0) return 'unknown';
+function scoreToStatus(score: number | null): 'good' | 'warn' | 'critical' | 'unknown' {
+  if (score === null) return 'unknown';
   if (score >= 80) return 'good';
   if (score >= 50) return 'warn';
   return 'critical';
@@ -57,12 +58,15 @@ function scoreToStatus(score: number): 'good' | 'warn' | 'critical' | 'unknown' 
 function MetricCard({
   label,
   value,
+  missing,
   unit,
   status,
   href,
 }: {
   label: string;
-  value: string | number;
+  value: number | null;
+  /** Why there is no value, shown in its place. */
+  missing: string;
   unit?: string;
   status: 'good' | 'warn' | 'critical' | 'unknown';
   href?: string;
@@ -75,10 +79,14 @@ function MetricCard({
         </span>
         <StatusDot status={status} />
       </div>
-      <div className="text-2xl font-theme-data text-[var(--accent)]">
-        {value}
-        {unit && <span className="text-sm text-text-muted ml-1">{unit}</span>}
-      </div>
+      {value === null ? (
+        <NotAvailable reason={missing} />
+      ) : (
+        <div className="text-2xl font-theme-data text-[var(--accent)]">
+          {value}
+          {unit && <span className="text-sm text-text-muted ml-1">{unit}</span>}
+        </div>
+      )}
     </div>
   );
 
@@ -99,6 +107,14 @@ function EmptyState({ message, sub }: { message: string; sub?: string }) {
       {sub && (
         <p className="font-theme-data text-text-muted/60 text-xs mt-2">{sub}</p>
       )}
+    </div>
+  );
+}
+
+function UnavailableState({ error }: { error: Error | null }) {
+  return (
+    <div className="p-8 border border-[var(--accent)]/20 rounded text-center">
+      <NotAvailable reason={unavailableReason(error)} />
     </div>
   );
 }
@@ -125,26 +141,43 @@ function formatDate(dateStr?: string): string {
 // Tab content components
 // ============================================================================
 
+function pressureToStatus(pressure: number | null): 'good' | 'warn' | 'critical' | 'unknown' {
+  if (pressure === null) return 'unknown';
+  if (pressure < 60) return 'good';
+  return pressure < 85 ? 'warn' : 'critical';
+}
+
+type Workbench = ReturnType<typeof useDecisionIntegrity>;
+type Errors = Workbench['errors'];
+
 function OverviewTab({
   metrics,
+  receipts,
+  errors,
   isLoading,
 }: {
-  metrics: ReturnType<typeof useDecisionIntegrity>['metrics'];
+  metrics: Workbench['metrics'];
+  receipts: Workbench['receipts'];
+  errors: Errors;
   isLoading: boolean;
 }) {
   if (isLoading) return <LoadingPulse />;
+
+  const noDeliveries = receipts !== null && !receipts.delivered && !receipts.failed;
 
   return (
     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
       <MetricCard
         label="Active Debates"
         value={metrics.activeDebates}
-        status={metrics.activeDebates > 0 ? 'good' : 'unknown'}
+        missing={unavailableReason(errors.debates)}
+        status={metrics.activeDebates ? 'good' : 'unknown'}
         href="/debates"
       />
       <MetricCard
         label="Consensus Health"
         value={metrics.consensusHealth}
+        missing={unavailableReason(errors.consensus)}
         unit="%"
         status={scoreToStatus(metrics.consensusHealth)}
         href="/consensus"
@@ -152,6 +185,7 @@ function OverviewTab({
       <MetricCard
         label="Compliance"
         value={metrics.complianceScore}
+        missing={unavailableReason(errors.compliance)}
         unit="%"
         status={scoreToStatus(metrics.complianceScore)}
         href="/compliance"
@@ -159,21 +193,17 @@ function OverviewTab({
       <MetricCard
         label="Memory Pressure"
         value={metrics.memoryPressure}
+        missing={unavailableReason(errors.memory)}
         unit="%"
-        status={
-          metrics.memoryPressure <= 0
-            ? 'unknown'
-            : metrics.memoryPressure < 60
-              ? 'good'
-              : metrics.memoryPressure < 85
-                ? 'warn'
-                : 'critical'
-        }
+        status={pressureToStatus(metrics.memoryPressure)}
         href="/memory"
       />
       <MetricCard
         label="Receipt Delivery"
         value={metrics.receiptDeliveryRate}
+        missing={
+          noDeliveries ? 'No receipts have been delivered yet.' : unavailableReason(errors.receipts)
+        }
         unit="%"
         status={scoreToStatus(metrics.receiptDeliveryRate)}
         href="/receipts"
@@ -181,6 +211,7 @@ function OverviewTab({
       <MetricCard
         label="System Integrity"
         value={metrics.systemIntegrity}
+        missing="It needs the consensus, compliance, memory and delivery figures."
         unit="%"
         status={scoreToStatus(metrics.systemIntegrity)}
       />
@@ -191,18 +222,20 @@ function OverviewTab({
 function ConsensusTab({
   consensus,
   settled,
+  errors,
   isLoading,
 }: {
-  consensus: ReturnType<typeof useDecisionIntegrity>['consensus'];
-  settled: ReturnType<typeof useDecisionIntegrity>['settled'];
+  consensus: Workbench['consensus'];
+  settled: Workbench['settled'];
+  errors: Errors;
   isLoading: boolean;
 }) {
   if (isLoading) return <LoadingPulse />;
 
-  const topics = settled?.topics ?? [];
+  const topics = settled?.topics;
   const strengthEntries = consensus?.by_strength
     ? Object.entries(consensus.by_strength).sort(([, a], [, b]) => b - a)
-    : [];
+    : null;
 
   return (
     <div className="space-y-6">
@@ -211,19 +244,19 @@ function ConsensusTab({
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div className="p-3 border border-[var(--accent)]/20 rounded bg-surface/30 text-center">
             <div className="text-2xl font-theme-data text-[var(--accent)]">
-              {consensus.total_topics ?? 0}
+              {consensus.total_topics ?? '-'}
             </div>
             <div className="text-xs font-theme-data text-text-muted">Total Topics</div>
           </div>
           <div className="p-3 border border-[var(--accent)]/20 rounded bg-surface/30 text-center">
             <div className="text-2xl font-theme-data text-[var(--acid-cyan)]">
-              {consensus.high_confidence_count ?? 0}
+              {consensus.high_confidence_count ?? '-'}
             </div>
             <div className="text-xs font-theme-data text-text-muted">High Confidence</div>
           </div>
           <div className="p-3 border border-[var(--accent)]/20 rounded bg-surface/30 text-center">
             <div className="text-2xl font-theme-data text-text">
-              {consensus.avg_confidence
+              {consensus.avg_confidence != null
                 ? `${(consensus.avg_confidence * 100).toFixed(0)}%`
                 : '-'}
             </div>
@@ -231,7 +264,7 @@ function ConsensusTab({
           </div>
           <div className="p-3 border border-[var(--accent)]/20 rounded bg-surface/30 text-center">
             <div className="text-2xl font-theme-data text-yellow-400">
-              {consensus.total_dissents ?? 0}
+              {consensus.total_dissents ?? '-'}
             </div>
             <div className="text-xs font-theme-data text-text-muted">Dissents</div>
           </div>
@@ -244,7 +277,9 @@ function ConsensusTab({
           <h3 className="font-theme-data text-[var(--acid-cyan)] text-sm mb-3">
             Recent Settled Topics
           </h3>
-          {topics.length === 0 ? (
+          {!topics ? (
+            <NotAvailable reason={unavailableReason(errors.settled)} />
+          ) : topics.length === 0 ? (
             <p className="text-xs font-theme-data text-text-muted">
               No settled topics yet.
             </p>
@@ -289,7 +324,9 @@ function ConsensusTab({
           <h3 className="font-theme-data text-[var(--acid-cyan)] text-sm mb-3">
             Consensus Strength Distribution
           </h3>
-          {strengthEntries.length === 0 ? (
+          {!strengthEntries ? (
+            <NotAvailable reason={unavailableReason(errors.consensus)} />
+          ) : strengthEntries.length === 0 ? (
             <p className="text-xs font-theme-data text-text-muted">
               No strength data available.
             </p>
@@ -335,14 +372,17 @@ function ConsensusTab({
 
 function ComplianceTab({
   compliance,
+  errors,
   isLoading,
 }: {
-  compliance: ReturnType<typeof useDecisionIntegrity>['compliance'];
+  compliance: Workbench['compliance'];
+  errors: Errors;
   isLoading: boolean;
 }) {
   if (isLoading) return <LoadingPulse />;
 
-  const frameworks = compliance?.frameworks ?? [];
+  // Some servers send an object here instead of a list.
+  const frameworks = Array.isArray(compliance?.frameworks) ? compliance.frameworks : null;
   const findings = compliance?.findings ?? [];
 
   const statusColor: Record<string, string> = {
@@ -374,7 +414,9 @@ function ComplianceTab({
       )}
 
       {/* Framework status grid */}
-      {frameworks.length > 0 ? (
+      {!frameworks ? (
+        <UnavailableState error={errors.compliance} />
+      ) : frameworks.length > 0 ? (
         <div>
           <h3 className="font-theme-data text-[var(--acid-cyan)] text-sm mb-3">
             Framework Status
@@ -471,15 +513,17 @@ function ComplianceTab({
 function AuditTab({
   audit,
   receipts,
+  errors,
   isLoading,
 }: {
-  audit: ReturnType<typeof useDecisionIntegrity>['audit'];
-  receipts: ReturnType<typeof useDecisionIntegrity>['receipts'];
+  audit: Workbench['audit'];
+  receipts: Workbench['receipts'];
+  errors: Errors;
   isLoading: boolean;
 }) {
   if (isLoading) return <LoadingPulse />;
 
-  const events: AuditEvent[] = audit?.events ?? [];
+  const events: AuditEvent[] | undefined = audit?.events;
   const recentReceipts = receipts?.recent ?? [];
 
   const sevColor: Record<string, string> = {
@@ -498,7 +542,9 @@ function AuditTab({
           <h3 className="font-theme-data text-[var(--acid-cyan)] text-sm mb-3">
             Recent Audit Events
           </h3>
-          {events.length === 0 ? (
+          {!events ? (
+            <UnavailableState error={errors.audit} />
+          ) : events.length === 0 ? (
             <EmptyState
               message="No audit events recorded yet."
               sub="Events appear as debates run and decisions are made."
@@ -582,11 +628,17 @@ function AuditTab({
             </div>
           )}
 
-          {recentReceipts.length === 0 ? (
-            <EmptyState
-              message="No receipts generated yet."
-              sub="Complete a debate to generate a decision receipt."
-            />
+          {!receipts ? (
+            <UnavailableState error={errors.receipts} />
+          ) : recentReceipts.length === 0 ? (
+            receipts.total_receipts ? (
+              <EmptyState message="No receipts have been delivered yet." />
+            ) : (
+              <EmptyState
+                message="No receipts generated yet."
+                sub="Complete a debate to generate a decision receipt."
+              />
+            )
           ) : (
             <div className="space-y-2 max-h-72 overflow-y-auto">
               {recentReceipts.slice(0, 10).map((r, i) => {
@@ -646,9 +698,11 @@ function AuditTab({
 
 function AgentsTab({
   leaderboard,
+  errors,
   isLoading,
 }: {
-  leaderboard: ReturnType<typeof useDecisionIntegrity>['leaderboard'];
+  leaderboard: Workbench['leaderboard'];
+  errors: Errors;
   isLoading: boolean;
 }) {
   const agents: AgentRanking[] = useMemo(() => {
@@ -658,6 +712,10 @@ function AgentsTab({
   }, [leaderboard]);
 
   if (isLoading) return <LoadingPulse />;
+
+  if (!leaderboard) {
+    return <UnavailableState error={errors.leaderboard} />;
+  }
 
   if (agents.length === 0) {
     return (
@@ -814,7 +872,12 @@ export default function DecisionIntegrityPage() {
           {/* Tab Content */}
           <PanelErrorBoundary panelName="Decision Integrity Overview">
             {activeTab === 'overview' && (
-              <OverviewTab metrics={di.metrics} isLoading={di.isLoading} />
+              <OverviewTab
+                metrics={di.metrics}
+                receipts={di.receipts}
+                errors={di.errors}
+                isLoading={di.loading.overview}
+              />
             )}
           </PanelErrorBoundary>
 
@@ -823,7 +886,8 @@ export default function DecisionIntegrityPage() {
               <ConsensusTab
                 consensus={di.consensus}
                 settled={di.settled}
-                isLoading={di.isLoading}
+                errors={di.errors}
+                isLoading={di.loading.consensus}
               />
             )}
           </PanelErrorBoundary>
@@ -832,7 +896,8 @@ export default function DecisionIntegrityPage() {
             {activeTab === 'compliance' && (
               <ComplianceTab
                 compliance={di.compliance}
-                isLoading={di.isLoading}
+                errors={di.errors}
+                isLoading={di.loading.compliance}
               />
             )}
           </PanelErrorBoundary>
@@ -842,7 +907,8 @@ export default function DecisionIntegrityPage() {
               <AuditTab
                 audit={di.audit}
                 receipts={di.receipts}
-                isLoading={di.isLoading}
+                errors={di.errors}
+                isLoading={di.loading.audit}
               />
             )}
           </PanelErrorBoundary>
@@ -851,7 +917,8 @@ export default function DecisionIntegrityPage() {
             {activeTab === 'agents' && (
               <AgentsTab
                 leaderboard={di.leaderboard}
-                isLoading={di.isLoading}
+                errors={di.errors}
+                isLoading={di.loading.agents}
               />
             )}
           </PanelErrorBoundary>

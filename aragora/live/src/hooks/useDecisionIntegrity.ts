@@ -1,36 +1,12 @@
 'use client';
 
 import { useMemo } from 'react';
-import { useSWRFetch } from './useSWRFetch';
+import { runningDebates } from '@/lib/runningDebates';
+import { useSWRFetch, type ActiveDebatesResponse } from './useSWRFetch';
 
 // ============================================================================
 // Types
 // ============================================================================
-
-export interface DebateListResponse {
-  debates?: Array<{
-    id: string;
-    status?: string;
-    consensus_reached?: boolean;
-    confidence?: number;
-    agents?: string[];
-    task?: string;
-    question?: string;
-    created_at?: string;
-  }>;
-  results?: Array<{
-    id: string;
-    status?: string;
-    consensus_reached?: boolean;
-    confidence?: number;
-    agents?: string[];
-    task?: string;
-    question?: string;
-    created_at?: string;
-  }>;
-  total?: number;
-  count?: number;
-}
 
 export interface ConsensusMetrics {
   total_topics?: number;
@@ -187,74 +163,57 @@ export interface ConsensusSettled {
 // Derived metrics
 // ============================================================================
 
+/** A metric is null when the server's answer didn't contain what it is calculated from. */
 export interface IntegrityMetrics {
-  activeDebates: number;
-  consensusHealth: number;
-  complianceScore: number;
-  memoryPressure: number;
-  receiptDeliveryRate: number;
-  systemIntegrity: number;
+  activeDebates: number | null;
+  consensusHealth: number | null;
+  complianceScore: number | null;
+  memoryPressure: number | null;
+  receiptDeliveryRate: number | null;
+  systemIntegrity: number | null;
+}
+
+function toPercent(fraction: number | undefined): number | null {
+  return typeof fraction === 'number' && Number.isFinite(fraction)
+    ? Math.round(fraction * 100)
+    : null;
+}
+
+function computeComplianceScore(compliance: ComplianceStatus | null): number | null {
+  const overall = toPercent(compliance?.overall_score);
+  if (overall !== null) return overall;
+
+  const frameworks = compliance?.frameworks;
+  if (!Array.isArray(frameworks) || frameworks.length === 0) return null;
+  return toPercent(frameworks.filter((f) => f.status === 'compliant').length / frameworks.length);
 }
 
 function computeIntegrityMetrics(
-  debates: DebateListResponse | null,
+  debates: ActiveDebatesResponse | null,
   consensus: ConsensusMetrics | null,
   compliance: ComplianceStatus | null,
   memory: MemoryStats | null,
   receipts: ReceiptStats | null,
 ): IntegrityMetrics {
-  const debateList = debates?.debates ?? debates?.results ?? [];
-  const activeDebates = debateList.filter(
-    (d) => d.status === 'active' || d.status === 'running',
-  ).length;
+  const activeDebates = runningDebates(debates)?.length ?? null;
 
-  const consensusHealth = consensus?.avg_confidence
-    ? Math.round(consensus.avg_confidence * 100)
-    : 0;
-
-  const complianceScore = compliance?.overall_score
-    ? Math.round(compliance.overall_score * 100)
-    : compliance?.frameworks
-      ? Math.round(
-          (compliance.frameworks.filter((f) => f.status === 'compliant').length /
-            Math.max(compliance.frameworks.length, 1)) *
-            100,
-        )
-      : 0;
-
-  const memoryPressure = memory?.memory_pressure
-    ? Math.round(memory.memory_pressure * 100)
-    : 0;
-
-  const receiptDeliveryRate = receipts?.delivery_rate
-    !== undefined
-    ? Math.round(receipts.delivery_rate * 100)
-    : receipts?.total_receipts !== undefined && receipts.delivered !== undefined
-      ? Math.round((receipts.delivered / receipts.total_receipts) * 100)
-      : 0;
-
-  // System integrity: weighted average of consensus health, compliance,
-  // inverse memory pressure, and receipt delivery rate
-  const weights = { consensus: 0.3, compliance: 0.3, memory: 0.2, receipts: 0.2 };
-  const components: number[] = [];
-  if (consensusHealth > 0) components.push(consensusHealth * weights.consensus);
-  else components.push(0);
-  if (complianceScore > 0) components.push(complianceScore * weights.compliance);
-  else components.push(0);
-  components.push((100 - memoryPressure) * weights.memory);
-  if (receiptDeliveryRate > 0) components.push(receiptDeliveryRate * weights.receipts);
-  else components.push(0);
-
-  const totalWeight =
-    (consensusHealth > 0 ? weights.consensus : 0) +
-    (complianceScore > 0 ? weights.compliance : 0) +
-    weights.memory +
-    (receiptDeliveryRate > 0 ? weights.receipts : 0);
+  const consensusHealth = toPercent(consensus?.avg_confidence);
+  const complianceScore = computeComplianceScore(compliance);
+  const memoryPressure = toPercent(memory?.memory_pressure);
+  const receiptDeliveryRate = toPercent(receipts?.delivery_rate);
 
   const systemIntegrity =
-    totalWeight > 0
-      ? Math.round(components.reduce((a, b) => a + b, 0) / totalWeight)
-      : 0;
+    consensusHealth !== null &&
+    complianceScore !== null &&
+    memoryPressure !== null &&
+    receiptDeliveryRate !== null
+      ? Math.round(
+          consensusHealth * 0.3 +
+            complianceScore * 0.3 +
+            (100 - memoryPressure) * 0.2 +
+            receiptDeliveryRate * 0.2,
+        )
+      : null;
 
   return {
     activeDebates,
@@ -341,11 +300,21 @@ function normalizeReceiptStats(
 
 const REFRESH_INTERVAL = 30_000;
 
+/** SWR keeps the previous answer after a failed refresh; it is no longer known to be true. */
+function latestAnswer<T>({ data, error }: { data: T | null; error: Error | null }): T | null {
+  return error ? null : data;
+}
+
 interface DecisionIntegrityOptions {
   /** Override the default refresh interval (30s) */
   refreshInterval?: number;
   /** Whether to enable fetching (default: true) */
   enabled?: boolean;
+}
+
+/** Whether one of these still has to give its first answer; a retry after an error doesn't count. */
+function isWaiting(...answers: Array<{ isLoading: boolean; error: Error | null }>): boolean {
+  return answers.some(({ isLoading, error }) => isLoading && !error);
 }
 
 export function useDecisionIntegrity(options?: DecisionIntegrityOptions) {
@@ -354,7 +323,7 @@ export function useDecisionIntegrity(options?: DecisionIntegrityOptions) {
   const swrOpts = { refreshInterval, enabled };
 
   // Parallel SWR fetches -- each degrades independently on 404/error
-  const debates = useSWRFetch<DebateListResponse>('/api/v1/debates?status=active', swrOpts);
+  const debates = useSWRFetch<ActiveDebatesResponse>('/api/v1/debates/active', swrOpts);
   const consensus = useSWRFetch<ConsensusMetrics>('/api/v1/consensus/metrics', swrOpts);
   const compliance = useSWRFetch<ComplianceStatus>('/api/v1/compliance/status', swrOpts);
   const memory = useSWRFetch<MemoryStats>('/api/v1/memory/stats', swrOpts);
@@ -370,53 +339,52 @@ export function useDecisionIntegrity(options?: DecisionIntegrityOptions) {
   });
   const settled = useSWRFetch<ConsensusSettled>('/api/v1/consensus/settled?limit=10', swrOpts);
 
+  const receiptsError = receiptStats.error ?? receiptDeliveries.error;
   const receipts = useMemo(
-    () => normalizeReceiptStats(receiptStats.data, receiptDeliveries.data),
-    [receiptStats.data, receiptDeliveries.data],
+    () =>
+      receiptsError ? null : normalizeReceiptStats(receiptStats.data, receiptDeliveries.data),
+    [receiptsError, receiptStats.data, receiptDeliveries.data],
   );
+
+  const activeDebates = latestAnswer(debates);
+  const consensusData = latestAnswer(consensus);
+  const complianceData = latestAnswer(compliance);
+  const memoryData = latestAnswer(memory);
 
   const metrics = useMemo(
     () =>
-      computeIntegrityMetrics(
-        debates.data,
-        consensus.data,
-        compliance.data,
-        memory.data,
-        receipts,
-      ),
-    [debates.data, consensus.data, compliance.data, memory.data, receipts],
+      computeIntegrityMetrics(activeDebates, consensusData, complianceData, memoryData, receipts),
+    [activeDebates, consensusData, complianceData, memoryData, receipts],
   );
 
-  const isLoading =
-    debates.isLoading ||
-    consensus.isLoading ||
-    compliance.isLoading ||
-    memory.isLoading ||
-    receiptStats.isLoading ||
-    receiptDeliveries.isLoading;
-
   return {
-    // Raw data from each subsystem
-    debates: debates.data,
-    consensus: consensus.data,
-    compliance: compliance.data,
-    memory: memory.data,
+    // Raw data from each subsystem, null when its latest request failed
+    debates: activeDebates,
+    consensus: consensusData,
+    compliance: complianceData,
+    memory: memoryData,
     receipts,
-    audit: audit.data,
-    leaderboard: leaderboard.data,
-    settled: settled.data,
+    audit: latestAnswer(audit),
+    leaderboard: latestAnswer(leaderboard),
+    settled: latestAnswer(settled),
 
     // Derived metrics
     metrics,
 
     // Loading / error states
-    isLoading,
+    loading: {
+      overview: isWaiting(debates, consensus, compliance, memory, receiptStats, receiptDeliveries),
+      consensus: isWaiting(consensus, settled),
+      compliance: isWaiting(compliance),
+      audit: isWaiting(audit, receiptStats, receiptDeliveries),
+      agents: isWaiting(leaderboard),
+    },
     errors: {
       debates: debates.error,
       consensus: consensus.error,
       compliance: compliance.error,
       memory: memory.error,
-      receipts: receiptStats.error ?? receiptDeliveries.error,
+      receipts: receiptsError,
       audit: audit.error,
       leaderboard: leaderboard.error,
       settled: settled.error,
