@@ -27,6 +27,7 @@ from concurrent import futures
 from typing import Any, NoReturn
 
 from aragora.storage.connection_factory import resolve_database_config
+from aragora.storage.pool_manager import _is_shared_pool_enabled
 from aragora.storage.token_blacklist_store import (
     BlacklistBackend,
     PostgresBlacklist,
@@ -68,7 +69,7 @@ async def open_accounts() -> AccountsDatabase | None:
     belongs_there = {"user": accounts_in_postgresql(), "blacklist": blacklist_in_postgresql()}
     # People sign up on the other servers, which keep both stores in the shared pool's database
     # even if a store's own setting names another one
-    shared = resolve_database_config("shared").dsn
+    shared = resolve_database_config("shared").dsn if _is_shared_pool_enabled() else None
     addresses = {
         name: shared or resolve_database_config(name).dsn
         for name, belongs in belongs_there.items()
@@ -121,24 +122,26 @@ class AccountsDatabase:
     async def _open(self) -> None:
         try:
             self._refuse_local_files()
-            if await self._use_postgresql():
+            problem = await self._use_postgresql()
+            if problem is None:
                 return
             logger.warning(
-                "PostgreSQL can't be used yet. Signed-in callers get 503 until it can; "
-                "trying again in the background"
+                "PostgreSQL can't be used yet (%s). Signed-in callers get 503 until it can; "
+                "trying again in the background",
+                type(problem).__name__,
             )
         finally:
             self._tried.set()
         wait = FIRST_WAIT
         while not self._stopping.is_set():
             await asyncio.sleep(wait)
-            if await self._use_postgresql():
+            if await self._use_postgresql() is None:
                 logger.warning("PostgreSQL answers. Signed-in callers are accepted again")
                 return
             wait = min(wait * 2, LONGEST_WAIT)
 
-    async def _use_postgresql(self) -> bool:
-        """Switch to PostgreSQL if all that belongs there can be read, else change nothing."""
+    async def _use_postgresql(self) -> Exception | None:
+        """Switch to PostgreSQL if all that belongs there can be read, else return what is wrong."""
         global _waiting
         import asyncpg
 
@@ -156,10 +159,10 @@ class AccountsDatabase:
             for pool in self._pools.values():
                 pool.terminate()
             self._pools.clear()
-            return False
+            return exc
         self._use(stores.get("user"), stores.get("blacklist"))
         _waiting = False
-        return True
+        return None
 
     def _refuse_local_files(self) -> None:
         global _waiting
@@ -203,6 +206,8 @@ class _OnItsOwnLoop:
         method = getattr(self._store, f"{name}_async")
 
         def call(*args: Any, **kwargs: Any) -> Any:
+            if self._loop.is_closed():  # The server stopped, and this store is still held somewhere
+                _unreadable()
             answer = asyncio.run_coroutine_threadsafe(
                 _or_unreadable(method(*args, **kwargs)), self._loop
             )
