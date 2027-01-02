@@ -22,6 +22,9 @@ from typing import Any
 
 OrgMembershipResolver = Callable[[str], frozenset[str]]
 
+# Not a role anyone can hold. An empty role would be read as "member" further on.
+NO_ROLE = "none"
+
 _registered_user_store: Any | None = None
 
 
@@ -77,16 +80,35 @@ def _stored_account(
             raise LookupError("the accounts are in PostgreSQL")
         if user is None or (require_active and getattr(user, "is_active", True) is False):
             return None
-        role = getattr(user, "role", None)
-        org_id = getattr(user, "org_id", None)
-        if not isinstance(org_id, str) or not org_id.strip():
-            return CurrentAccount(None, role)
-        get_organization = getattr(store, "get_organization_by_id", None)
-        if callable(get_organization) and get_organization(org_id) is None:
-            return CurrentAccount(None, role)
+        return account_of(user, store)
     except Exception as exc:  # noqa: BLE001 - any store failure leaves membership undetermined
         raise MembershipLookupError(f"user store lookup failed: {type(exc).__name__}") from exc
-    return CurrentAccount(org_id, role)
+
+
+def account_of(user: Any, store: Any) -> CurrentAccount:
+    """Return the org and role that apply to a stored ``user`` right now.
+
+    An organization role applies only while the account has an organization that exists.
+    """
+    role = getattr(user, "role", None)
+    org_id = getattr(user, "org_id", None)
+    if isinstance(org_id, str) and org_id.strip():
+        get_organization = getattr(store, "get_organization_by_id", None)
+        if not callable(get_organization) or get_organization(org_id) is not None:
+            return CurrentAccount(org_id, role)
+    return CurrentAccount(None, _role_without_organization(role))
+
+
+def _role_without_organization(role: str | None) -> str | None:
+    """At most what ``member`` gives, and never more than ``role`` itself gives."""
+    from aragora.rbac.defaults import SYSTEM_ROLES
+
+    if not role or role in ("member", "viewer"):
+        return role
+    if role in ("owner", "admin"):
+        return "member"
+    # Older permission checks give the other roles nothing, so "member" would raise them there
+    return "viewer" if role in SYSTEM_ROLES else NO_ROLE
 
 
 def _stands_in_for_postgresql(store: Any) -> bool:
@@ -111,9 +133,11 @@ def _singleton_user_store() -> Any | None:
 
 
 __all__ = [
+    "NO_ROLE",
     "CurrentAccount",
     "MembershipLookupError",
     "OrgMembershipResolver",
+    "account_of",
     "current_account",
     "register_user_store",
     "registered_user_store",

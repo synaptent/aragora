@@ -17,9 +17,6 @@ from aragora.utils.request_ip import extract_client_ip
 
 logger = logging.getLogger(__name__)
 
-# Not a role anyone can hold. An empty role would be read as "member" further on.
-NO_ROLE = "none"
-
 
 @dataclass
 class UserAuthContext:
@@ -142,6 +139,7 @@ def _use_current_account(context: UserAuthContext, user_store: Any | None) -> No
     Without a passed or registered store (no server running) the token's values stay.
     """
     from aragora.tenancy.membership import (
+        NO_ROLE,
         MembershipLookupError,
         current_account,
         registered_user_store,
@@ -209,6 +207,8 @@ def _validate_api_key(api_key: str, context: UserAuthContext, user_store=None) -
 
     # Database lookup if store available
     if user_store is not None:
+        from aragora.tenancy.membership import account_of
+
         try:
             # Look up user by API key
             user = user_store.get_user_by_api_key(api_key)
@@ -233,8 +233,9 @@ def _validate_api_key(api_key: str, context: UserAuthContext, user_store=None) -
             context.authenticated = True
             context.user_id = user.id
             context.email = user.email
-            context.org_id = user.org_id
-            context.role = user.role
+            account = account_of(user, user_store)
+            context.org_id = account.org_id
+            context.role = account.role or ""
             context.token_type = "api_key"  # noqa: S105 -- token category label
             logger.debug("api_key_validated user_id=%s", user.id)
             return context

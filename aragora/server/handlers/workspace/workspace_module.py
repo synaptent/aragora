@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from aragora.server.http_utils import run_async
 from aragora.server.validation.entities import validate_path_segment
+from aragora.tenancy.membership import account_of
 from aragora.utils.cache import TTLCache
 
 from aragora.billing.auth.context import UserAuthContext
@@ -366,11 +367,11 @@ class WorkspaceHandler(
         # Get user role from user store if available
         user_store = self._get_user_store()
         user = user_store.get_user_by_id(auth_ctx.user_id) if user_store else None
-        roles = set([user.role]) if user and user.role else set()
+        role = account_of(user, user_store).role if user else None
 
         return AuthorizationContext(
             user_id=auth_ctx.user_id,
-            roles=roles,
+            roles={role} if role else set(),
             org_id=auth_ctx.org_id,
         )
 
