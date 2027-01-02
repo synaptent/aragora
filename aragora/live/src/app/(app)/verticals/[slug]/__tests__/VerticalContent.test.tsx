@@ -23,6 +23,5 @@ describe('VerticalContent', () => {
     const { container } = render(<VerticalContent slug="healthcare" />);
 
     expect(container.textContent).not.toMatch(/HIPAA[- ]compliant/i);
-    expect(screen.getByText('Controls built in')).toBeInTheDocument();
   });
 });

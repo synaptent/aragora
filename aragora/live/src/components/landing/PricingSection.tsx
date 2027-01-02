@@ -50,7 +50,7 @@ const TIERS: Tier[] = [
     period: '',
     features: [
       'SSO / RBAC / encryption',
-      'Enterprise security controls (SOC 2 ready)',
+      'Enterprise security controls',
       'Self-hosted option',
       'Dedicated support + SLA',
     ],

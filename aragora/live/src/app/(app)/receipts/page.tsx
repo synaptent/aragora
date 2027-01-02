@@ -1257,7 +1257,7 @@ export default function ReceiptsPage() {
           <p className="text-text font-theme-data font-bold">No decision receipts yet</p>
           <p className="text-text-muted font-theme-data text-sm max-w-md mx-auto">
             Receipts are generated when a debate completes. Each receipt includes the verdict,
-            risk analysis, consensus proof, and a tamper-proof audit trail.
+            risk analysis, consensus proof, and a checksum for checking it later.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
             <Link

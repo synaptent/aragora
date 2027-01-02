@@ -57,7 +57,7 @@ const INDUSTRY_VERTICALS: Vertical[] = [
     description: 'Code review, architecture, security analysis',
     icon: '\uD83D\uDCBB', // Laptop
     expertiseAreas: ['Architecture', 'Code Review', 'Security', 'Performance', 'Testing'],
-    complianceFrameworks: ['OWASP', 'CWE', 'SANS'],
+    complianceFrameworks: ['OWASP', 'CWE'],
     suggestedAgents: ['claude', 'deepseek', 'codestral'],
     costTier: 'professional',
     keywords: ['code', 'api', 'software', 'bug', 'function', 'programming', 'typescript', 'python', 'architecture', 'database'],
@@ -89,7 +89,7 @@ const INDUSTRY_VERTICALS: Vertical[] = [
     description: 'Clinical analysis, medical research, health policy',
     icon: '\uD83C\uDFE5', // Hospital
     expertiseAreas: ['Clinical', 'Research', 'Policy', 'Bioethics'],
-    complianceFrameworks: ['HIPAA', 'FDA', 'HL7 FHIR', '21 CFR Part 11'],
+    complianceFrameworks: ['HIPAA', 'HITECH', 'FDA 21 CFR Part 11'],
     suggestedAgents: ['claude', 'gpt-4o', 'gemini'],
     costTier: 'enterprise',
     keywords: ['health', 'medical', 'clinical', 'patient', 'treatment', 'diagnosis', 'healthcare', 'hipaa', 'fda'],
@@ -105,7 +105,7 @@ const INDUSTRY_VERTICALS: Vertical[] = [
     description: 'Payments, trading systems, regulatory compliance',
     icon: '\uD83C\uDFE6', // Bank
     expertiseAreas: ['Payments', 'Trading', 'Risk Management', 'Regulatory', 'Fraud Detection'],
-    complianceFrameworks: ['PCI-DSS', 'SOC2', 'AML/KYC', 'MiFID II', 'Basel III'],
+    complianceFrameworks: ['PCI-DSS', 'SOC 2', 'SOX'],
     suggestedAgents: ['claude', 'gpt-4o', 'deepseek'],
     costTier: 'enterprise',
     keywords: ['payment', 'trading', 'bank', 'fintech', 'transaction', 'fraud', 'kyc', 'aml', 'pci'],
@@ -121,7 +121,7 @@ const INDUSTRY_VERTICALS: Vertical[] = [
     description: 'Financial analysis, audit, tax planning',
     icon: '\uD83D\uDCB0', // Money bag
     expertiseAreas: ['Audit', 'Tax', 'Financial Analysis', 'Reporting', 'Internal Controls'],
-    complianceFrameworks: ['SOX', 'GAAP', 'IFRS', 'PCAOB'],
+    complianceFrameworks: ['SOX', 'GAAP', 'PCAOB'],
     suggestedAgents: ['claude', 'gpt-4o', 'gemini'],
     costTier: 'professional',
     keywords: ['finance', 'accounting', 'tax', 'audit', 'budget', 'revenue', 'cost', 'sox', 'gaap'],
@@ -137,7 +137,7 @@ const INDUSTRY_VERTICALS: Vertical[] = [
     description: 'Scientific analysis, literature review, methodology',
     icon: '\uD83C\uDF93', // Graduation cap
     expertiseAreas: ['Research Methods', 'Literature Review', 'Data Analysis', 'Peer Review', 'Ethics'],
-    complianceFrameworks: ['IRB', 'NIH Guidelines', 'CONSORT', 'PRISMA'],
+    complianceFrameworks: ['IRB', 'CONSORT', 'PRISMA'],
     suggestedAgents: ['claude', 'gpt-4o', 'gemini'],
     costTier: 'professional',
     keywords: ['research', 'study', 'analysis', 'data', 'hypothesis', 'methodology', 'academic', 'peer-review', 'publication'],
@@ -385,7 +385,7 @@ export function VerticalSelector({
             {/* Compliance frameworks */}
             {currentVertical.complianceFrameworks.length > 0 && (
               <div className="flex items-center gap-1">
-                <span className="text-[10px] text-text-muted">Compliance:</span>
+                <span className="text-[10px] text-text-muted">Checks:</span>
                 {currentVertical.complianceFrameworks.slice(0, 2).map((framework) => (
                   <span
                     key={framework}
@@ -533,7 +533,7 @@ function VerticalDropdown({
                       <span
                         className="px-1 py-0.5 text-[10px] font-theme-data bg-warning/10 text-warning rounded"
                       >
-                        +{vertical.complianceFrameworks.length} compliance
+                        +{vertical.complianceFrameworks.length} checks
                       </span>
                     )}
                   </div>

@@ -42,9 +42,9 @@ interface WorkflowSummary {
 const CATEGORIES = {
   all: { label: 'All Templates', icon: '📋', color: 'acid-green', description: 'Browse all workflow templates' },
   legal: { label: 'Legal', icon: '⚖️', color: 'purple-500', description: 'Contract review, due diligence, compliance' },
-  healthcare: { label: 'Healthcare', icon: '🏥', color: 'green-500', description: 'Clinical docs, HIPAA compliance, audits' },
+  healthcare: { label: 'Healthcare', icon: '🏥', color: 'green-500', description: 'Clinical docs, HIPAA checks, audits' },
   code: { label: 'Software', icon: '💻', color: 'blue-500', description: 'Code review, security audits, CI/CD' },
-  accounting: { label: 'Finance', icon: '📊', color: 'yellow-500', description: 'Financial audits, SOX compliance' },
+  accounting: { label: 'Finance', icon: '📊', color: 'yellow-500', description: 'Financial audits, SOX checks' },
   academic: { label: 'Academic', icon: '📚', color: 'indigo-500', description: 'Citation verification, research' },
   compliance: { label: 'Compliance', icon: '🛡️', color: 'red-500', description: 'GDPR, PCI-DSS, regulatory' },
   general: { label: 'General', icon: '🔬', color: 'cyan-500', description: 'Research, analysis, custom workflows' },
@@ -69,7 +69,7 @@ const useCaseDescriptions: Record<string, { problem: string; solution: string; b
   template_legal_contract_review: {
     problem: 'Manual contract review is slow and error-prone, missing critical risk clauses',
     solution: 'Multi-agent analysis extracts terms, debates risks, and routes by severity',
-    benefits: ['70% faster review', 'Consistent risk scoring', 'Audit trail for compliance'],
+    benefits: ['Key terms extracted', 'Consistent risk scoring', 'Audit trail for compliance'],
   },
   template_legal_due_diligence: {
     problem: 'M&A due diligence requires coordinating multiple legal specialties',
@@ -79,17 +79,17 @@ const useCaseDescriptions: Record<string, { problem: string; solution: string; b
   template_healthcare_clinical_review: {
     problem: 'Clinical documentation errors lead to coding issues and compliance risks',
     solution: 'PHI-aware review with clinical accuracy debate and coding validation',
-    benefits: ['HIPAA compliant', 'Coding accuracy', 'Quality assurance'],
+    benefits: ['PHI handling check', 'Coding accuracy', 'Quality assurance'],
   },
   template_healthcare_hipaa_compliance: {
     problem: 'HIPAA compliance requires ongoing assessment across multiple rules',
     solution: 'Privacy, Security, and Breach Notification rules assessed in parallel',
-    benefits: ['Comprehensive coverage', 'Gap identification', 'Remediation tracking'],
+    benefits: ['Comprehensive coverage', 'Gap identification', 'Remediation planning'],
   },
   template_accounting_financial_audit: {
     problem: 'Financial audits require testing controls and substantive procedures',
     solution: 'Control testing + parallel substantive tests with materiality routing',
-    benefits: ['SOX compliance', 'Materiality-based', 'Partner review workflow'],
+    benefits: ['Control testing', 'Materiality-based', 'Partner review workflow'],
   },
   template_software_code_review: {
     problem: 'Code reviews miss security vulnerabilities and performance issues',

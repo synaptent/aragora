@@ -410,7 +410,7 @@ export default function VerticalsPage() {
         {/* Compliance Frameworks */}
         {verticalCompliance.length > 0 && (
           <div className="p-4 bg-surface border border-border rounded-lg">
-            <h3 className="text-sm font-theme-data font-bold text-text-muted uppercase mb-3">Compliance Frameworks</h3>
+            <h3 className="text-sm font-theme-data font-bold text-text-muted uppercase mb-3">Compliance Checks</h3>
             <div className="space-y-3">
               {verticalCompliance.map((framework, i) => (
                 <div key={i} className="p-3 bg-bg rounded">

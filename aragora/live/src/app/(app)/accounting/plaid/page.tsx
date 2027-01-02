@@ -216,10 +216,6 @@ function PlaidLinkContent() {
               <div className="space-y-4 mb-6 text-left">
                 <div className="flex items-start gap-3 text-sm">
                   <span className="text-green-400">&#10003;</span>
-                  <span>Bank-level security encryption</span>
-                </div>
-                <div className="flex items-start gap-3 text-sm">
-                  <span className="text-green-400">&#10003;</span>
                   <span>Read-only access to transactions</span>
                 </div>
                 <div className="flex items-start gap-3 text-sm">

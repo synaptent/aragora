@@ -97,7 +97,7 @@ export const USE_CASES: UseCase[] = [
     subtitle: 'Multi-agent clinical reasoning',
     examples: [
       'Evidence-grounded treatment recommendations',
-      'HIPAA-compliant audit trails with PHI redaction',
+      'Patient identifiers redacted in imported health records',
     ],
   },
   {
