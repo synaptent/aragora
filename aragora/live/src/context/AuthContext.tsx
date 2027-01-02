@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo, ReactNode } from 'react';
+import { mutate } from 'swr';
 import { API_BASE_URL } from '@/config';
 import { logger } from '@/utils/logger';
 import { normalizeReturnUrl, RETURN_URL_STORAGE_KEY } from '@/utils/returnUrl';
@@ -141,11 +142,22 @@ function getStoredUserOrgs(): UserOrganization[] {
   }
 }
 
+/**
+ * Server answers are cached by address alone, so they have to go whenever the
+ * person or organization they were fetched for changes. SWR then also ignores
+ * answers that are still on their way. Call this after the stored tokens have
+ * changed, because components on screen ask again right away.
+ */
+function clearCachedAnswers(): void {
+  void mutate(() => true, undefined, { revalidate: true });
+}
+
 function clearAuth(): void {
   localStorage.removeItem(TOKENS_KEY);
   localStorage.removeItem(USER_KEY);
   localStorage.removeItem(ACTIVE_ORG_KEY);
   localStorage.removeItem(USER_ORGS_KEY);
+  clearCachedAnswers();
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -264,6 +276,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           tokens: newTokens,
         }));
       }
+      clearCachedAnswers();
 
       return { success: true };
     } catch {
@@ -442,6 +455,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       storeAuth(user, tokens);
       storeActiveOrg(organization);
       storeUserOrgs(organizations);
+      clearCachedAnswers();
 
       setState({
         user,
@@ -485,6 +499,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       storeAuth(user, tokens);
       storeActiveOrg(org);
       storeUserOrgs(orgs);
+      clearCachedAnswers();
 
       setState({
         user,
@@ -598,6 +613,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // This ensures tokens survive page navigation even if validation is slow
     logger.debug('[AuthContext] Storing tokens optimistically...');
     localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
+    clearCachedAnswers();
 
     // Fetch user profile using the access token to validate and get user info
     try {
