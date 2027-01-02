@@ -261,7 +261,7 @@ await logger.log_event(
 ```
 
 ### SOC 2 Control Mapping
-**Location**: `docs/COMPLIANCE.md`
+**Location**: `docs/enterprise/COMPLIANCE.md`
 
 Aragora is not SOC 2 certified and has not been audited. The documentation maps features to the criteria:
 - Access control policies

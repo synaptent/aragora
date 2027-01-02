@@ -286,6 +286,11 @@ The following illustrates the complete flow of a clinical decision through Arago
   "timestamp": "2026-02-12T14:30:00Z",
   "schema_version": "1.0",
   "profile": "healthcare_hipaa",
+  "compliance": {
+    "hipaa_compliant": true,
+    "phi_redacted": true,
+    "safe_harbor_method": true
+  },
   "input": {
     "input_hash": "a3f8c2...",
     "has_fhir_data": true,
@@ -307,6 +312,8 @@ The following illustrates the complete flow of a clinical decision through Arago
   }
 }
 ```
+
+The fields under `compliance` come with the `healthcare_hipaa` profile. They are not the result of an assessment.
 
 The receipt is designed for inclusion in clinical records, compliance audits, and quality improvement programs. The SHA-256 integrity hash ensures the receipt has not been modified after generation.
 
