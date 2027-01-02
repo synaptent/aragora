@@ -4,10 +4,13 @@ Stores fall back to a local SQLite file when PostgreSQL can't be reached as the 
 starts. For these two that is not safe: the file can still hold the old role of someone who
 was demoted or removed, and whatever is saved in it is lost once PostgreSQL is used again.
 So until both can be read from PostgreSQL, using either raises
-:class:`MembershipLookupError`, which a request answers with 503.
+:class:`MembershipLookupError`, which a request answers with 503. The same happens when
+PostgreSQL stops answering later.
 
-A server calls :func:`open_accounts` when it starts, before it takes requests, and stops what
-it returns when it stops.
+This is for servers that call :func:`open_accounts`; any other keeps the fallback above. No
+server calls it yet. Call it before taking requests, and after anything else that sets or
+registers a user store, because the last one set is used. Stop what it returns when the
+server stops.
 
 They have their own connections, because opening the shared pool would also move every other
 store that is now in a local file to PostgreSQL, without the records saved in that file.
@@ -19,6 +22,8 @@ import asyncio
 import contextlib
 import logging
 import threading
+import time
+from concurrent import futures
 from typing import Any, NoReturn
 
 from aragora.storage.connection_factory import resolve_database_config
@@ -42,11 +47,16 @@ LONGEST_WAIT = 60.0
 CALL_TIMEOUT = 30.0
 
 _waiting = False
+_last_failure = float("-inf")
 
 
-def waiting_for_accounts() -> bool:
-    """True while accounts or signed-out sign-ins are in PostgreSQL but can't be read yet."""
-    return _waiting
+def accounts_unreadable_since(moment: float) -> bool:
+    """True if PostgreSQL couldn't be used for accounts or signed-out sign-ins after ``moment``.
+
+    ``moment`` is a :func:`time.monotonic` value. Lets a server tell that a page failed for this
+    reason when the page itself turned the error into another answer.
+    """
+    return _waiting or _last_failure >= moment
 
 
 async def open_accounts() -> AccountsDatabase | None:
@@ -80,7 +90,7 @@ class AccountsDatabase:
 
     def __init__(self, addresses: dict[str, str | None]) -> None:
         self._addresses = addresses
-        self._pools: list[Any] = []
+        self._pools: dict[str | None, Any] = {}
         self._tried = threading.Event()
         self._thread = threading.Thread(
             target=lambda: asyncio.run(self._run()), name="accounts-database", daemon=True
@@ -91,7 +101,8 @@ class AccountsDatabase:
         self._tried.wait()
 
     def stop(self) -> None:
-        self._loop.call_soon_threadsafe(self._stopping.set)
+        with contextlib.suppress(RuntimeError):  # The loop is closed: already stopped
+            self._loop.call_soon_threadsafe(self._stopping.set)
         self._thread.join(CALL_TIMEOUT)
 
     async def _run(self) -> None:
@@ -100,7 +111,10 @@ class AccountsDatabase:
         opening = asyncio.create_task(self._open())
         await self._stopping.wait()
         opening.cancel()
-        for pool in self._pools:
+        # An answer that arrives just now can win over the cancellation and still switch
+        await asyncio.gather(opening, return_exceptions=True)
+        self._refuse_local_files()
+        for pool in self._pools.values():
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(pool.close(), 5)
 
@@ -116,7 +130,7 @@ class AccountsDatabase:
         finally:
             self._tried.set()
         wait = FIRST_WAIT
-        while True:
+        while not self._stopping.is_set():
             await asyncio.sleep(wait)
             if await self._use_postgresql():
                 logger.warning("PostgreSQL answers. Signed-in callers are accepted again")
@@ -128,22 +142,21 @@ class AccountsDatabase:
         global _waiting
         import asyncpg
 
-        pools: dict[str | None, Any] = {}
         stores: dict[str, Any] = {}
         try:
             for name, address in self._addresses.items():
-                if address not in pools:
-                    pools[address] = await asyncpg.create_pool(
+                if address not in self._pools:
+                    self._pools[address] = await asyncpg.create_pool(
                         address, min_size=1, max_size=5, timeout=10, command_timeout=CALL_TIMEOUT
                     )
                 open_store = _open_accounts_table if name == "user" else _open_signed_out_list
-                stores[name] = _OnItsOwnLoop(await open_store(pools[address]), self._loop)
+                stores[name] = _OnItsOwnLoop(await open_store(self._pools[address]), self._loop)
         except Exception as exc:  # noqa: BLE001 - a wrong password or a starting database isn't an OSError
             logger.debug("PostgreSQL can't be used yet: %s", type(exc).__name__)
-            for pool in pools.values():
+            for pool in self._pools.values():
                 pool.terminate()
+            self._pools.clear()
             return False
-        self._pools = list(pools.values())
         self._use(stores.get("user"), stores.get("blacklist"))
         _waiting = False
         return True
@@ -190,15 +203,41 @@ class _OnItsOwnLoop:
         method = getattr(self._store, f"{name}_async")
 
         def call(*args: Any, **kwargs: Any) -> Any:
-            answer = asyncio.wait_for(method(*args, **kwargs), CALL_TIMEOUT)
-            # The second limit is for a loop that stopped before it could start the call
-            return asyncio.run_coroutine_threadsafe(answer, self._loop).result(CALL_TIMEOUT + 5)
+            answer = asyncio.run_coroutine_threadsafe(
+                _or_unreadable(method(*args, **kwargs)), self._loop
+            )
+            try:
+                # The second limit is for a loop that stopped before it could start the call
+                return answer.result(CALL_TIMEOUT + 5)
+            except (futures.TimeoutError, futures.CancelledError) as exc:
+                _unreadable(exc)
 
         return call
 
 
-def _unreadable() -> NoReturn:
-    raise MembershipLookupError("accounts are in PostgreSQL, which can't be used yet")
+async def _or_unreadable(answer: Any) -> Any:
+    """Wait for a store's answer, and tell a database that is away from a request it refused."""
+    from asyncpg import exceptions as database
+
+    try:
+        return await asyncio.wait_for(answer, CALL_TIMEOUT)
+    except (
+        OSError,
+        asyncio.TimeoutError,
+        database.InterfaceError,  # Also a closed connection or pool
+        database.PostgresConnectionError,
+        database.OperatorInterventionError,
+        database.InsufficientResourcesError,
+    ) as exc:
+        if not accounts_unreadable_since(time.monotonic() - LONGEST_WAIT):
+            logger.warning("PostgreSQL stopped answering for accounts: %s", type(exc).__name__)
+        _unreadable(exc)
+
+
+def _unreadable(cause: BaseException | None = None) -> NoReturn:
+    global _last_failure
+    _last_failure = time.monotonic()
+    raise MembershipLookupError("accounts are in PostgreSQL, which can't be used now") from cause
 
 
 class _UnreadableAccounts:
@@ -217,4 +256,4 @@ class _UnreadableList(BlacklistBackend):
         _unreadable()
 
 
-__all__ = ["AccountsDatabase", "open_accounts", "waiting_for_accounts"]
+__all__ = ["AccountsDatabase", "accounts_unreadable_since", "open_accounts"]

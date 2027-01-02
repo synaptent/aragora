@@ -2,11 +2,21 @@
 
 import asyncio
 import logging
+import threading
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from asyncpg.exceptions import CannotConnectNowError, ReadOnlySQLTransactionError
+from asyncpg.exceptions import (
+    AdminShutdownError,
+    CannotConnectNowError,
+    ConnectionDoesNotExistError,
+    DataError,
+    InterfaceError,
+    ReadOnlySQLTransactionError,
+    TooManyConnectionsError,
+    UniqueViolationError,
+)
 
 from aragora.server.startup import accounts as startup
 from aragora.storage import token_blacklist_store as signed_out
@@ -38,6 +48,7 @@ def _postgresql_configured(monkeypatch, tmp_path):
     monkeypatch.setenv("ARAGORA_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(signed_out, "_blacklist_backend", None)
     monkeypatch.setattr(startup, "_waiting", False)
+    monkeypatch.setattr(startup, "_last_failure", float("-inf"))
     monkeypatch.setattr(startup, "FIRST_WAIT", 0.01)
     monkeypatch.setattr(startup, "LONGEST_WAIT", 0.01)
     register_user_store(None)
@@ -54,6 +65,7 @@ class Database:
         self.up = False
         self.unreadable = set()
         self.opened = None
+        self.pools = []
         self.loops = set()
         self.addresses = []
 
@@ -62,7 +74,8 @@ class Database:
             raise ConnectionRefusedError
         self.addresses.append(address)
         self.loops.add(asyncio.get_running_loop())
-        return MagicMock(close=AsyncMock())
+        self.pools.append(MagicMock(close=AsyncMock()))
+        return self.pools[-1]
 
     def read(self, table):
         async def run(*args):
@@ -78,7 +91,7 @@ class Database:
 
     def wait_until_used(self):
         deadline = time.monotonic() + 5
-        while startup.waiting_for_accounts() and time.monotonic() < deadline:
+        while startup._waiting and time.monotonic() < deadline:
             time.sleep(0.01)
         assert_postgresql_is_used()
 
@@ -101,7 +114,7 @@ def database():
 
 
 def assert_nothing_can_be_used():
-    assert startup.waiting_for_accounts()
+    assert startup._waiting
     sign_outs = signed_out.get_blacklist_backend()
     uses = [lambda: sign_outs.contains("x"), lambda: sign_outs.add("x", 1.0)]
     for store in (registered_user_store(), get_user_store()):
@@ -116,7 +129,7 @@ def assert_nothing_can_be_used():
 
 
 def assert_postgresql_is_used():
-    assert not startup.waiting_for_accounts()
+    assert not startup._waiting
     assert get_user_store() is registered_user_store()
     assert registered_user_store().get_user_by_id("someone") is True
     assert signed_out.get_blacklist_backend().contains("someone") is True
@@ -192,6 +205,81 @@ def test_both_are_used_or_neither(database, table):
     database.wait_until_used()
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ConnectionRefusedError,
+        asyncio.TimeoutError,
+        InterfaceError("pool is closed"),
+        ConnectionDoesNotExistError,
+        AdminShutdownError,
+        TooManyConnectionsError,
+    ],
+)
+def test_postgresql_stopping_later_is_told_apart_and_recovers(
+    database, failure, monkeypatch, caplog
+):
+    monkeypatch.setattr(startup, "LONGEST_WAIT", 60.0)
+    caplog.set_level(logging.WARNING, startup.__name__)
+    database.up = True
+    database.start_server()
+    before = time.monotonic()
+    assert not startup.accounts_unreadable_since(before)
+    with patch.object(PostgresUserStore, "update_user_async", AsyncMock(side_effect=failure)):
+        for _ in range(3):
+            with pytest.raises(MembershipLookupError):
+                registered_user_store().update_user("someone", role="owner")
+    assert startup.accounts_unreadable_since(before)
+    assert len([r for r in caplog.records if r.name == startup.__name__]) == 1
+    assert_postgresql_is_used()
+    assert not startup.accounts_unreadable_since(time.monotonic())
+
+
+@pytest.mark.parametrize("refusal", [UniqueViolationError, DataError, ValueError])
+def test_refused_change_is_not_an_outage(database, refusal):
+    database.up = True
+    with patch.object(PostgresUserStore, "create_user_async", AsyncMock(side_effect=refusal)):
+        database.start_server()
+        before = time.monotonic()
+        with pytest.raises(refusal):
+            registered_user_store().create_user("new@example.test", "hash", "salt")
+    assert not startup.accounts_unreadable_since(before)
+
+
+def test_nothing_can_be_used_after_the_server_stopped(database):
+    database.up = True
+    database.start_server()
+    database.opened.stop()
+    database.opened.stop()
+    assert_nothing_can_be_used()
+    database.pools[0].close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("answer", ["none", "in time", "refused"])
+def test_connections_opened_while_the_server_stops_are_closed(database, answer):
+    database.start_server()
+    reached = threading.Event()
+
+    async def initialize(_store):
+        reached.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if answer == "none":
+                raise
+            if answer == "refused":
+                raise ConnectionResetError from None
+
+    with patch.object(PostgresUserStore, "initialize", initialize):
+        database.up = True
+        assert reached.wait(5)
+        database.opened.stop()
+    assert not database.opened._thread.is_alive()
+    assert_nothing_can_be_used()
+    closed = database.pools[0]
+    assert closed.terminate.called if answer == "refused" else closed.close.await_count == 1
+
+
 def test_old_role_in_the_local_file_is_not_used(database, tmp_path):
     local = UserStore(tmp_path / "users.db")
     removed = local.create_user("removed@example.test", "hash", "salt")
@@ -242,7 +330,7 @@ def test_sqlite_on_purpose_or_no_driver_is_left_alone(database, monkeypatch, set
     assert database.opened is None
     assert registered_user_store() is None
     assert signed_out._blacklist_backend is None
-    assert not startup.waiting_for_accounts()
+    assert not startup._waiting
 
 
 def test_accounts_kept_in_sqlite_wait_for_a_list_in_postgresql(database, monkeypatch):
@@ -250,7 +338,7 @@ def test_accounts_kept_in_sqlite_wait_for_a_list_in_postgresql(database, monkeyp
     database.up = True
     database.unreadable = {"signed out"}
     database.start_server()
-    assert startup.waiting_for_accounts()
+    assert startup._waiting
     with pytest.raises(MembershipLookupError):
         signed_out.get_blacklist_backend().contains("x")
     assert registered_user_store() is None
