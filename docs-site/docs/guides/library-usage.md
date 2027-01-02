@@ -481,7 +481,7 @@ async def debate_stream(websocket: WebSocket, debate_id: str):
     await websocket.accept()
 
     emitter = SyncEventEmitter(loop_id=debate_id)
-    hooks = create_arena_hooks(emitter)
+    hooks = create_arena_hooks(emitter, loop_id=debate_id)
 
     def forward_event(event):
         asyncio.create_task(websocket.send_json(event.to_dict()))

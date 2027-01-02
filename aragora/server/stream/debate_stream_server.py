@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any
 
 from .broadcaster import BatchMessages, is_event_for_subscriber
@@ -31,6 +32,14 @@ from .events import AudienceMessage, StreamEvent, StreamEventType
 from .replay_buffer import ConnectionQualityTracker, EventReplayBuffer
 from .server_base import ServerBase
 from .state_manager import LoopInstance
+from .watch_access import (
+    WEBSOCKET_PROTOCOL,
+    DebateWatch,
+    close_code,
+    refusal_message,
+    running_debate_org,
+    token_from_headers,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +71,7 @@ from aragora.server.auth import auth_config
 
 # Centralized CORS configuration
 from aragora.server.cors_config import cors_config
+from aragora.tenancy.record_scope import ScopeDenial
 
 # Trusted proxies for X-Forwarded-For header validation
 TRUSTED_PROXIES = frozenset(
@@ -167,7 +177,13 @@ class DebateStreamServer(ServerBase):
 
     _rate_limiter_cleanup_counter: int
 
-    def __init__(self, host: str = "localhost", port: int = 8765, enable_tts: bool = False):
+    def __init__(
+        self,
+        host: str = "localhost",
+        port: int = 8765,
+        enable_tts: bool = False,
+        storage: Any | None = None,
+    ):
         # Initialize base class with common functionality
         super().__init__()
 
@@ -175,6 +191,7 @@ class DebateStreamServer(ServerBase):
         self.port = port
         self.current_debate: dict | None = None
         self.enable_tts = enable_tts
+        self._storage = storage  # finished debates, with the organization each belongs to
 
         # TTS event bridge (lazily created when enable_tts is True)
         self._tts_bridge: Any | None = None
@@ -237,22 +254,7 @@ class DebateStreamServer(ServerBase):
             else:
                 return None
 
-            # Method 1: Authorization: Bearer header (server-to-server, CLI)
-            auth_header = headers.get("Authorization", "")
-            if auth_header.startswith("Bearer "):
-                return auth_header[7:]
-
-            # Method 2: Sec-WebSocket-Protocol with token (browser clients)
-            # Browsers can't set custom headers, but can set subprotocol
-            # Format: "access_token.{jwt}" or "aragora-v1, access_token.{jwt}"
-            protocol_header = headers.get("Sec-WebSocket-Protocol", "")
-            if protocol_header:
-                for protocol in protocol_header.split(","):
-                    protocol = protocol.strip()
-                    if protocol.startswith("access_token."):
-                        return protocol[13:]  # len("access_token.") = 13
-
-            return None
+            return token_from_headers(headers)
         except (AttributeError, KeyError, TypeError) as e:
             logger.debug("Could not extract WebSocket token: %s", e)
             return None
@@ -733,7 +735,6 @@ class DebateStreamServer(ServerBase):
                     "loop_id": loop_id,
                     "name": name,
                     "started_at": instance.started_at,
-                    "path": path,
                     "active_loops": loop_count,
                 },
             )
@@ -769,7 +770,7 @@ class DebateStreamServer(ServerBase):
                     self.active_loops[loop_id].phase = phase
 
     def get_loop_list(self) -> list[dict]:
-        """Get list of active loops for client sync."""
+        """Get list of active loops for client sync. Everyone gets it, so it names no folder."""
         with self._active_loops_lock:
             return [
                 {
@@ -778,7 +779,6 @@ class DebateStreamServer(ServerBase):
                     "started_at": loop.started_at,
                     "cycle": loop.cycle,
                     "phase": loop.phase,
-                    "path": loop.path,
                 }
                 for loop in self.active_loops.values()
             ]
@@ -936,6 +936,11 @@ class DebateStreamServer(ServerBase):
         # This was causing old debate content to appear in new debates.
         # Clients should subscribe to specific debates to receive their state.
         # The loop_list message above tells clients what debates are available.
+
+    async def _end_watch(self, websocket, denial: ScopeDenial) -> None:
+        """Close a connection that may no longer watch its debate."""
+        self._client_subscriptions.pop(id(websocket), None)
+        await websocket.close(close_code(denial), denial.message)
 
     async def _send_debate_state(self, websocket, debate_id: str) -> None:
         """Send current debate state to a newly subscribed client.
@@ -1272,6 +1277,12 @@ class DebateStreamServer(ServerBase):
             is_authenticated,
             len(self.clients),
         )
+        watch = DebateWatch(
+            ws_token,
+            running_org=running_debate_org,
+            open_loops=self.active_loops,
+            storage=self._storage,
+        )
         try:
             # Send initial connection state
             await self._send_initial_state(websocket, client_id, is_authenticated)
@@ -1388,58 +1399,14 @@ class DebateStreamServer(ServerBase):
                     # This ensures clients only receive events for debates they subscribed to
                     debate_id = data.get("debate_id") or data.get("loop_id")
                     if debate_id:
-                        # SECURITY: Verify RBAC permission before subscribing
-                        subscribe_allowed = True
-                        try:
-                            from aragora.rbac.checker import check_permission as rbac_check
-                            from aragora.rbac.models import AuthorizationContext
-
-                            if is_authenticated and ws_token:
-                                # Build auth context from token metadata
-                                auth_state = self._ws_auth_states.get(ws_id, {})
-                                auth_ctx = AuthorizationContext(
-                                    user_id=auth_state.get("user_id", client_id),
-                                    roles=auth_state.get("roles", {"viewer"}),
-                                )
-                                decision = rbac_check(auth_ctx, "debates.read", debate_id)
-                                if not decision.allowed:
-                                    subscribe_allowed = False
-                                    await websocket.send(
-                                        json.dumps(
-                                            {
-                                                "type": "error",
-                                                "data": {
-                                                    "message": "Permission denied: debates:read required",
-                                                    "code": 403,
-                                                },
-                                            }
-                                        )
-                                    )
-                        except ImportError:
-                            pass  # RBAC module not available, allow subscription
-
-                        # Also check tenant isolation
-                        if subscribe_allowed:
-                            from .tenant_filter import get_tenant_filter
-
-                            tf = get_tenant_filter()
-                            tenant_ok, tenant_msg = tf.validate_subscription(ws_id, debate_id)
-                            if not tenant_ok:
-                                subscribe_allowed = False
-                                await websocket.send(
-                                    json.dumps(
-                                        {
-                                            "type": "error",
-                                            "data": {
-                                                "message": tenant_msg,
-                                                "code": 403,
-                                            },
-                                        }
-                                    )
-                                )
-
-                        if subscribe_allowed:
+                        denial = await watch.refusal(debate_id)
+                        if denial is not None:
+                            watch.stop()
+                            self._client_subscriptions.pop(ws_id, None)
+                            await websocket.send(json.dumps(refusal_message(denial)))
+                        else:
                             self._client_subscriptions[ws_id] = debate_id
+                            watch.keep_checking(partial(self._end_watch, websocket))
 
                             # Check if client is requesting replay (reconnection)
                             replay_from_seq = data.get("replay_from_seq")
@@ -1541,6 +1508,7 @@ class DebateStreamServer(ServerBase):
                     "[ws] Unexpected error for client %s...: %s: %s", client_id[:8], error_name, e
                 )
         finally:
+            watch.stop()
             await self._cleanup_connection(client_ip, client_id, ws_id, websocket)
 
     def start_tts_bridge(self, event_bus: Any, tts_integration: Any, voice_handler: Any) -> None:
@@ -1634,7 +1602,7 @@ class DebateStreamServer(ServerBase):
         """Return stable websockets.serve kwargs for the debate stream server."""
         return {
             "max_size": WS_MAX_MESSAGE_SIZE,
-            "subprotocols": ["aragora-v1"],
+            "subprotocols": [WEBSOCKET_PROTOCOL],
             "ping_interval": 30,
             "ping_timeout": 10,
             "compression": "deflate",

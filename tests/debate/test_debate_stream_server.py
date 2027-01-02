@@ -361,7 +361,7 @@ class TestDebateStreamServerLoops:
         assert len(loops) == 1
         assert loops[0]["loop_id"] == "loop-123"
         assert loops[0]["name"] == "Test Loop"
-        assert loops[0]["path"] == "/test/path"
+        assert "path" not in loops[0]
 
     def test_unregister_loop(self):
         """Should unregister a loop."""

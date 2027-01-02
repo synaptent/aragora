@@ -139,7 +139,6 @@ export function useNomicStream(wsUrl: string = DEFAULT_WS_URL) {
               started_at: data.data.started_at as number,
               cycle: 0,
               phase: 'starting',
-              path: data.data.path as string,
             };
             setActiveLoops((prev) => [...prev, newLoop]);
             // Auto-select if this is the first loop
