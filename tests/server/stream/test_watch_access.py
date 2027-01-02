@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
@@ -14,6 +15,8 @@ from aragora.billing.auth.blacklist import get_token_blacklist
 from aragora.billing.auth.tokens import JWTPayload, _encode_jwt, create_access_token
 from aragora.events.types import StreamEvent, StreamEventType
 from aragora.server.auth import get_auth_config
+from aragora.server.debate_controller import DebateController
+from aragora.server.debate_factory import DebateConfig
 from aragora.server.state import get_state_manager
 from aragora.server.storage import DebateStorage
 from aragora.server.stream import watch_access
@@ -159,9 +162,19 @@ def checks_every_moment(monkeypatch):
     monkeypatch.setattr(watch_access, "WS_TOKEN_REVALIDATION_INTERVAL", 0.05)
 
 
+@pytest.mark.parametrize("server_token_set", [False, True])
 @pytest.mark.parametrize("as_browser", [True, False], ids=["browser", "header"])
 @pytest.mark.parametrize("sign_in", ["jwt", "key"])
-async def test_member_watches_a_private_debate(feed, accounts, sign_in, as_browser):  # noqa: F811
+async def test_member_watches_a_private_debate(
+    feed,
+    accounts,  # noqa: F811
+    request,
+    sign_in,
+    as_browser,
+    server_token_set,
+):
+    if server_token_set:
+        request.getfixturevalue("server_token")
     start_private_debate(feed, accounts)
     async with viewer(feed, accounts.sign_ins[sign_in], as_browser=as_browser) as member:
         answer = await member.ask("private")
@@ -302,6 +315,34 @@ class TestStoredDebates:
         main_feed.server._storage.get_read_access.side_effect = ConnectionError
         for token in (None, accounts.sign_ins["jwt"]):
             assert await self.ask(main_feed, token) == 503
+
+    @pytest.mark.parametrize("has_owner", [True, False])
+    async def test_debate_running_for_over_an_hour(self, main_feed, accounts, has_owner):  # noqa: F811
+        started, failing = threading.Event(), threading.Event()
+
+        def run_until_it_fails(*_, **__):
+            started.set()
+            failing.wait(10)
+            raise RuntimeError("made-up failure")
+
+        factory = MagicMock()
+        factory.create_arena.side_effect = run_until_it_fails
+        controller = DebateController(factory, main_feed.server._emitter)
+        config = DebateConfig(question="?", org_id=accounts.org_id if has_owner else None)
+        main_feed.run_debate("private", config.org_id)
+        running = asyncio.create_task(
+            asyncio.to_thread(controller._run_debate, config, "private"),
+        )
+        assert await asyncio.to_thread(started.wait, 5)
+        get_state_manager().get_debate("private").start_time -= 62 * 60
+        assert get_state_manager().cleanup_stale_debates() == 1
+
+        member, stranger = accounts.sign_ins["jwt"], person_elsewhere(accounts, "Org B")
+        assert await self.ask(main_feed, member) == "open"
+        assert await self.ask(main_feed, stranger) == (404 if has_owner else "open")
+        failing.set()
+        await running
+        assert await self.ask(main_feed, member) == 404
 
     async def test_member_gets_what_they_missed(self, main_feed, accounts):  # noqa: F811
         start_private_debate(main_feed, accounts)

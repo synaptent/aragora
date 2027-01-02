@@ -55,7 +55,9 @@ def running_debate_org(debate_id: str) -> str | None:
     from aragora.server.state import get_state_manager
 
     debate = get_state_manager().get_debate(debate_id)
-    return None if debate is None else (debate.metadata or {}).get("org_id") or ""
+    if debate is None:
+        return get_state_manager().get_running_org(debate_id)
+    return (debate.metadata or {}).get("org_id") or ""
 
 
 def refusal_message(denial: ScopeDenial) -> dict[str, Any]:
@@ -98,7 +100,7 @@ class DebateWatch:
         """Why the caller may not watch ``debate_id``, or None when they may."""
         if not isinstance(debate_id, str) or not validate_debate_id(debate_id)[0]:
             return _INVALID_ID
-        # A debate that runs for over an hour is dropped from the running ones before it is stored
+        # A debate someone already watches can be dropped from the running ones unstored
         known_org = self._watching[1] if self._watching and self._watching[0] == debate_id else None
         try:
             outcome = await run_account_lookup(self._check, debate_id, known_org)
@@ -132,12 +134,14 @@ class DebateWatch:
 
     def _check(self, debate_id: str, known_org: str | None) -> str | ScopeDenial:
         """The organization that owns the debate ("" when it is open), or why it is refused."""
+        # Read in this order, because a debate is stored before it stops running
+        running_org = self._running_org(debate_id)
         stored = self._storage.get_read_access(debate_id) if self._storage is not None else None
         if stored is not None:
             _, org_id, is_public = stored
             org_id = "" if is_public is True else org_id or ""
         else:
-            org_id = self._running_org(debate_id)
+            org_id = running_org
             if org_id is None:
                 org_id = "" if debate_id in self._open_loops else known_org
             if org_id is None:

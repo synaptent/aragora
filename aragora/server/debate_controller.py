@@ -1360,7 +1360,10 @@ class DebateController:
 
     def _run_debate(self, config: DebateConfig, debate_id: str) -> None:
         """Execute debate in background thread, labelling its stream events."""
-        with streaming_debate_context(debate_id):
+        with (
+            get_state_manager().running_for(debate_id, config.org_id),
+            streaming_debate_context(debate_id),
+        ):
             self._run_labelled_debate(config, debate_id)
 
     def _run_labelled_debate(self, config: DebateConfig, debate_id: str) -> None:
