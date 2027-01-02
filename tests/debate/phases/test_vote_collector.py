@@ -579,6 +579,151 @@ class TestVoteTaskOwnership:
 
 
 # =============================================================================
+# Failed Voter Reporting Tests
+# =============================================================================
+
+
+class TestFailedAgentsReporting:
+    """collect_votes names the agents that were asked and did not vote."""
+
+    @pytest.fixture(autouse=True)
+    def _governor(self):
+        mock = MagicMock()
+        mock.get_scaled_timeout.return_value = 30.0
+        with patch(
+            "aragora.debate.phases.vote_collector.get_complexity_governor",
+            return_value=mock,
+        ):
+            yield
+
+    @pytest.mark.asyncio
+    async def test_errors_and_empty_replies_are_named(self):
+        async def mock_vote(agent, proposals, task):
+            if agent.name == "a1":
+                raise ValueError("handled inside cast_vote")
+            if agent.name == "a2":
+                raise RuntimeError("escapes cast_vote")
+            if agent.name == "a3":
+                return None
+            return make_vote(agent=agent.name, choice="a1")
+
+        collector = VoteCollector(VoteCollectorConfig(vote_with_agent=mock_vote))
+        ctx = make_context(agents=[MockAgent(name=f"a{i}") for i in range(1, 5)])
+        failed: list[str] = []
+
+        votes = await collector.collect_votes(ctx, failed_agents=failed)
+
+        assert [v.agent for v in votes] == ["a4"]
+        assert failed == ["a1", "a2", "a3"]
+
+    @pytest.mark.asyncio
+    async def test_agents_sharing_a_name_are_reported_separately(self):
+        agents = [MockAgent(name="twin"), MockAgent(name="twin"), MockAgent(name="other")]
+
+        async def mock_vote(agent, proposals, task):
+            if agent is agents[1]:
+                raise RuntimeError("model unavailable")
+            return make_vote(agent=agent.name, choice="twin")
+
+        collector = VoteCollector(VoteCollectorConfig(vote_with_agent=mock_vote))
+        failed: list[str] = []
+
+        votes = await collector.collect_votes(make_context(agents=agents), failed_agents=failed)
+
+        assert sorted(v.agent for v in votes) == ["other", "twin"]
+        assert failed == ["twin"]
+
+    @pytest.mark.asyncio
+    async def test_overall_timeout_names_the_missing_agents(self):
+        async def mock_vote(agent, proposals, task):
+            if agent.name == "slow":
+                await asyncio.sleep(30)
+            return make_vote(agent=agent.name, choice="fast")
+
+        collector = VoteCollector(VoteCollectorConfig(vote_with_agent=mock_vote))
+        collector.VOTE_COLLECTION_TIMEOUT = 0.05
+        ctx = make_context(agents=[MockAgent(name="fast"), MockAgent(name="slow")])
+        failed: list[str] = []
+
+        votes = await collector.collect_votes(ctx, failed_agents=failed)
+
+        assert [v.agent for v in votes] == ["fast"]
+        assert failed == ["slow"]
+
+    @pytest.mark.asyncio
+    async def test_agents_skipped_by_early_termination_are_not_failures(self):
+        async def mock_vote(agent, proposals, task):
+            if agent.name == "a4":
+                await asyncio.sleep(30)
+            return make_vote(agent=agent.name, choice="a1")
+
+        collector = VoteCollector(
+            VoteCollectorConfig(
+                vote_with_agent=mock_vote,
+                enable_rlm_early_termination=True,
+                rlm_early_termination_threshold=0.75,
+            )
+        )
+        ctx = make_context(agents=[MockAgent(name=f"a{i}") for i in range(1, 5)])
+        failed: list[str] = []
+
+        votes = await collector.collect_votes(ctx, failed_agents=failed)
+
+        assert len(votes) == 3
+        assert failed == []
+
+    @pytest.mark.asyncio
+    async def test_position_shuffling_names_the_missing_agents(self):
+        async def mock_vote(agent, proposals, task):
+            if agent.name == "agent2":
+                return None
+            return make_vote(agent=agent.name, choice="agent1")
+
+        collector = VoteCollector(
+            VoteCollectorConfig(
+                vote_with_agent=mock_vote,
+                enable_position_shuffling=True,
+                position_shuffling_permutations=2,
+            )
+        )
+        ctx = make_context(agents=[MockAgent(name="agent1"), MockAgent(name="agent2")])
+        failed: list[str] = []
+
+        votes = await collector.collect_votes(ctx, failed_agents=failed)
+
+        assert [v.agent for v in votes] == ["agent1"]
+        assert failed == ["agent2"]
+
+    @pytest.mark.asyncio
+    async def test_position_shuffling_keeps_agents_sharing_a_name_apart(self):
+        agents = [MockAgent(name=name) for name in ("twin", "twin", "twin", "other")]
+        choices = {id(agents[0]): "twin", id(agents[1]): "other", id(agents[3]): "twin"}
+
+        async def mock_vote(agent, proposals, task):
+            if id(agent) not in choices:
+                return None
+            return make_vote(agent=agent.name, choice=choices[id(agent)])
+
+        collector = VoteCollector(
+            VoteCollectorConfig(
+                vote_with_agent=mock_vote,
+                enable_position_shuffling=True,
+                position_shuffling_permutations=2,
+            )
+        )
+        failed: list[str] = []
+
+        votes = await collector.collect_votes(make_context(agents=agents), failed_agents=failed)
+
+        assert sorted((v.agent, v.choice) for v in votes) == [
+            ("other", "twin"),
+            ("twin", "other"),
+            ("twin", "twin"),
+        ]
+        assert failed == ["twin"]
+
+
+# =============================================================================
 # RLM Early Termination Tests
 # =============================================================================
 
