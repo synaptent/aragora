@@ -18,9 +18,10 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from aragora.server.fastapi.dependencies.auth import require_server_admin
 from aragora.server.handlers.admin.health import HealthHandler, readiness_probe_fast
 
 logger = logging.getLogger(__name__)
@@ -152,7 +153,7 @@ async def health_detailed(request: Request) -> dict[str, Any]:
     }
 
 
-@router.get("/api/v2/metrics/summary")
+@router.get("/api/v2/metrics/summary", dependencies=[Depends(require_server_admin)])
 async def metrics_summary(request: Request) -> dict[str, Any]:
     """
     Basic metrics summary.

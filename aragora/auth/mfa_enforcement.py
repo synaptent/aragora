@@ -409,8 +409,11 @@ def get_mfa_status(user_id: str, user_store: Any = None) -> MFAStatus:
 
 def _fetch_mfa_status_from_store(user_id: str, user_store: Any) -> MFAStatus:
     """Fetch MFA status from a user store backend."""
-    user = user_store.get_user_by_id(user_id)
+    return mfa_status_from_user(user_id, user_store.get_user_by_id(user_id))
 
+
+def mfa_status_from_user(user_id: str, user: Any) -> MFAStatus:
+    """Build the MFA status of an account that is already loaded."""
     if user is None:
         return MFAStatus(user_id=user_id)
 
@@ -449,4 +452,5 @@ __all__ = [
     "MFAStatus",
     "check_mfa_required",
     "get_mfa_status",
+    "mfa_status_from_user",
 ]

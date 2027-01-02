@@ -7,10 +7,12 @@ from fastapi.responses import Response
 
 from aragora.rbac.models import AuthorizationContext
 from aragora.server.fastapi.compat import _FakeHandler, _handler_result_to_response
-from aragora.server.fastapi.dependencies.auth import require_permission
+from aragora.server.fastapi.dependencies.auth import require_permission, require_server_admin
 from aragora.server.handlers.admin.dr_handler import DRHandler
 
-router = APIRouter(prefix="/api/v2", tags=["Disaster Recovery"])
+router = APIRouter(
+    prefix="/api/v2", tags=["Disaster Recovery"], dependencies=[Depends(require_server_admin)]
+)
 
 
 def _get_context(request: Request) -> dict:

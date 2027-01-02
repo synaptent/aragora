@@ -17,6 +17,8 @@ from fastapi.testclient import TestClient
 
 from aragora.server.fastapi import create_app
 
+pytestmark = pytest.mark.usefixtures("approved_server_admin")
+
 
 @pytest.fixture
 def app():

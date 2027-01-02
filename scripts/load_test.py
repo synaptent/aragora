@@ -20,7 +20,7 @@ Usage:
     python scripts/load_test.py --output report.json
 
     # Target specific endpoints only
-    python scripts/load_test.py --endpoints /api/v1/health /api/v1/slo/status
+    python scripts/load_test.py --endpoints /api/v1/health /readyz
 
 Environment Variables:
     ARAGORA_LOAD_TEST_BASE_URL: Override base URL (same as --base-url)
@@ -45,10 +45,8 @@ logger = logging.getLogger(__name__)
 # Default endpoints to test
 DEFAULT_ENDPOINTS = [
     "/api/v1/health",
-    "/api/v1/slo/status",
-    "/api/v1/slo/budget",
-    "/api/v1/slos/status",
-    "/api/v1/slos/targets",
+    "/healthz",
+    "/readyz",
 ]
 
 

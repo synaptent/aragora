@@ -124,7 +124,7 @@ log_info "Checking API endpoints..."
 
 check_endpoint "API Health" "/api/health" 200 || true
 check_endpoint "API Version" "/api/version" 200 || true
-check_endpoint "Metrics" "/api/metrics" 200 || true
+check_endpoint "Metrics" "/metrics" 200 || true
 
 # Check optional service endpoints
 [[ "$VERBOSE" == "true" ]] && {

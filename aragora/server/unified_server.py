@@ -1612,6 +1612,10 @@ async def run_unified_server(
 
     get_auth_config()
 
+    from aragora.server.server_admins import log_server_admins
+
+    log_server_admins()
+
     # Initialize storage from nomic directory (or default data dir in offline mode)
     storage = None
     if nomic_dir is None:

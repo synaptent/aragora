@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 from urllib.parse import urlparse
 
+from aragora.server.server_admins import check_server_admin, is_server_wide_path
+
 if TYPE_CHECKING:
     from aragora.server.middleware.rate_limit import RateLimitResult
     from aragora.storage import UserStore
@@ -438,6 +440,10 @@ class AuthChecksMixin:
     user_store: Optional["UserStore"]
     rbac: Any
 
+    # The approved server administrator, set for server-wide pages only. Handlers
+    # treat that account as an owner for the rest of the request.
+    server_admin_id: str | None = None
+
     # Per-request rate limit result (set by _check_tier_rate_limit)
     _rate_limit_result: Optional["RateLimitResult"] = None
 
@@ -574,6 +580,12 @@ class AuthChecksMixin:
         Returns:
             True if request is allowed, False if denied
         """
+        # Before the exemptions: neither an exempt prefix nor an unset API token
+        # opens a page that covers the whole server.
+        self.server_admin_id = None
+        if is_server_wide_path(path, method):
+            return self._check_server_admin()
+
         # Check exemptions BEFORE imports so exempt paths work even if
         # billing/rbac modules have import issues
         if self._is_path_exempt(path):
@@ -639,6 +651,15 @@ class AuthChecksMixin:
                 )
             return False
 
+        return True
+
+    def _check_server_admin(self) -> bool:
+        """Allow only an account named as a server administrator, or send the refusal."""
+        check = check_server_admin(self, self.user_store)
+        if not check.allowed:
+            self._send_json({"error": check.error, "code": check.code}, status=check.status)
+            return False
+        self.server_admin_id = check.user.id
         return True
 
     def _check_admin_mfa(self, path: str) -> bool:

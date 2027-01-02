@@ -30,6 +30,20 @@ def reset_health_probe_cache():
 
 
 @pytest.fixture
+def approved_server_admin(monkeypatch):
+    """Treat callers signed in through an override as the server administrator."""
+    from aragora.server.server_admins import ServerAdminCheck, check_server_admin
+
+    user = SimpleNamespace(id="user-1", email="user@example.com", org_id="org-1")
+    monkeypatch.setattr(
+        "aragora.server.fastapi.dependencies.auth.check_server_admin",
+        lambda request, user_store: ServerAdminCheck(user=user)
+        if request.app.dependency_overrides
+        else check_server_admin(request, user_store),
+    )
+
+
+@pytest.fixture
 def fastapi_context_builder():
     """Build common FastAPI app context dictionaries for route tests."""
 

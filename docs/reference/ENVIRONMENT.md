@@ -503,6 +503,7 @@ explicitly if you need consistent pooling across subsystems.
 | `ARAGORA_ENV` | Recommended | `development` or `production` | `development` |
 | `ARAGORA_ENVIRONMENT` | Optional | Alias used by billing/auth | `development` |
 | `ARAGORA_API_TOKEN` | Optional | Enable token auth | Disabled |
+| `ARAGORA_SERVER_ADMIN_USER_IDS` | Optional | Comma-separated user ids of the accounts that may use the pages covering the whole server (admin, backups, feature flags, metrics and similar). Email addresses are ignored. Look up an id on the server with `python -m aragora.cli.server_admin <email>` | Nobody |
 | `ARAGORA_TOKEN_TTL` | Optional | Token lifetime (seconds) | `3600` |
 | `ARAGORA_WS_MAX_MESSAGE_SIZE` | Optional | Max WebSocket message size | `65536` |
 | `ARAGORA_WS_HEARTBEAT` | Optional | WebSocket heartbeat interval (seconds) | `30` |

@@ -72,7 +72,7 @@ def mock_user_store():
     store.list_all_users = MagicMock(return_value=([], 0))
     store.get_admin_stats = MagicMock(return_value={"total_users": 10})
     store.update_user = MagicMock()
-    store.record_audit_event = MagicMock()
+    store.log_audit_event = MagicMock()
     store.reset_failed_login_attempts = MagicMock(return_value=True)
 
     return store

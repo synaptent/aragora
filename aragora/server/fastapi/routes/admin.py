@@ -43,6 +43,7 @@ import inspect
 import logging
 import re
 import secrets
+import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
@@ -50,13 +51,16 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from aragora.rbac.models import AuthorizationContext
+from aragora.server.server_admins import ACCOUNT_STORE_ERRORS, is_server_admin
 
-from ..dependencies.auth import require_permission
+from ..dependencies.auth import require_permission, require_server_admin
 from ..middleware.error_handling import NotFoundError
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v2/admin", tags=["Admin"])
+router = APIRouter(
+    prefix="/api/v2/admin", tags=["Admin"], dependencies=[Depends(require_server_admin)]
+)
 
 # =============================================================================
 # Constants
@@ -1066,6 +1070,28 @@ async def impersonate_user(
         )
         if not target_user:
             raise NotFoundError(f"User {user_id} not found")
+        if is_server_admin(user_id):
+            raise HTTPException(status_code=403, detail="Cannot sign in as a server administrator")
+
+        # Saved before the token exists, so that no use goes unrecorded.
+        try:
+            await _call_user_store_method(
+                user_store,
+                "log_audit_event_async",
+                "log_audit_event",
+                required=True,
+                action="admin.impersonate_user",
+                resource_type="user",
+                resource_id=user_id,
+                user_id=auth.user_id,
+                org_id=getattr(target_user, "org_id", None),
+                ip_address=request.client.host if request.client else None,
+            )
+        except ACCOUNT_STORE_ERRORS as e:
+            logger.error("Could not record an administrator sign-in: %s", type(e).__name__)
+            raise HTTPException(
+                status_code=503, detail="This sign-in could not be recorded, so it was refused"
+            )
 
         # Create short-lived impersonation token
         try:
@@ -1097,7 +1123,7 @@ async def impersonate_user(
                 target_id=user_id,
                 target_email=getattr(target_user, "email", ""),
             )
-        except (ImportError, RuntimeError, AttributeError) as e:
+        except (ImportError, RuntimeError, AttributeError, sqlite3.Error) as e:
             logger.warning("Audit log unavailable: %s", e)
 
         return ImpersonateResponse(

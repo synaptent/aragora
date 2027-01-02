@@ -157,7 +157,7 @@ class MockUserStore:
                     setattr(user, key, value)
         return user
 
-    def record_audit_event(self, **kwargs):
+    def log_audit_event(self, **kwargs):
         self._audit_events.append(kwargs)
 
 
@@ -737,7 +737,7 @@ class TestImpersonation:
                         # Check audit event was recorded
                         assert len(user_store._audit_events) == 1
                         event = user_store._audit_events[0]
-                        assert event["event_type"] == "admin_impersonate"
+                        assert event["action"] == "admin.impersonate_user"
                         assert event["resource_id"] == "user_0"
 
     def test_impersonate_nonexistent_user(self, admin_handler):

@@ -12,6 +12,8 @@ from aragora.rbac.models import AuthorizationContext
 from aragora.server.fastapi.dependencies.auth import require_authenticated
 from aragora.server.fastapi.routes import security
 
+pytestmark = pytest.mark.usefixtures("approved_server_admin")
+
 
 def test_security_routes_require_auth(fastapi_client):
     response = fastapi_client.get("/api/v2/security/rbac-coverage")

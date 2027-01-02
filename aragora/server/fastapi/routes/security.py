@@ -18,11 +18,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from aragora.rbac.models import AuthorizationContext
-from aragora.server.fastapi.dependencies.auth import require_authenticated
+from aragora.server.fastapi.dependencies.auth import require_authenticated, require_server_admin
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v2", tags=["Security"])
+router = APIRouter(
+    prefix="/api/v2", tags=["Security"], dependencies=[Depends(require_server_admin)]
+)
 
 _HTTP_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
 _UNPROTECTED_API_PATHS = frozenset(

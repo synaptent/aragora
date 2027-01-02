@@ -35,6 +35,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, Request
 
 from aragora.rbac.models import AuthorizationContext
+from aragora.server.server_admins import check_server_admin
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,10 @@ async def get_auth_context(request: Request) -> AuthorizationContext:
     from aragora.server.handlers.utils.auth import (
         get_auth_context as _extract_auth,
     )
+
+    approved = getattr(request.state, "server_admin", None)
+    if isinstance(approved, AuthorizationContext):
+        return approved
 
     try:
         return await _extract_auth(request, require_auth=False)
@@ -85,6 +90,34 @@ async def require_authenticated(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return auth
+
+
+def require_server_admin(request: Request) -> AuthorizationContext:
+    """Require an account named as a server administrator.
+
+    For routes that cover the whole server. The permission checks on those
+    routes then see this context. It uses a role of its own, so a cached
+    permission decision never applies to the account's ordinary requests.
+    """
+    from aragora.server.handlers.utils.auth import _get_global_user_store
+
+    context = getattr(request.app.state, "context", None) or {}
+    check = check_server_admin(request, context.get("user_store") or _get_global_user_store())
+    if not check.allowed:
+        raise HTTPException(
+            status_code=check.status,
+            detail=check.error,
+            headers={"WWW-Authenticate": "Bearer"} if check.status == 401 else None,
+        )
+    request.state.server_admin = AuthorizationContext(
+        user_id=check.user.id,
+        user_email=check.user.email,
+        org_id=check.user.org_id,
+        workspace_id=request.headers.get("X-Workspace-ID"),
+        roles={"server_admin"},
+        permissions={"*"},
+    )
+    return request.state.server_admin
 
 
 def require_permission(permission: str) -> Any:

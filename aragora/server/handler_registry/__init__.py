@@ -472,6 +472,9 @@ class HandlerRegistryMixin:
                 from aragora.rbac.models import AuthorizationContext
 
                 user_ctx = extract_user_from_request(self)
+                # A role of its own keeps cached permission decisions for server-wide
+                # pages away from the same account's ordinary requests.
+                server_admin = getattr(user_ctx, "is_server_admin", False) is True
                 if user_ctx and user_ctx.is_authenticated and user_ctx.user_id:
                     # Store auth context for handlers to access
                     self._auth_context = AuthorizationContext(
@@ -481,8 +484,9 @@ class HandlerRegistryMixin:
                         workspace_id=self.headers.get("X-Workspace-ID")
                         if hasattr(self, "headers")
                         else None,
-                        roles={user_ctx.role} if user_ctx.role else {"member"},
-                        permissions=set(),  # Permissions loaded by checker
+                        roles={"server_admin"} if server_admin else {user_ctx.role or "member"},
+                        # Otherwise permissions are loaded by the checker
+                        permissions={"*"} if server_admin else set(),
                     )
                 else:
                     self._auth_context = None

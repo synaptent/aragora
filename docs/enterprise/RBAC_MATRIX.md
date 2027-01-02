@@ -130,6 +130,9 @@ Roles inherit all permissions from their descendants in the hierarchy.
 
 ### Admin Handlers (`/api/v1/admin/*`)
 
+These pages cover the whole server, so an organization role alone doesn't open them. The
+account must also be named in `ARAGORA_SERVER_ADMIN_USER_IDS`; see the environment reference.
+
 | Endpoint | Method | Permission | Notes |
 |----------|--------|------------|-------|
 | `/admin/organizations` | GET | `admin.organizations.list` | List all orgs |

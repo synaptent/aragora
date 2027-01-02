@@ -81,6 +81,8 @@ class _FakeHandler:
         self.path = str(request.url.path)
         if request.url.query:
             self.path += f"?{request.url.query}"
+        approved = getattr(request.state, "server_admin", None)
+        self.server_admin_id = getattr(approved, "user_id", None)
         self._body = body or b""
         self.rfile = BytesIO(self._body)
 

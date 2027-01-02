@@ -134,6 +134,7 @@ class RequestLifecycleManager:
         """
         # Reset per-request state
         self.handler._rate_limit_result = None
+        self.handler.server_admin_id = None
         self.handler._response_status = 200
 
         start_time = time.time()
