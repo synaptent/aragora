@@ -511,7 +511,6 @@ export interface LoopInstance {
   started_at: number;
   cycle: number;
   phase: string;
-  path: string;
 }
 
 export interface LoopListData {

@@ -135,6 +135,21 @@ describe('useDebateWebSocketStore', () => {
       expect([connectionStatus, error]).toEqual(['error', 'Debate not found']);
       expect(getLatestWs()).toBe(ws);
     });
+
+    it('connects again when the server could not check the debate', () => {
+      renderHook(() => useDebateWebSocketStore({ debateId, wsUrl: 'wss://test.com/ws' }));
+      const ws = getLatestWs();
+      act(() => {
+        ws.simulateOpen();
+        ws.simulateMessage({ type: 'error', data: { code: 503, message: 'Try again shortly', fatal: false } });
+        ws.simulateClose(1013);
+      });
+      expect(useDebateStore.getState().current.connectionStatus).toBe('connecting');
+      act(() => {
+        jest.advanceTimersByTime(1500);
+      });
+      expect(getLatestWs()).not.toBe(ws);
+    });
   });
 
   describe('connection lifecycle', () => {

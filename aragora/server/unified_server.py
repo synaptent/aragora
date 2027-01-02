@@ -977,7 +977,9 @@ class UnifiedServer:
         self._uvicorn_server: uvicorn.Server | None = None
 
         # Create WebSocket servers
-        self.stream_server: DebateStreamServer = DebateStreamServer(host=ws_host, port=ws_port)
+        self.stream_server: DebateStreamServer = DebateStreamServer(
+            host=ws_host, port=ws_port, storage=storage
+        )
         self.control_plane_stream: ControlPlaneStreamServer = ControlPlaneStreamServer(
             host=ws_host, port=control_plane_port
         )
