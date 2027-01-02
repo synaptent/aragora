@@ -17,6 +17,7 @@ import { CommandPalette } from '@/components/command-palette';
 import { KeyboardShortcutsProvider } from '@/context/KeyboardShortcutsContext';
 import { KeyboardShortcutsHelp } from '@/components/shortcuts';
 import { ThemeProvider, themeInitScript } from '@/context/ThemeContext';
+import { removeSavedProviderKeysScript } from '@/lib/removeSavedProviderKeys';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://aragora.ai'),
@@ -77,6 +78,7 @@ export default function RootLayout({
         <meta name="aragora-build-time" content={process.env.NEXT_PUBLIC_BUILD_TIME || ''} />
         {/* SSR-safe theme initialization - prevents flash of wrong theme */}
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script dangerouslySetInnerHTML={{ __html: removeSavedProviderKeysScript }} />
       </head>
       <body className="theme-transition">
         {/* Configuration health banner - shows warnings for missing env vars */}

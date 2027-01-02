@@ -97,25 +97,12 @@ export function PricingSection() {
             fontWeight: isDark ? 600 : 400,
             color: 'var(--text)',
             fontFamily: 'var(--font-display, var(--font-landing))',
-            marginBottom: '16px',
+            marginBottom: '64px',
             letterSpacing: isDark ? '0' : '-0.02em',
           }}
         >
           Start free. Scale when ready.
         </h2>
-
-        <p
-          className="text-center max-w-lg mx-auto"
-          style={{
-            fontSize: isDark ? '14px' : '15px',
-            color: 'var(--text-muted)',
-            fontFamily: 'var(--font-landing)',
-            marginBottom: '64px',
-            lineHeight: '1.6',
-          }}
-        >
-          Bring your own API keys. Aragora never marks up LLM costs.
-        </p>
 
         {/* Tier cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">

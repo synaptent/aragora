@@ -157,7 +157,7 @@ export function IntegrationSelector({ onComplete, onSkip, onBack }: IntegrationS
       }`}>
         {hasRequiredProvider
           ? `> ${connectedCount} provider${connectedCount > 1 ? 's' : ''} connected. You're ready to start debates.`
-          : '! At least one AI provider is required. Configure API keys in Settings.'}
+          : '! At least one AI provider is required. Its API key is set on the server.'}
       </div>
 
       {/* Actions */}

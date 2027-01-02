@@ -8,7 +8,6 @@ import { CompactDebateResult } from './CompactDebateResult';
 import { getCurrentReturnUrl, normalizeReturnUrl } from '@/utils/returnUrl';
 import { useBackend, BACKENDS } from '../BackendSelector';
 import { DebateInput } from '../DebateInput';
-import { ConnectOpenRouterButton } from '../openrouter/ConnectOpenRouterButton';
 import type { HeroSectionProps, LandingDebatePreflight, LandingPreparedDebateOption } from './types';
 import { submitLandingFeedback, trackLandingEvent } from './landingTelemetry';
 import { useLandingDebateProgress } from '@/hooks/useLandingDebateProgress';
@@ -776,11 +775,6 @@ export function HeroSection(props: Partial<HeroSectionProps> & Record<string, un
           >
             No account needed -- watch AI agents debate a real question
           </p>
-        )}
-        {!isRunning && !result && !pendingPreflight && (
-          <div className="text-center mt-4">
-            <ConnectOpenRouterButton compact />
-          </div>
         )}
 
         {/* Loading state — real streaming progress */}
